@@ -34,12 +34,41 @@ Emscripten 编译成 WebAssembly，前端是 React + Vite，产物是纯静态�
 ## 关于 `ember/` 目录
 
 `ember/` 是 [sungbindev/famiclone](https://github.com/sungbindev/famiclone) 仓库里
-`ember/` 子目录的**原样拷贝**，版本 0.3.9，仅作为本项目的编译输入，未做任何修改。
+`ember/` 子目录的拷贝，版本 **0.4.5**，作为本项目的编译输入。
 
 之所以把它放进仓库而不是让使用者自己去拉，是为了让克隆下来就能直接构建 —— 版本锁定，
 不会因为上游更新导致编译失败。上游更新后同步这个目录即可。
 
-该目录使用 GPL-3.0-only 许可，原始版权归 sungbin 所有。
+相对上游原样代码，本目录有三处**移植必需的改动**，其余与上游 0.4.5 完全一致：
+
+**1. 裕兴鼠标指针跟随（3 个文件）**
+
+`bootstrap/machines/yuxing/yuxing.cpp`、`logic/hardware/mouse-yuxing/mouse-yuxing.cpp`、
+`mouse-yuxing.hpp`。
+
+上游按「界面送来 dx/dy → 累加 → clamp 到 ±127」处理鼠标位移。快速甩动时一帧累加几百像素，
+超出部分被 clamp 丢掉，指针永远追不上。改成界面直接送**绝对坐标**，`MouseYuxing::syncFrame()`
+每帧向目标逼近（单帧最多走 `MAX_STEP`），没走完的留到下一帧，一位位移都不会少。
+
+**2. `PAGE_SIZE` 改名 `ROM_PAGE_SIZE`（6 个文件）**
+
+`pitfall`：Emscripten 的 `<limits.h>` 把 `PAGE_SIZE` 定义成宏 `65536`，上游桌面构建没有这个冲突，
+但 Web 构建里 `static constexpr ... PAGE_SIZE = ...` 会被宏展开成非法声明，直接编译失败。
+`-UPAGE_SIZE` 只对命令行预定义宏有效，挡不住头文件里的 `#define`。
+
+涉及文件：`bootstrap/machines/pyramid/pyramid-board.{hpp,cpp}`、
+`logic/hardware/paging-um6576/paging-um6576.hpp`、`bootstrap/machines/sb97/sb97-board.hpp`、
+`logic/hardware/dma-2a03/dma-2a03.cpp`、`logic/hardware/dma-um6576/dma-um6576.cpp`。
+
+这三处改动都只影响编译与模拟手感，不改变机型行为。该目录使用 GPL-3.0-only 许可，原始版权归 sungbin 所有。
+
+### ROM 扩展名
+
+上游 0.4.5 起，学习机固件统一用 **`.rom`** 扩展名（`disk-rom-storage.cpp` 只扫 `.rom`）。
+本项目完全跟随：`roms/` 目录下 15 个固件都是 `.rom`，`machines.json` 里的 `file` 字段也写 `.rom`。
+
+这样做的原因是 `.bin` 太常见，容易和别的二进制文件混在一起 —— 仿真器核心的 mapper 插件、
+存档、磁带音频都可能是 `.bin`，`.rom` 一眼就能认出是学习机固件。
 
 ## 快速开始
 
@@ -53,7 +82,7 @@ Emscripten 编译成 WebAssembly，前端是 React + Vite，产物是纯静态�
 本地起个静态服务器最省事：
 
 ```bash
-unzip ember-web-1.0.2-dist.zip -d ember-web
+unzip ember-web-1.0.4-dist.zip -d ember-web
 cd ember-web
 npx serve .          # 或 python3 -m http.server 8080
 ```
@@ -96,6 +125,50 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 - `web/dist/` 是纯静态产物，可直接丢到任意子目录部署；资源引用为相对路径。
 
 ## 版本更新
+
+### 1.0.4 — 同步上游 Ember 0.4.5
+
+跟随上游从 0.3.9 走到 0.4.5，`ember/core/src` 同步 27 个文件、新增 5 个文件。
+
+**磁盘「（已修改）」提示变准了**
+
+上游改了 `status.modified` 的语义：原来是「驱动器有未写回的字节」就置位，现在改成
+`drive.modified() && failed` —— 只有自动写回**失败**时才置位。之前只要软驱在跑、缓存里有
+待写数据，界面上的「（已修改）」就一直挂着，不准确。现在只有真正写不回去（比如写保护）才提示。
+
+**苹果磁盘与位流解码**
+
+- 新增金字塔 DOS 文件系统、Pascal 文件系统，`disk-image-opener` 能认出更多镜像
+- `disk2` 修了写入会话的记录位置与磁道填满逻辑：固定时长的格式化写入现在能像真机一样覆盖整圈，
+  不会留下旧扇区
+- `apple-bitstream-decoder` 拆出 `readTrackBits`，新增 `decodePyramid`
+
+**中华学习机**
+
+`cec1-font.cpp` 换成苹果 IIe 字形的实现，英文字符显示修正。
+
+**调试器**
+
+新增 `cpu-debug-kit`、`call-tracker`、`event-log`、`expression` 与 `machine-debugger` 扩充。
+
+**ROM 扩展名改为 `.rom`（升级注意）**
+
+学习机固件从 `.bin` 统一改成 `.rom`，跟上游保持一致。
+
+**从 1.0.3 及更早版本升级时，需要把 `roms/` 下的固件重命名**，否则机型列表会是空的：
+
+```bash
+cd roms
+for f in *.bin; do mv "$f" "${f%.bin}.rom"; done
+```
+
+`machines.json` 会随部署包一起更新，不用手动改。
+
+**移植侧改动**（见「关于 `ember/` 目录」一节）
+
+- 保住了裕兴鼠标的绝对坐标跟随（上游仍是旧的 clamp 方案）
+- 6 个文件的 `PAGE_SIZE` 改名 `ROM_PAGE_SIZE` —— Emscripten 的 `<limits.h>` 把它定义成宏，
+  不改编不过
 
 ### 1.0.3 — 软驱功能补全
 

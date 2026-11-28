@@ -20,7 +20,9 @@
 #include "logic/filemanager/apple-image.hpp"
 #include "logic/filemanager/disk-text.hpp"
 #include "logic/filemanager/fat-file-system.hpp"
+#include "logic/filemanager/pascal-file-system.hpp"
 #include "logic/filemanager/prodos-file-system.hpp"
+#include "logic/filemanager/pyramid-file-system.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::logic::filemanager {
@@ -30,6 +32,8 @@ namespace api = contracts::filemanager;
 namespace {
 
 constexpr std::size_t PYRAMID_IMAGE_SIZE = 143360;
+/** 金字塔 .nib 镜像的大小：40 道，每道 6656 个半字节。 */
+constexpr std::size_t PYRAMID_NIB_IMAGE_SIZE = 40 * 6656;
 constexpr std::size_t FAT_SECTOR_SIZE = 512;
 
 /** 自己持有镜像字节的文件系统：位流格式解码出来的镜像没有别的主人。 */
@@ -59,17 +63,15 @@ class OwningFileSystem final : public api::DiskFileSystem {
 /** 打开苹果格式的文件系统。 */
 std::unique_ptr<api::DiskFileSystem> openApple(std::vector<std::uint8_t>& image, const AppleIdentity& identity, bool writable) {
   if (identity.kind == AppleKind::ProDos) return ProDosFileSystem::open(image, identity, writable);
+  if (identity.kind == AppleKind::Pascal) return PascalFileSystem::open(image, identity);
   return AppleDosFileSystem::open(image, identity, writable);
 }
 
-/** 认不出文件系统时的格式说明。 */
+/** 认不出文件系统时的格式说明：不凭大小猜格式（苹果 35 道盘与金字塔盘都是 143360 字节）。 */
 void describeUnopenable(const std::vector<std::uint8_t>& image, IdentifiedImage& result) {
   if (!image.empty() && std::all_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte == 0; })) {
     result.formatId = "blank";
     result.formatName = "空白（未格式化）";
-  } else if (image.size() == PYRAMID_IMAGE_SIZE) {
-    result.formatId = "pyramid";
-    result.formatName = "金字塔 DOS（待支持）";
   } else {
     result.formatId = "unknown";
     result.formatName = "未识别";
@@ -137,6 +139,22 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
   IdentifiedImage result;
   if (extension == "nib" || extension == "woz") {
     if (decoder != nullptr) {
+      // 先认金字塔的盘：它的扇区号都小于 16、卷目录表也像 DOS 3.3，按苹果格式解会误认成空目录的苹果盘
+      if (decoder->isPyramidDisk(image, extension)) {
+        if (std::optional<std::vector<std::uint8_t>> decoded = decoder->decodePyramid(image, extension)) {
+          auto owner = std::make_unique<OwningFileSystem>(std::move(*decoded));
+          if (std::unique_ptr<PyramidFileSystem> inner = PyramidFileSystem::open(owner->bytes())) {
+            result.formatId = inner->traits().formatId;
+            result.formatName = inner->traits().formatName;
+            owner->attach(std::move(inner));
+            result.fileSystem = std::move(owner);
+            return result;
+          }
+        }
+        result.formatId = "pyramid";
+        result.formatName = "金字塔 DOS（认不出目录）";
+        return result;
+      }
       if (std::optional<std::vector<std::uint8_t>> decoded = decoder->decode(image, extension)) {
         const AppleIdentity identity = identifyApple(*decoded, "dsk");
         if (identity.kind != AppleKind::None) {
@@ -150,8 +168,7 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
         }
       }
     }
-    result.formatId = "unknown";
-    result.formatName = "未识别";
+    describeUnopenable(image, result);
     return result;
   }
   const AppleIdentity apple = identifyApple(image, extension);
@@ -159,6 +176,9 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
     result.fileSystem = openApple(image, apple, true);
   } else if (std::unique_ptr<FatFileSystem> fat = FatFileSystem::open(image)) {
     result.fileSystem = std::move(fat);
+  } else if (image.size() == PYRAMID_IMAGE_SIZE) {
+    // 金字塔的 .dsk：扇区已按逻辑扇区号排列，只读打开
+    result.fileSystem = PyramidFileSystem::open(image);
   }
   if (result.fileSystem == nullptr) {
     describeUnopenable(image, result);
@@ -175,7 +195,7 @@ const std::vector<BlankImageKind>& blankImageKinds() {
     for (const FatBlankParameters& parameters : FAT_BLANKS) result.push_back(BlankImageKind{parameters.id, parameters.title, "img"});
     result.push_back(BlankImageKind{"appledos33", "5.25 英寸 140 KB（Apple DOS 3.3）", "dsk"});
     result.push_back(BlankImageKind{"prodos", "5.25 英寸 140 KB（ProDOS）", "po"});
-    result.push_back(BlankImageKind{"pyramid", "5.25 英寸 140 KB（金字塔 PEC-9588，空白，要在机器里 INIT）", "dsk"});
+    result.push_back(BlankImageKind{"pyramid", "5.25 英寸 140 KB（金字塔 PEC-9588，空白，要在机器里 INIT）", "nib"});
     return result;
   }();
   return kinds;
@@ -185,9 +205,9 @@ std::vector<std::uint8_t> createBlankImage(const std::string& kindId) {
   for (const FatBlankParameters& parameters : FAT_BLANKS) {
     if (kindId == parameters.id) return createFatBlank(parameters);
   }
+  if (kindId == "pyramid") return std::vector<std::uint8_t>(PYRAMID_NIB_IMAGE_SIZE, 0);
   constexpr unsigned tracks = 35;
   std::vector<std::uint8_t> image(PYRAMID_IMAGE_SIZE, 0);
-  if (kindId == "pyramid") return image;
   std::vector<std::uint8_t> linear(PYRAMID_IMAGE_SIZE, 0);
   if (kindId == "appledos33") {
     AppleDosFileSystem::format(linear, tracks);
