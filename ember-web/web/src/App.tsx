@@ -95,7 +95,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.0.3';
+const RELEASE_VERSION: string = '1.0.4';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -103,7 +103,7 @@ const RELEASE_VERSION: string = '1.0.3';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.60.1';
+export const WORK_VERSION: string = '2.61.0';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -144,7 +144,7 @@ export interface MachineEntry {
   group: string;
   /**
    * 机型名（yuxing / bbg98 / bbg1 / sb97 / sb2000 / pec9588 / cec1）。
-   * 填了表示这是**裸 ROM**（上游 ember/roms/*.bin，无 iNES 头），
+   * 填了表示这是**裸 ROM**（上游 ember/roms/*.rom，无 iNES 头），
    * 直接交给该机型，跳过 iNES 解析；不填则按 .nes 卡带正常解析。
    */
   machine?: string;
@@ -159,12 +159,12 @@ export interface MachineEntry {
  * 再往 machines.json 里加一行就行，不用改这里、也不用重新构建前端。
  */
 const FALLBACK_ROMS: MachineEntry[] = [
-  { file: 'yuxing.nes', label: '裕兴 V9.2 · 98型卡', group: '学习机', desc: '裕兴学习机' },
-  { file: 'bbg98.nes', label: '步步高 98 型', group: '学习机', desc: '步步高 98 型' },
-  { file: 'bbg1.nes', label: '步步高 软驱一号', group: '学习机', desc: '步步高 软驱一号（128K 版）' },
-  { file: 'xiaobawang.nes', label: '小霸王 SB-97', group: '学习机', desc: '小霸王 SB-97' },
-  { file: 'sb2000.nes', label: '小霸王 SB-2000', group: '学习机', desc: '小霸王 SB-2000（512K 版）' },
-  { file: 'pec9588.nes', label: '金字塔 PEC-9588', group: '学习机', desc: '金字塔 PEC-9588（PEC-586 / 686F 同机型）' },
+  { file: 'yuxing_v9.2-98.rom', label: '裕兴 V9.2 · 98型卡', group: '学习机', desc: '裕兴学习机' },
+  { file: 'bbg98_bios.rom', label: '步步高 98 型', group: '学习机', desc: '步步高 98 型' },
+  { file: 'bbg1_bios.rom', label: '步步高 软驱一号', group: '学习机', desc: '步步高 软驱一号（128K 版）' },
+  { file: 'sb97.rom', label: '小霸王 SB-97', group: '学习机', desc: '小霸王 SB-97' },
+  { file: 'sb2000_bios.rom', label: '小霸王 SB-2000', group: '学习机', desc: '小霸王 SB-2000（512K 版）' },
+  { file: 'pec9588.rom', label: '金字塔 PEC-9588', group: '学习机', desc: '金字塔 PEC-9588（PEC-586 / 686F 同机型）' },
 ];
 
 /** 内置 ROM 所在目录（相对 dist 根，子目录部署也能取到）。 */
@@ -654,7 +654,7 @@ export default function App() {
               ref={romFileRef}
               className="hidden-input"
               type="file"
-              accept=".nes,.NES"
+              accept=".nes,.NES,.rom,.ROM,.bin,.BIN"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) handleLoadRom(f);

@@ -41,7 +41,7 @@ export interface EmberWasmInstance {
   /** 加载 ROM（数据在 wasm 内存中），返回 0 成功，非 0 失败 */
   loadRom(address: number, size: number): number;
   /**
-   * 按机型名装载裸 ROM —— 用于没有 iNES 头的学习机固件（上游 ember/roms/*.bin）。
+   * 按机型名装载裸 ROM —— 用于没有 iNES 头的学习机固件（上游 ember/roms/*.rom）。
    * machineName 必须是核心认识的机型名（yuxing/bbg98/bbg1/sb97/sb2000/pec9588/cec1）。
    */
   loadRomAsMachine(address: number, size: number, machineName: string): number;

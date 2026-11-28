@@ -331,7 +331,7 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   // 加载 ROM
   // ------------------------------------------------------------------
-  /* machine 非空时按机型名直接装载裸 ROM（.bin 学习机固件，无 iNES 头）；
+  /* machine 非空时按机型名直接装载裸 ROM（.rom 学习机固件，无 iNES 头）；
      为空时走原来的 iNES 解析路径（.nes 卡带 / 学习机 ROM）。 */
   const loadRom = useCallback(async (romData: Uint8Array, romName: string, machine?: string) => {
     setState((s) => ({ ...s, status: 'loading', error: null }));
