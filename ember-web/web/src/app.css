@@ -267,24 +267,6 @@ body {
   z-index: 1;
 }
 
-/* 触摸虚拟指针：手指拖动时显示指针位置。
-   定位基准是 .screen-area（canvas 的父元素），用百分比换算到画面内。 */
-.touch-cursor {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
-  border: 2px solid #58a6ff;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(88, 166, 255, 0.35), transparent 70%);
-  box-shadow: 0 0 8px rgba(88, 166, 255, 0.7);
-  pointer-events: none;
-  z-index: 10;
-  transition:
-    left 0.04s linear,
-    top 0.04s linear;
-}
-
 /* 关机提示：未开机时在电视机屏幕上居中显示电源图标与两行字。
    尺寸和位置由 JS 按 canvas 的实际矩形写入 style（见 EmulatorCanvas 的 screenBox）——
    用 inset:0 撑满 .screen-area 不行，那个盒子比画面大，含左右/上下黑边。
@@ -305,6 +287,41 @@ body {
   pointer-events: none;
   z-index: 3;
   user-select: none;
+}
+
+/* 鼠标捕获提示：覆盖层铺满【屏幕内腔】，提示框贴在右下角。
+   对齐上游 help/manual/input.md 的第 4 条 —— 右下角一个提示框，4 秒后消失。
+   覆盖层本身要 pointer-events: none，否则会挡住画布的鼠标事件。 */
+.capture-hint {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  user-select: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.capture-hint-box {
+  /* 上游用的是毛玻璃圆角提示框 */
+  background: rgba(22, 27, 34, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(139, 148, 158, 0.28);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c9d1d9;
+  white-space: nowrap;
+  animation: capture-hint-in 160ms ease-out;
+}
+
+@keyframes capture-hint-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 .power-off-icon {

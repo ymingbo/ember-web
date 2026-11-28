@@ -71,6 +71,31 @@ export function EmulatorCanvas({
 }: EmulatorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationRef = useRef<number | null>(null);
+
+  /* ------------------------------------------------------------------
+     鼠标捕获（对齐上游 Ember 的做法）
+     ------------------------------------------------------------------
+     上游 win32 层的 raw-input.cpp::setMouseCapture 是：
+       SetCursorPos + ClipCursor(1x1) + ShowCursor(FALSE)
+     把系统光标钉死在一个点上并隐藏，之后只收硬件级相对位移 lLastX/lLastY。
+     画面上就只剩学习机自己的指针 —— 真机就一支笔，不存在「两支指针对不齐」。
+
+     浏览器对应的是 Pointer Lock：锁定后指针隐藏、系统只给 movementX/movementY，
+     是同一套语义。用法见上游 help/manual/input.md：
+       1. 点画面第一次点击只用来捕获，不送给机器
+       2. 捕获后指针隐藏，移动和按键送给机器
+       3. 双击右键释放
+       4. 画面右下角提示「点击捕获鼠标，双击右键释放」，4 秒后消失
+     ------------------------------------------------------------------ */
+  const [mouseCaptured, setMouseCaptured] = useState(false);
+  /* 双击右键释放的判定窗口，取 400ms —— 和上游 kDoubleRightClick 一致。 */
+  const DOUBLE_RIGHT_MS = 400;
+  const lastRightDownRef = useRef(0);
+  const rightArmedRef = useRef(false);
+  /* 捕获提示：上游是画面右下角一个提示框，4 秒后自动消失，复位后再显示。
+     文本照抄上游 help/manual/input.md。 */
+  const [captureHint, setCaptureHint] = useState(false);
+  const hintTimerRef = useRef<number | null>(null);
   const imageDataRef = useRef<ImageData | null>(null);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   /* 触控板模式：手指下指时的物理坐标基准点。手指位移 = 当前 - 基准，
@@ -197,17 +222,20 @@ export function EmulatorCanvas({
     [width, height],
   );
 
-  /* screenToFrame 的**严格逆运算**：帧坐标 → 画面矩形内的归一化位置。
-     圆圈和指针必须共用这一套映射，各算一套必然对不上。 */
-  const frameToScreenRect = useCallback(
-    (fx: number, fy: number): { u: number; v: number } => {
-      const sr = screenRectRef.current;
-      const u = sr.x0 + (fx / Math.max(1, width)) * (sr.x1 - sr.x0);
-      const v = sr.y0 + (fy / Math.max(1, height)) * (sr.y1 - sr.y0);
-      return { u, v };
-    },
-    [width, height],
-  );
+  /* 一个 CSS 像素等于多少个帧像素（x/y 分别给）。
+     捕获状态下拿不到真实坐标，只能靠这个比例把 movementX/Y 换算成帧单位。
+     口径必须和 screenToFrame 一致：先除以 canvas CSS 宽度，再除以画面矩形占比，
+     最后乘帧尺寸 —— 少一步，指针走的距离就和手差一个系数。 */
+  const frameUnitsPerPixel = useCallback((): { x: number; y: number } => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 1, y: 1 };
+    const rect = canvas.getBoundingClientRect();
+    const sr = screenRectRef.current;
+    return {
+      x: (width / Math.max(1, rect.width)) / Math.max(1e-6, sr.x1 - sr.x0),
+      y: (height / Math.max(1, rect.height)) / Math.max(1e-6, sr.y1 - sr.y0),
+    };
+  }, [width, height]);
 
   /* 判断指针是否落在画面矩形内。在画面外就不发位移。 */
   const isInsideScreen = useCallback((clientX: number, clientY: number): boolean => {
@@ -237,12 +265,65 @@ export function EmulatorCanvas({
        2. 机器侧 syncFrame() 每帧把累积量钳到 ±127（8 位有符号），
           一次提交超过 127 的部分会被削掉。所以提交时按 100 一档拆分。
      绝对坐标 x/y 仍按帧坐标给（用于按下判定），位移用物理像素。 */
+  /** 进入捕获：把系统光标锁进画面并隐藏，之后只收相对位移。 */
+  const captureMouse = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !mouseEnabled) return;
+    /* requestPointerLock 在不同浏览器签名不一：新版返回 Promise，老版返回 void。
+       unadjustedMovement 用来关掉系统鼠标加速 —— 加速会让指针和手的位移不成比例，
+       正好是「指针追不上」的另一半原因。不支持就当没有，不能让它抛异常。 */
+    type LockWithOptions = (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+    const fn = canvas.requestPointerLock as unknown as LockWithOptions;
+    const fallback = () => {
+      try { (canvas.requestPointerLock as () => Promise<void> | void)(); } catch { /* 老浏览器不支持就算了 */ }
+    };
+    try {
+      const r = fn.call(canvas, { unadjustedMovement: true });
+      if (r && typeof (r as Promise<void>).catch === 'function') {
+        (r as Promise<void>).catch(fallback);   // 不支持 unadjustedMovement 时退回普通锁定
+      }
+    } catch {
+      fallback();
+    }
+  }, [mouseEnabled]);
+
+  /** 退出捕获。 */
+  const releaseMouse = useCallback(() => {
+    if (document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
       if (!mouseEnabled || !onMouseEvent) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
+
+      /* ---- 捕获状态：只认相对位移，和上游 raw-input.cpp 一致 ----
+         上游 RawInputCapture 在捕获时给的是 lLastX/lLastY（硬件级相对位移），
+         x/y 一律传 0（screen-host-adapter.cpp:160）。
+         这里 movementX/movementY 是浏览器给的同一类数据。 */
+      if (mouseCaptured) {
+        const dxRaw = e.movementX ?? 0;
+        const dyRaw = e.movementY ?? 0;
+        if (dxRaw === 0 && dyRaw === 0) return;
+        /* 换算到标准帧单位：和 screen-host-adapter 的 frameUnitsPerPixel 同一个思路，
+           用画面矩形的宽高。捕获时拿不到真实坐标，只能靠换算比例。 */
+        const units = frameUnitsPerPixel();
+        const dx = dxRaw * units.x;
+        const dy = dyRaw * units.y;
+        /* x/y 送 -1 表示「本轮没有绝对坐标」，核心侧据此走纯位移路径。
+           关键点：**绝不能再 clamp 到画面边界**。
+
+           之前把虚拟坐标钳在 0..width/height，到达边沿就停住，
+           核心侧 setPointer 收到的目标也停在 255，指针就推不动了 ——
+           表现是「画面有些地方滑不到」。而 Pointer Lock 下电脑光标
+           其实无限可动、根本不存在边界，两边就此脱节。
+
+           现在坐标解耦：前端只报位移，光标走到哪由 ROM 自己决定。 */
+        onMouseEvent(MouseEventKind.MOVE, -1, -1, dx, dy, e.buttons, 0);
+        return;
+      }
 
       /* 先取上一次的物理坐标（用来算物理差值），**算完差之后再更新**。
          写成先更新会让差值永远为 0，指针完全不动。 */
@@ -269,7 +350,8 @@ export function EmulatorCanvas({
 
       onMouseEvent(MouseEventKind.MOVE, x, y, dx, dy, e.buttons, 0);
     },
-    [mouseEnabled, onMouseEvent, screenToFrame, isInsideScreen],
+    [mouseEnabled, onMouseEvent, screenToFrame, isInsideScreen, mouseCaptured,
+     frameUnitsPerPixel, width, height],
   );
 
   /* PC 鼠标点击 —— 必须和触摸路径一样，UP 延后到下一帧再发。
@@ -289,8 +371,38 @@ export function EmulatorCanvas({
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
       if (!mouseEnabled || !onMouseEvent) return;
       e.preventDefault();
-      const { x, y } = screenToFrame(e.clientX, e.clientY);
-      lastMousePosRef.current = { x, y };
+
+      /* 还没捕获：这次点击**只用来捕获**，不送给机器。
+         上游 screen-widget.cpp:246 的注释写得很清楚：
+         「第一次点击只用来捕获，不把这次按下送给机器」。 */
+      if (!mouseCaptured) {
+        captureMouse();
+        lastMousePosRef.current = screenToFrame(e.clientX, e.clientY);
+        return;
+      }
+
+      /* 已捕获：双击右键释放（上游 kDoubleRightClick = 400ms）。
+         判据是「上一次右键按下到现在不超过 400ms」，和上游一致。 */
+      if (e.button === 2) {
+        const now = performance.now();
+        if (rightArmedRef.current && now - lastRightDownRef.current <= DOUBLE_RIGHT_MS) {
+          rightArmedRef.current = false;
+          releaseMouse();
+          return;
+        }
+        rightArmedRef.current = true;
+        lastRightDownRef.current = now;
+      }
+
+      /* 捕获状态下没有绝对坐标：送 -1 让核心走纯位移路径。
+         clientX/Y 此时是锁顶点，本来也不能用来判定。 */
+      const { x, y } = mouseCaptured
+        ? { x: -1, y: -1 }
+        : screenToFrame(e.clientX, e.clientY);
+      /* 只在未捕获时记位置。捕获态 x/y 是 -1 哨兵，
+         写进 lastMousePosRef 会污染触摸路径的坐标基准
+         （两个模式共用这个 ref 做累加起点）。 */
+      if (!mouseCaptured) lastMousePosRef.current = { x, y };
       onMouseEvent(MouseEventKind.DOWN, x, y, 0, 0, mapButtons(e), 0);
       /* 左键按下时要补一次跨帧抬起（触摸板靠 touchEnd 补，鼠标没有这一步）。
          只对左键补，右键/中键的语义是长按不放。 */
@@ -300,31 +412,38 @@ export function EmulatorCanvas({
         }, 120);
       }
     },
-    [mouseEnabled, onMouseEvent, screenToFrame, mapButtons],
+    [mouseEnabled, onMouseEvent, screenToFrame, mapButtons, mouseCaptured,
+     captureMouse, releaseMouse, DOUBLE_RIGHT_MS],
   );
 
   const handleMouseUp = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
       if (!mouseEnabled || !onMouseEvent) return;
-      const { x, y } = screenToFrame(e.clientX, e.clientY);
-      lastMousePosRef.current = { x, y };
+      /* 捕获态没有绝对坐标，送 -1（见 applyMouse 的分流）。 */
+      const { x, y } = mouseCaptured
+        ? { x: -1, y: -1 }
+        : screenToFrame(e.clientX, e.clientY);
+      if (!mouseCaptured) lastMousePosRef.current = { x, y };
       /* 真实的抬起事件：如果 120ms 内已经由定时器补过 UP，这里再发一次也不会
          造成问题（buttons_ 置 0 是幂等的）。长按场景靠它。 */
       onMouseEvent(MouseEventKind.UP, x, y, 0, 0, 0, 0);
     },
-    [mouseEnabled, onMouseEvent, screenToFrame],
+    [mouseEnabled, onMouseEvent, screenToFrame, mouseCaptured, width, height],
   );
 
   const handleMouseLeave = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
+      /* 捕获状态下指针被锁在画布里，浏览器的 leave 是噪声，忽略 ——
+         真正的释放只认双击右键或 Esc（pointerlockchange 兜底）。 */
+      if (mouseCaptured) return;
       if (!mouseEnabled || !onMouseEvent) return;
       const { x, y } = screenToFrame(e.clientX, e.clientY);
       lastMousePosRef.current = null;
       onMouseEvent(MouseEventKind.LEAVE, x, y, 0, 0, 0, 0);
     },
-    [mouseEnabled, onMouseEvent, screenToFrame],
+    [mouseEnabled, onMouseEvent, screenToFrame, mouseCaptured],
   );
 
   const handleWheel = useCallback(
@@ -349,28 +468,13 @@ export function EmulatorCanvas({
      触摸期间同时屏蔽浏览器派发的模拟鼠标事件，否则两套都送会让
      位移翻倍、指针跑得比手指快一倍。
      ------------------------------------------------------------------ */
-  const [touchPointer, setTouchPointer] = useState<{ x: number; y: number } | null>(null);
+  /* 触摸圆圈已删除。
+     圆圈原本是「虚拟指针位置」的视觉补偿 —— 界面自己维护一份坐标，
+     只能靠它显示指针走到了哪。
 
-  /* 虚拟指针的屏幕坐标：canvas 在页面上的位置 + 帧坐标按显示尺寸放大。
-     每秒随 rAF 重算一次即可（拖动时 React 每次都会重渲染）。 */
-  const cursorStyle = (() => {
-    if (!touchPointer) return undefined;
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const r = canvas.getBoundingClientRect();
-    const box = canvas.parentElement?.getBoundingClientRect();
-    if (!box) return undefined;
-    /* 帧坐标 → 画面矩形内的归一化位置 → canvas 像素。
-       之前直接用 (touchPointer.x / width) * r.width，等于按**整块 canvas** 铺开，
-       而画面只占中间一块（外框内腔）。结果手指还没到画面边，圆圈已经跑出画布 ——
-       看起来就是"撞到无形的墙"。必须和 screenToFrame 用同一个画面矩形。 */
-    const { u, v } = frameToScreenRect(touchPointer.x, touchPointer.y);
-    return {
-      // 转成相对父容器的像素，父容器是 .screen-area（position:relative）
-      left: `${r.left - box.left + u * r.width}px`,
-      top: `${r.top - box.top + v * r.height}px`,
-    };
-  })();
+     现在坐标彻底解耦（触摸只送位移、走核心 move() 路径），
+     指针位置只存在于 ROM 显存里，圆圈再画也只是画一个和 ROM 不同的位置，
+     反而误导。真机上只有一支笔，不需要额外的指示圈。 */
 
   const handleTouchStart = useCallback(
     (e: React.TouchEvent<HTMLCanvasElement>) => {
@@ -389,15 +493,10 @@ export function EmulatorCanvas({
          这里只记下手指的物理坐标当基准，不往机器发任何东西。 */
       touchBaseRef.current = { x: touch.clientX, y: touch.clientY };
       touchSequenceRef.current = true;
-      /* 圆圈代表**光标**位置，不是手指位置。下指时就把圆圈显示在光标
-         当前所在处，让用户先看到"点会落在哪"，再决定往哪拖。
-         lastMousePosRef 初始是 null（只有鼠标移动或拖动过才有值），
-         此时光标还没在任何地方 —— 用画面中心当初始位置，
-         和 handleTouchMove 里 prev 的兜底值保持一致。 */
-      {
-        const cur = lastMousePosRef.current ?? { x: width / 2, y: height / 2 };
-        if (!lastMousePosRef.current) lastMousePosRef.current = cur;
-        setTouchPointer({ x: cur.x, y: cur.y });
+      /* 位移累加的起点。lastMousePosRef 初始是 null（鼠标或拖动过才有值），
+         给个画面中心当兜底，和 handleTouchMove 里的取值保持一致。 */
+      if (!lastMousePosRef.current) {
+        lastMousePosRef.current = { x: width / 2, y: height / 2 };
       }
     },
     [mouseEnabled, isInsideScreen, width, height],
@@ -409,8 +508,12 @@ export function EmulatorCanvas({
       e.preventDefault();
 
       const touch = e.touches[0];
-      if (!isInsideScreen(touch.clientX, touch.clientY)) return;
+      /* 手指滑出画面（进到外框黑边、甚至拖到面板上）**不能 return**。
+         已经 setPointerCapture 了，事件照常送达；这里拦掉的话，
+         手指到了画面边沿位移就断了 —— 表现就是圆圈推不到最边上，
+         和 PC 端那个"撞墙"是同一个病。
 
+         只有还没经过 handleTouchStart 建立基准点时才需要丢弃。 */
       const base = touchBaseRef.current;
       if (!base) return;
 
@@ -437,24 +540,27 @@ export function EmulatorCanvas({
       const scaleY = height / screenPxH;
 
       const prev = lastMousePosRef.current ?? { x: width / 2, y: height / 2 };
-      let nx = prev.x + dx * scaleX;
-      let ny = prev.y + dy * scaleY;
-      nx = Math.max(0, Math.min(width - 1, nx));
-      ny = Math.max(0, Math.min(height - 1, ny));
+      /* 原始累加位置 —— **不钳位**。
+         钳了就回到"圆圈推到边上再也走不动"的老毛病：
+         手指继续滑、位移却全被扔掉，学习机指针也就停住。
+         PC 端靠解耦（只送位移、坐标送 -1）修掉撞墙，移动端同理。 */
+      const rawX = prev.x + dx * scaleX;
+      const rawY = prev.y + dy * scaleY;
 
-      /* dx/dy 是**本帧位移**（步步高用），取钳位前后的实际移动量。 */
-      const moveX = nx - prev.x;
-      const moveY = ny - prev.y;
+      /* 本帧位移用**未钳位**的量，这是送给核心的真实位移。 */
+      const moveX = dx * scaleX;
+      const moveY = dy * scaleY;
 
-      lastMousePosRef.current = { x: nx, y: ny };
-      /* 圆圈代表**光标**位置：显示虚拟指针走到了哪，不是手指在哪。 */
-      setTouchPointer({ x: nx, y: ny });
+      /* 内部记账保留未钳位值：下一次从这里继续累加，
+         否则一旦撞边，钳位把超出部分吃掉，往回拉就有死区。 */
+      lastMousePosRef.current = { x: rawX, y: rawY };
 
-      /* 和鼠标同一条通路：绝对坐标 + 本帧位移都给。
-         指针位置由上面的累加算出来，所以不会被手指位置拽走。 */
-      onMouseEvent(MouseEventKind.MOVE, nx, ny, moveX, moveY, 0, 0);
+      /* 和 PC 端捕获模式一致：坐标送 -1 表示"本轮没有绝对坐标"，
+         核心走 move() 纯位移路径，不维护坐标副本、不 clamp。
+         ROM 光标走到哪由它自己决定 —— 画面上那支指针就是 ROM 画的。 */
+      onMouseEvent(MouseEventKind.MOVE, -1, -1, moveX, moveY, 0, 0);
     },
-    [mouseEnabled, onMouseEvent, width, height, isInsideScreen],
+    [mouseEnabled, onMouseEvent, width, height],
   );
 
   const handleTouchEnd = useCallback(
@@ -463,7 +569,15 @@ export function EmulatorCanvas({
       e.preventDefault();
       if (e.touches.length > 0) return;
 
-      const pos = lastMousePosRef.current ?? { x: 0, y: 0 };
+      /* 坐标送 -1：触摸拖动全程走位移路径（见 handleTouchMove），
+         点击也必须在同一条路上 —— 否则 DOWN 一进来就是正值，
+         核心 applyMouse 判定为"有绝对坐标"、调 setPointer，
+         pointerActive_ 变 true，光标的内部位置被瞬间拉到那个绝对值上，
+         点下去的位置就偏了。
+
+         位置本来就不该由界面决定：圆圈显示的是"送出去多少位移"，
+         ROM 光标在哪边由 ROM 自己算。 */
+      const pos = { x: -1, y: -1 };
 
       /* 判别「点一下」还是「拖动」：
          手指几乎没动（< 10px）就当作点击 —— 补一对 DOWN/UP，
@@ -489,7 +603,6 @@ export function EmulatorCanvas({
       lastScreenPosRef.current = null;
       touchBaseRef.current = null;
       touchMovedRef.current = false;
-      setTouchPointer(null);
       /* 合成 mouse 事件在 touchend 之后才派发，延后一拍才解除屏蔽。 */
       window.setTimeout(() => {
         touchSequenceRef.current = false;
@@ -662,6 +775,38 @@ export function EmulatorCanvas({
      用 absolute + inset:0 撑满 canvas 所在的定位父元素是不够的 ——
      父元素 .screen-area 比画面大（含黑边），所以要按 canvas 的实际矩形定位。 */
   const [screenBox, setScreenBox] = useState<{ left: number; top: number; width: number; height: number; radius: number } | null>(null);
+
+  /* 同步 Pointer Lock 的真实状态。
+     用户按 Esc 时浏览器会自己解除锁定，这一步必须接住 ——
+     否则前端以为还在捕获、继续按位移处理，实际系统已经在给真实坐标了。 */
+  useEffect(() => {
+    const onChange = () => {
+      const locked = document.pointerLockElement === canvasRef.current;
+      setMouseCaptured(locked);
+      if (locked) {
+        /* 上游：捕获后画面右下角提示 4 秒自动消失。 */
+        setCaptureHint(true);
+        if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = window.setTimeout(() => setCaptureHint(false), 4000);
+      }
+      if (!locked) {
+        /* 解锁时清掉上一次的位置，下次点击重新按真实坐标算。 */
+        lastMousePosRef.current = null;
+        rightArmedRef.current = false;
+        if (mouseEnabled && onMouseEvent) {
+          /* 指针离开画面：停止核心侧虚拟指针推进（对齐上游 releasePointer）。
+             坐标给画面中心，只是占位，LEAVE 不带位移。 */
+          onMouseEvent(MouseEventKind.LEAVE, width / 2, height / 2, 0, 0, 0, 0);
+        }
+      }
+    };
+    document.addEventListener('pointerlockchange', onChange);
+    return () => {
+      document.removeEventListener('pointerlockchange', onChange);
+      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
+    };
+  }, [mouseEnabled, onMouseEvent, width, height]);
+
   useEffect(() => {
     const sync = () => {
       const canvas = canvasRef.current;
@@ -727,14 +872,26 @@ export function EmulatorCanvas({
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
         onContextMenu={(e) => mouseEnabled && e.preventDefault()}
-        style={{ cursor: mouseEnabled ? 'crosshair' : 'default' }}
+        /* 捕获后光标由浏览器 Pointer Lock 自动隐藏；这里再显式给 none，
+           防止个别浏览器锁定时仍残留箭头。未捕获时 crosshair 表示可点击捕获。 */
+        style={{ cursor: mouseEnabled ? (mouseCaptured ? 'none' : 'crosshair') : 'default' }}
       />
 
-      {/* 触摸时的虚拟指针：让用户看得见手指把指针拖到了哪。
-          定位用 canvas 的实际位置 + 显示尺寸换算成绝对像素 ——
-          百分比会相对 .screen-area 算，画面居中留黑边时就偏了。 */}
-      {touchPointer && (
-        <div className="touch-cursor" style={cursorStyle} />
+      {/* 鼠标捕获提示：画面右下角，4 秒后自动消失（对齐上游）。
+          捕获期间指针被隐藏，用户需要知道怎么退出来。 */}
+      {captureHint && screenBox && (
+        <div
+          className="capture-hint"
+          style={{
+            left: `${screenBox.left}px`,
+            top: `${screenBox.top}px`,
+            width: `${screenBox.width}px`,
+            height: `${screenBox.height}px`,
+            borderRadius: `${screenBox.radius}px`,
+          }}
+        >
+          <div className="capture-hint-box">双击右键释放鼠标</div>
+        </div>
       )}
 
       {/* 关机提示：电视机屏幕正中一个电源图标，下面两行字。

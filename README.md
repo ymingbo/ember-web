@@ -39,16 +39,22 @@ Emscripten 编译成 WebAssembly，前端是 React + Vite，产物是纯静态�
 之所以把它放进仓库而不是让使用者自己去拉，是为了让克隆下来就能直接构建 —— 版本锁定，
 不会因为上游更新导致编译失败。上游更新后同步这个目录即可。
 
-相对上游原样代码，本目录有三处**移植必需的改动**，其余与上游 0.4.5 完全一致：
+相对上游原样代码，本目录有两处**移植必需的改动**，其余与上游 0.4.5 完全一致：
 
-**1. 裕兴鼠标指针跟随（3 个文件）**
+**1. 裕兴鼠标指针位移（2 个文件）**
 
-`bootstrap/machines/yuxing/yuxing.cpp`、`logic/hardware/mouse-yuxing/mouse-yuxing.cpp`、
-`mouse-yuxing.hpp`。
+`bootstrap/machines/yuxing/yuxing.cpp`、`logic/hardware/mouse-yuxing/mouse-yuxing.cpp`。
 
-上游按「界面送来 dx/dy → 累加 → clamp 到 ±127」处理鼠标位移。快速甩动时一帧累加几百像素，
-超出部分被 clamp 丢掉，指针永远追不上。改成界面直接送**绝对坐标**，`MouseYuxing::syncFrame()`
-每帧向目标逼近（单帧最多走 `MAX_STEP`），没走完的留到下一帧，一位位移都不会少。
+在**上游原有的纯位移路径**上补两条：
+
+- `applyMouse` 见到 `x/y` 为负（界面声明「本轮没有绝对坐标」）就走 `mouse_.move(dx, dy)`，
+  小数余数留到下一次，慢速移动不丢步 —— 这是上游 0.4.5 就有的写法
+- `syncFrame` 在位移模式下把 `pendingX_` 直接累进 `pointerX_`，**不钳位**
+
+保留了一个可选的绝对坐标入口（`setPointer`），供未捕获的普通鼠标使用；
+从位移模式切回它时第一帧对齐到目标、不产生位移，避免光标倒跳。
+
+这样 ROM 收到的始终是位移流，指针位置只存在于 ROM 显存，界面不维护第二份坐标。
 
 **2. `PAGE_SIZE` 改名 `ROM_PAGE_SIZE`（6 个文件）**
 
@@ -60,7 +66,7 @@ Emscripten 编译成 WebAssembly，前端是 React + Vite，产物是纯静态�
 `logic/hardware/paging-um6576/paging-um6576.hpp`、`bootstrap/machines/sb97/sb97-board.hpp`、
 `logic/hardware/dma-2a03/dma-2a03.cpp`、`logic/hardware/dma-um6576/dma-um6576.cpp`。
 
-这三处改动都只影响编译与模拟手感，不改变机型行为。该目录使用 GPL-3.0-only 许可，原始版权归 sungbin 所有。
+这两处改动都只影响编译与模拟手感，不改变机型行为。该目录使用 GPL-3.0-only 许可，原始版权归 sungbin 所有。
 
 ### ROM 扩展名
 
@@ -125,6 +131,62 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 - `web/dist/` 是纯静态产物，可直接丢到任意子目录部署；资源引用为相对路径。
 
 ## 版本更新
+
+### 1.0.5 — 鼠标指针解耦
+
+这一版解决学习机鼠标指针「滑不到画面边」「推不满」的老问题，PC 端和移动端都修了。
+做法不是打补丁，而是**把移植时打断的路径接回上游原样**。
+
+**问题：指针撞墙、画面覆盖不满**
+
+界面侧把指针坐标钳在画面范围内，核心 `setPointer` 又钳一次 `targetX_ = clamp(absX, 0, 255)`。
+坐标一到边界，目标就封顶、内部累加器不再增长，指针停住 —— 画面边上那一片永远走不到。
+手机端能直接看出来：触摸圆圈已经贴到画面边沿，推不动了。
+
+而 Pointer Lock 下系统光标是**无限可动**的（`ClipCursor(1×1)` 把它钉住，但仍收相对位移），
+根本不存在边界。界面一钳，两边就此脱节。
+
+**根因：移植时加的绝对坐标模式**
+
+上游 `MouseYuxing` **根本没有绝对坐标模式** —— `YuxingMachine::applyMouse` 从头到尾只有一句
+`mouse_.move(wholeX, wholeY, buttons)`。ROM 收到的是纯位移流，光标走到哪由 ROM 自己决定，
+模拟器不维护第二份坐标，自然不存在「两份坐标对不上」。
+
+移植时加 `setPointer` 是为了修「指针追不上」，而那个毛病本身来自 `move()` 路径把位移钳到 ±127。
+绕一圈之后 `move()` 变成死代码（`pendingX_` 只写不读），只能靠 `setPointer` 硬撑，于是撞墙。
+
+**改法：解耦，界面只报位移**
+
+| 位置 | 改动 |
+|---|---|
+| 前端捕获/触摸 | 只发 `dx/dy`，`x/y` 送 `-1` 表示「本轮没有绝对坐标」，**不再钳位** |
+| 核心 `applyMouse` | 见到负值走 `mouse_.move()`，小数余数留到下一次（慢速移动不丢步） |
+| 核心 `syncFrame` | 位移直接累进 `pointerX_`，**不 clamp**；`pendingX_` 只在位移分支清零 |
+| 核心 `setPointer` | 从位移模式切回绝对坐标时，第一帧对齐到目标不产生位移，`pointerOld_` 一并跟上 |
+
+**顺带修正的三处**
+
+- 触摸路径同样拆掉 `isInsideScreen` 拦截与坐标钳位（PC 与移动端是两段独立代码，只改一处不够）
+- 点击事件也必须送 `-1`：DOWN/UP 送正值会让 `applyMouse` 调 `setPointer`，位置被瞬间拉到绝对值上，点下去就偏了
+- 捕获态坐标哨兵不再写入共用的 `lastMousePosRef`，避免污染触摸路径的位移累加起点
+
+**删掉移动端的触摸圆圈**
+
+圆圈原本是「界面自己维护指针坐标」时的补偿。坐标解耦后指针位置只存在于 ROM 显存，
+圆圈画的是「界面以为指针在哪」，和 ROM 实际画的指针必然不同步 —— 等于凭空造出第二个指针。
+真机上只有一支笔，不需要额外指示。
+
+**上游的交互规则照抄 `help/manual/input.md`**
+
+1. 点击画面捕获鼠标，**第一次点击只用来捕获，不送给机器**
+2. 捕获后指针隐藏，移动和按键送给机器
+3. **双击鼠标右键释放**（上游 `kDoubleRightClick = 400ms`）
+4. 画面右下角提示「点击捕获鼠标，双击右键释放」，4 秒后自动消失
+
+浏览器对应 Pointer Lock，`unadjustedMovement: true` 关掉系统鼠标加速；不支持时退回普通锁定。
+按 Esc 退出也接住了（监听 `pointerlockchange` 同步真实状态）。
+
+**升级无需任何操作**，覆盖部署包即可。
 
 ### 1.0.4 — 同步上游 Ember 0.4.5
 
