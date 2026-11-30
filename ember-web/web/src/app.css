@@ -81,6 +81,19 @@ body {
   border-bottom: 1px solid #30363d;
   /* 顶栏是 flex 容器，宽度由 padding 决定，box-sizing 保证不额外撑宽 */
   box-sizing: border-box;
+  /* 压在面板（抽屉 z-index:20）**之上**。
+
+     面板展开时的高度上限是 62vh（空隙紧张时走 overlay 分支，见 App 的
+     --panel-max-h 实测段）。宽屏手机上 62vh 可能超过「顶栏下沿到把手上沿」
+     这段距离 —— 实测 900x450 时面板 top=39 正好贴住顶栏 bottom=39，
+     一个像素的余量都没有，内容再多点、顶栏再高一点就会盖上去。
+
+     顶栏是机型选择/开关这些全局入口，被面板盖住就点不到了，
+     所以不管面板长多高都由顶栏盖住它。
+
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。 */
+  position: relative;
+  z-index: 40;
 }
 
 .brand {
@@ -872,6 +885,16 @@ input[type='range'] {
   border-top: 1px solid #30363d;
   overflow: hidden;
   white-space: nowrap;
+  /* 压在抽屉（z-index:20）**之上**：面板收起时向下滑，必然经过底栏这一行，
+     面板是半透明毛玻璃底，滑过去会把底栏文字糊掉。
+
+     靠位移让它「别滑到底栏」不可靠 —— 面板高度随机型外设项数变、
+     视口高度也变，算出来的距离总会有不够的时候（实测小屏上压了 16px）。
+     把底栏提到最上层，则无论面板怎么滑、滑多远都不影响底栏。
+
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。 */
+  position: relative;
+  z-index: 30;
 }
 
 .hint-mouse {
@@ -1126,6 +1149,15 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   /* 手柄已用 .pad-wrap 的 scale 兜住窄屏，不需要横向滚动 ——
      overflow-x:auto 反而会在缩放时冒出滚动条，把底栏顶高。 */
   overflow: hidden;
+  /* 压在面板（抽屉 z-index:20）**之上**。
+     手柄打开时占着底栏上方一整条，而面板展开会往上长、可能盖到这块区域。
+     面板从手柄上面滑过去会显得手柄「被穿透」，看着割裂 ——
+     手柄是用户正在按的实体控件，任何时候都该在最上层。
+
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。
+     不用更高：底栏 30 还在上面，层级顺序保持 底栏 > 手柄 > 面板。 */
+  position: relative;
+  z-index: 25;
 }
 
 /* ------------------------------------------------------------------ 移动端 */
@@ -1234,8 +1266,15 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     max-width: 100%;
     /* 桌面端的固定宽度在这里必须撤掉，否则手机上抽屉会被撑到 280px 而不是满宽 */
     min-width: 0;
-    /* 高度由内容决定，上限 62vh */
-    max-height: 62vh;
+    /* 高度上限：展开和收起**都必须生效**，否则收起瞬间高度会跳变。
+       展开时由 App 实测写入 --panel-max-h：
+         · 画面下方空隙宽裕 → 只长到空隙里，不盖住电视机
+         · 空隙紧张 → 变量被移除，退回 62vh，向上覆盖画面
+       收起时必须沿用同一个值 —— 以前只写在 .sidebar.open 上，
+       收起时退回 62vh，面板高度一下子从「空隙高度」涨回「内容高度」，
+       多出来的那截从把手下面冒出来一闪而过（实测 160px → 347px）。
+       默认值写在 var() 第二参数上，作为变量未定义时的兜底。 */
+    max-height: var(--panel-max-h, 62vh);
     pointer-events: none;
     padding: 0;
     border-left: none;
@@ -1248,33 +1287,40 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     background: rgba(22, 27, 34, 0.72);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
-    /* 收起：整体位移到自身高度之外（+ 一点余量），完全滑出容器 */
-    transform: translateY(calc(100% + 8px));
+    /* 收起：必须滑到**整个视口之外**，而不是「滑到把手下面」。
+       面板 bottom 定位在把手上沿（bottom: 24px），从那里往下滑，
+       滑的距离不够就会停在底栏那一片上方 —— 面板是半透明毛玻璃
+       （rgba(22,27,34,0.72) + blur），压在底栏上会让底栏文字糊成一片。
+
+       位移 = 自身高度 + 24px（让开把手那一行）+ 100vh（保证整块出视口）。
+       以前只写 100% + 零星余量，面板矮的时候算出来刚好不够，
+       底栏下半截就被盖住了（实测重叠 16px）。
+
+       用 100vh 而不是继续加常数：无论视口多高、面板多矮，都一定滑出去。 */
+    transform: translateY(calc(100% + 24px + 100vh));
     will-change: transform;
     /* 曲线：cubic-bezier(0.32, 0.72, 0, 1) 起步快、收尾长缓，
-       比 ease-out 更贴手；收起 0.32s 利落，展开 0.42s 稍慢更稳重。 */
-    transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
-                opacity 0.24s ease;
-    opacity: 0;
+       比 ease-out 更贴手；收起 0.32s 利落，展开 0.42s 稍慢更稳重。
+
+       只过渡 transform，**不做淡入淡出**：面板靠滑进滑出已经足够干脆，
+       再叠一层透明度只会让收起过程显得拖沓（原来 opacity 先走 0.24s，
+       比 0.32s 的位移先结束，两者不同步，看着像「先淡一半再滑走」）。 */
+    transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
     z-index: 20;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.7);
   }
 
   .sidebar.open {
     transform: translateY(0);
-    opacity: 1;
     pointer-events: auto;
-    transition-duration: 0.42s, 0.28s;
-    /* 展开高度上限由 App 实测决定（--panel-max-h）：
-         · 画面下方空隙宽裕 → 只长到空隙里，不盖住电视机
-         · 空隙紧张 → 变量被移除，退回默认的 62vh，向上覆盖画面
-       默认值是「变量未定义时」的兜底，所以写在 var() 的第二参数上。 */
-    max-height: var(--panel-max-h, 62vh);
+    transition-duration: 0.42s;
   }
 
-  /* 内容区：收起时不可见，避免高度过渡过程中内容从把手下面漏出来。 */
+  /* 内容区：收起时禁止交互。
+     以前这里还配了 opacity 过渡，用来避免内容从把手下面漏出来 ——
+     现在面板高度在收起时保持不变（--panel-max-h 在基础样式上生效），
+     transform 一滑就整体移出视口，不会漏，也就不需要淡出了。 */
   .sidebar:not(.open) .sidebar-body {
-    opacity: 0;
     pointer-events: none;
   }
 
@@ -1283,7 +1329,6 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     overflow-y: auto;
     flex: 1 1 auto;
     min-height: 0;
-    transition: opacity 0.18s ease;
   }
 
   /* 下栏把手：固定在容器底部的独立一行，永远可见、可点。
@@ -1311,6 +1356,17 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     touch-action: none;
     pointer-events: auto;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.7);
+    /* 层叠压在面板**之上**：面板是 z-index:20 的定位层，把手若不设级别
+       就是 static/auto，会被面板盖住。
+
+       面板收起时向下滑，滑动过程必然经过把手所在的那一行 —— 不管位移算得多准，
+       中间帧都会扫过去。靠调位移余量让「最终状态」不重叠，只能救收完那一刻，
+       过渡过程中照样糊住把手。所以真正的解法是把手永远在上层。
+
+       面板展开时本来就停在把手上沿（bottom: 24px），不会盖到把手，
+       提级别不影响展开态的样子。 */
+    z-index: 21;
+    position: relative;
     /* 面板滑动时把手没有任何位移，不需要 transition */
   }
 

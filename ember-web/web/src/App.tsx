@@ -95,7 +95,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.0.5';
+const RELEASE_VERSION: string = '1.0.6';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -103,7 +103,7 @@ const RELEASE_VERSION: string = '1.0.5';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.61.4';
+export const WORK_VERSION: string = '2.62.4';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -403,9 +403,45 @@ export default function App() {
     return seen;
   }, [machines]);
 
+  /* 面板**实际盖住画面**时把它收起来。
+     开机 / 关机 / 复位都调一次 —— 按下这三个键说明要操作机器了，面板挡着就该让开。
+
+     判据直接复用上面那段布局实测的结论 dataset.panelMode，不另算一套：
+
+       'gap'      面板只长到画面下方的空隙里，**不遮挡** → 什么都不做
+       'overlay'  空隙不够，面板向上覆盖画面，**遮挡** → 收起
+
+     为什么不自量矩形：那段实测已经把 --panel-max-h（面板真实高度上限）、
+     触屏手柄、虚拟键盘占位都算进去了，是「布局最终效果」的唯一真相。
+     再写一套量法，迟早会和它对不上（同一个界面出现两种判断）。
+
+     为什么不用设备类型 / 宽度阈值：同一档宽度下布局还会变 ——
+     平板横屏、窄窗口笔记本、开着触屏手柄或虚拟键盘（会把面板顶高盖住画面），
+     靠「是不是手机」猜必然有猜错的情况。量出来的遮挡才是真遮挡。
+
+     桌面端天然不触发：侧栏是并排的常驻列，不盖画面，panelMode 那套只在窄屏生效，
+     桌面下为 'gap'（或不设），所以这里不会误收。 */
+  const collapseDrawerIfCoveringScreen = useCallback(() => {
+    /* 桌面端直接跳过。它的侧栏是并排的常驻列，根本不存在「盖住画面」。
+
+       注意 panelMode 在桌面端也是 'overlay'，不能单凭它判断 ——
+       桌面 .drawer-handle 是 display:none，getBoundingClientRect() 全 0，
+       实测那段算出 gap = 0 - 画面下沿 = 负数，于是落入「空隙紧张」分支。
+       那个 'overlay' 对桌面毫无意义（桌面没有抽屉层），是测量方式的副产品。
+
+       所以先排除「没有抽屉」的情形：只要 .drawer 不是 fixed 浮层就不管。 */
+    const drawer = document.querySelector('.drawer');
+    if (!drawer || getComputedStyle(drawer).position !== 'fixed') return;
+    if (document.documentElement.dataset.panelMode === 'overlay') {
+      setDrawerOpen(false);
+    }
+  }, []);
+
   const handleLoadRom = useCallback(
     async (file: File) => {
       const arrayBuffer = await file.arrayBuffer();
+      /* loadRom 只把状态置成 ready，**不开机** —— powerOn 由用户自己点。
+         所以这里不收面板：机器还没跑，用户多半还要继续在面板上选东西。 */
       await loadRom(new Uint8Array(arrayBuffer), file.name);
     },
     [loadRom],
@@ -422,7 +458,11 @@ export default function App() {
         const buf = new Uint8Array(await res.arrayBuffer());
         const ok = await loadRom(buf, item.label, item.machine);
         // powerOn 是同步的，loadRom 成功就直接开机
-        if (ok) powerOn();
+        if (ok) {
+          powerOn();
+          /* 开机了就把面板让开 —— 面板盖着画面没法操作机器。 */
+          collapseDrawerIfCoveringScreen();
+        }
       } catch (e) {
         // 错误对象不能直接拼字符串，取 message
         setRenderError(`加载「${item.label}」失败：${(e as Error).message}`);
@@ -430,7 +470,7 @@ export default function App() {
         setBootingId(null);
       }
     },
-    [loadRom, powerOn],
+    [loadRom, powerOn, collapseDrawerIfCoveringScreen],
   );
 
   /* 下拉框选择：内置机型 → 加载开机；经典 FC → 只切机型不动 ROM；
@@ -598,15 +638,39 @@ export default function App() {
           <div className="panel">
             <h3 className="panel-title">控制</h3>
             <div className="panel-row">
-              <button className="btn btn-primary" onClick={powerOn} disabled={state.status === 'idle'}>
+              {/* 开机 / 关机 / 复位：按下就说明要操作机器了，
+                  面板若正盖在画面上就让开（判据见 collapseDrawerIfCoveringScreen）。
+                  不遮挡的布局（桌面侧栏并排）什么都不做。 */}
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  powerOn();
+                  collapseDrawerIfCoveringScreen();
+                }}
+                disabled={state.status === 'idle'}
+              >
                 开机
               </button>
-              <button className="btn" onClick={powerOff} disabled={state.status === 'idle'}>
+              <button
+                className="btn"
+                onClick={() => {
+                  powerOff();
+                  collapseDrawerIfCoveringScreen();
+                }}
+                disabled={state.status === 'idle'}
+              >
                 关机
               </button>
             </div>
             <div className="panel-row">
-              <button className="btn" onClick={reset} disabled={!running}>
+              <button
+                className="btn"
+                onClick={() => {
+                  reset();
+                  collapseDrawerIfCoveringScreen();
+                }}
+                disabled={!running}
+              >
                 复位
               </button>
               <button
