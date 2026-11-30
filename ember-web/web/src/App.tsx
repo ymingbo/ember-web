@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmulator } from './hooks/useEmulator';
+import { useTheme } from './hooks/useTheme';
 import { EmulatorCanvas, type RenderMode } from './components/EmulatorCanvas';
 import { KeyboardController } from './components/KeyboardController';
 import { OnScreenController } from './components/OnScreenController';
@@ -95,7 +96,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.0.6';
+const RELEASE_VERSION: string = '1.0.7';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -103,7 +104,7 @@ const RELEASE_VERSION: string = '1.0.6';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.62.4';
+export const WORK_VERSION: string = '2.63.6';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -232,6 +233,9 @@ export default function App() {
     frameRateMode,
     setFrameRateMode,
     setVolume,
+    muted,
+    toggleMute,
+    captureScreenshot,
     sendKey,
     sendMouse,
     floppyStates,
@@ -249,6 +253,9 @@ export default function App() {
     tapeRewind,
   } = useEmulator();
 
+  /* 主题：默认跟随系统，用户点顶栏图标后记住选择 */
+  const { theme, toggleTheme } = useTheme();
+
   const [renderMode, setRenderMode] = useState<RenderMode>('webgl');
   /* 画面平滑：默认开启双线性插值。
      照 ember win32 的 display.filter 设置（screen-window.cpp:326），
@@ -259,6 +266,8 @@ export default function App() {
   const [modeInfo, setModeInfo] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [volume, setVolumeState] = useState(0.5);
+  /* 截图后的提示文字，几秒后自动消失 */
+  const [shotMsg, setShotMsg] = useState('');
   /* 触屏手柄：**默认关闭**，手机端也一样，由用户在侧栏开关里自己打开。
      曾按 pointer:coarse 在手机上默认打开，用户明确要求改回默认关。 */
   const [showTouchControls, setShowTouchControls] = useState(false);
@@ -267,29 +276,46 @@ export default function App() {
   const [showVirtualKeyboard, setShowVirtualKeyboard] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
 
-  /* 是否需要虚拟键盘（= 触屏设备或窄窗口）。
-     桌面浏览器有实体键盘，顶栏那个「键盘」按钮纯属多余，隐藏掉。
-     判断用「触点能力 or 窗口宽度」，不用 CSS 的 pointer 媒体特性 ——
-     无头浏览器和部分安卓 WebView 里 pointer: fine / coarse 双双不匹配，
-     靠它判断会失效。 */
+  /* 是否需要虚拟键盘 —— 只看**真实的触屏能力**。
+     桌面浏览器有实体键盘，顶栏那个「键盘」按钮纯属多余；
+     窗口宽度不能作为判据（PC 上把窗口拖窄并不是触屏设备）。
+
+     为什么不用 matchMedia('(pointer: coarse)')：
+     这个媒体特性在不少 Windows 机器上会误报为 coarse —— 装了触摸屏驱动、
+     某些触摸板、甚至显卡/外设驱动注册的 HID 设备都会让它变成 coarse，
+     结果就是普通 PC 上也冒出这个按钮。实测就踩到了这个坑。
+
+     改用两个更硬的信号：
+       · navigator.maxTouchPoints > 0  → 有几点触控能力
+       · 'ontouchstart' in window      → 浏览器支持触摸事件
+     两者取或。这两个都由浏览器内核直接给出，不会被外设驱动误报。 */
   const [kbCapable, setKbCapable] = useState(false);
   useEffect(() => {
     const compute = () => {
-      const touch =
-        (navigator.maxTouchPoints ?? 0) > 0 ||
-        (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-      const narrow = window.innerWidth < 820;
-      const on = touch || narrow;
-      setKbCapable(on);
+      /* 判据只认 maxTouchPoints —— 浏览器内核实测报告当前有几个触点。
+         · 桌面台式机：0
+         · 带触摸板的笔记本：0（触摸板不是触屏，不计入）
+         · 真触屏设备（手机/平板/触屏本）：1 或更多
+       */
+      const touch = (navigator.maxTouchPoints ?? 0) > 0;
+      setKbCapable(touch);
       /* 同步给 CSS，用来隐藏按钮 —— 首帧渲染前就能生效，避免闪一下 */
-      document.documentElement.dataset.kbCapable = on ? '1' : '0';
+      document.documentElement.dataset.kbCapable = touch ? '1' : '0';
     };
     compute();
-    window.addEventListener('resize', compute);
-    window.addEventListener('orientationchange', compute);
+
+    /* 真收到触摸事件 → 确认是触屏设备，显示按钮。
+       只做加法不做减法：触屏用户如果一直没碰屏幕，按钮不该因此消失。 */
+    const onFirstTouch = () => {
+      document.documentElement.dataset.kbCapable = '1';
+      setKbCapable(true);
+      window.removeEventListener('touchstart', onFirstTouch, true);
+    };
+    window.addEventListener('touchstart', onFirstTouch, true);
+
+    /* 不监听 resize / orientationchange：判据里没有窗口尺寸。 */
     return () => {
-      window.removeEventListener('resize', compute);
-      window.removeEventListener('orientationchange', compute);
+      window.removeEventListener('touchstart', onFirstTouch, true);
     };
   }, []);
 
@@ -555,16 +581,50 @@ export default function App() {
               纯属多余。判断用「触点数 or 窄窗口」——纯 CSS 的 pointer 特性
               在部分环境（无头浏览器、某些安卓 WebView）两个值都不匹配，
               靠它隐藏会失效。 */}
-          {state.isLearningMachine && running && kbCapable && (
+          {/* 触屏手柄开关：任何机型都能用（FC 卡带也能用手柄玩）。
+              和侧栏那个复选框是同一个状态，顶栏这个是快捷入口 ——
+              手机上侧栏是抽屉，要先展开再勾选，多两步。 */}
+          <button
+            type="button"
+            className={`topbar-pad ${showTouchControls ? 'on' : ''}`}
+            title={showTouchControls ? '收起触屏手柄' : '显示触屏手柄'}
+            aria-pressed={showTouchControls}
+            onClick={() => {
+              setShowTouchControls((v) => !v);
+              // 打开手柄时收起抽屉 —— 抽屉展开会盖住底部手柄（同侧栏复选框的处理）
+              if (!showTouchControls) setDrawerOpen(false);
+            }}
+          >
+            <span className="lbl-full">{showTouchControls ? '🕹 收起' : '🕹 手柄'}</span>
+            <span className="lbl-icon" aria-hidden="true">
+              🕹
+            </span>
+          </button>
+          {/* 虚拟键盘开关：只在学习机机型出现（FC 卡带没有键盘）。 */}
+          {state.isLearningMachine && kbCapable && (
             <button
               type="button"
               className={`topbar-kb ${showVirtualKeyboard ? 'on' : ''}`}
               title={showVirtualKeyboard ? '收起键盘' : '展开键盘'}
               onClick={() => setShowVirtualKeyboard((v) => !v)}
             >
-              {showVirtualKeyboard ? '⌨ 收起' : '⌨ 键盘'}
+              <span className="lbl-full">{showVirtualKeyboard ? '⌨ 收起' : '⌨ 键盘'}</span>
+              <span className="lbl-icon" aria-hidden="true">
+                ⌨
+              </span>
             </button>
           )}
+          {/* 主题切换：亮/暗之间切，点过之后记住选择（不再跟随系统）。
+              图标用太阳/月亮，含义直白，不需要文字说明。 */}
+          <button
+            type="button"
+            className="topbar-theme"
+            title={theme === 'dark' ? '切换到亮色' : '切换到暗色'}
+            aria-label={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
+            onClick={toggleTheme}
+          >
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
           <button
             type="button"
             className="topbar-about"
@@ -734,7 +794,7 @@ export default function App() {
           </div>
 
           <div className="panel">
-            <h3 className="panel-title">音量</h3>
+            <h3 className="panel-title">声音</h3>
             <div className="panel-row">
               <input
                 type="range"
@@ -743,8 +803,40 @@ export default function App() {
                 step={0.05}
                 value={volume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                aria-label="音量"
               />
               <span className="vol-val">{Math.round(volume * 100)}%</span>
+              {/* 一键静音：不动音量条的值，只把输出压 0，取消时恢复原音量 */}
+              <button
+                type="button"
+                className={`mini-btn${muted ? ' on' : ''}`}
+                onClick={toggleMute}
+                title={muted ? '取消静音' : '静音'}
+                aria-pressed={muted}
+              >
+                {muted ? '🔇' : '🔊'}
+              </button>
+            </div>
+          </div>
+
+          {/* ---- 截图：截的是机器画面本身，不含 3D 电视外壳和渲染效果 ---- */}
+          <div className="panel">
+            <h3 className="panel-title">截图</h3>
+            <div className="panel-row">
+              <button
+                type="button"
+                className="mini-btn wide"
+                onClick={() => {
+                  const ok = captureScreenshot();
+                  setShotMsg(ok ? '已保存到下载目录' : '当前没有画面可截');
+                  window.setTimeout(() => setShotMsg(''), 3000);
+                }}
+                disabled={state.status !== 'running'}
+                title="把当前画面存成 PNG"
+              >
+                保存当前画面
+              </button>
+              {shotMsg && <span className="vol-val">{shotMsg}</span>}
             </div>
           </div>
 
@@ -787,9 +879,13 @@ export default function App() {
               触屏手柄
             </label>
 
-            {/* 虚拟键盘开关只在学习机机型出现 —— FC 卡带没有键盘，
-                显示出来只会让人困惑。点开即弹系统输入法。 */}
-            {state.isLearningMachine && (
+            {/* 虚拟键盘开关：学习机机型 + 触屏设备才出现。
+                两个条件都要 ——
+                  · 学习机：FC 卡带没有键盘，显示出来只会让人困惑
+                  · 触屏：桌面有实体键盘，这个开关纯属多余
+                触点判据用 maxTouchPoints（与顶栏按钮同一套），
+                不用 pointer: coarse —— 触摸板会被报成 coarse，PC 上会误显示。 */}
+            {state.isLearningMachine && kbCapable && (
               <label className="switch">
                 <input
                   type="checkbox"
@@ -831,11 +927,19 @@ export default function App() {
           main 不知道它存在，于是画面按全屏高度排版，被底部栏盖住/顶出。
           之前靠 calc 手算让位，只要多一条栏就必然算错。 */}
       <div className="bottom-stack" ref={stackRef}>
-        {showTouchControls && (
-          <div className="touch-bar">
+        {/* 手柄常驻挂载，用 CSS class 控制显隐 —— 条件渲染会直接增删 DOM，
+            没有任何过渡，视觉上就是「啪」一下冒出来。改成常驻后由
+            .touch-bar 的 max-height + .pad-wrap 的 translateY 做上滑动效。
+            关闭时外面套 aria-hidden 并禁用内部 pointer-events，
+            避免透明状态下还能误点到看不见的按键。 */}
+        <div
+          className={`touch-bar ${showTouchControls ? 'open' : ''}`}
+          aria-hidden={!showTouchControls}
+        >
+          <div className="touch-bar-inner">
             <OnScreenController port={1} onButtonDown={pressButton} onButtonUp={releaseButton} />
           </div>
-        )}
+        </div>
 
 
         <footer className="bottombar">

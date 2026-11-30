@@ -249,8 +249,8 @@ export const VirtualKeyboard = forwardRef<VirtualKeyboardHandle, VirtualKeyboard
           box.id = '__kbd_log';
           box.style.cssText =
             'position:fixed;left:0;right:0;top:40px;z-index:99999;max-height:45vh;overflow:auto;' +
-            'margin:0;padding:8px;font-size:11px;line-height:1.5;color:#c9d1d9;' +
-            'background:rgba(13,17,23,.94);border-bottom:1px solid #30363d;white-space:pre-wrap';
+            'margin:0;padding:8px;font-size:11px;line-height:1.5;color:var(--text-primary);' +
+            'background:var(--bg-base);border-bottom:1px solid var(--border);white-space:pre-wrap';
           document.body.appendChild(box);
         }
         box.textContent = log.slice(-14).join('\n');

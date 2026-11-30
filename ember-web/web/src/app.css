@@ -1,3 +1,106 @@
+/* ==================================================================
+ * 主题：暗色（默认）/ 亮色
+ *
+ * 所有颜色收敛到这里，组件只引用 var(--xxx)。
+ * 切换：html[data-theme="dark" | "light"]，由 useTheme 钩子写入。
+ * 默认**暗色**，不看系统偏好；用户点顶栏按钮切到亮色后记住选择。
+ *
+ * 配色：暗色 = GitHub Dark，亮色 = GitHub Light，同一设计语言。
+ * 亮色的强调色由 #58a6ff 加深到 #0969da —— 浅蓝在白底上对比度不足。
+ *
+ * 有意不跟主题变的：
+ *   · 触屏手柄的木纹机身（木色本该是木色，跟随主题会失真）
+ *   · 3D 电视外壳（WebGL 着色器内的颜色，CSS 变量管不到）
+ *   · 纯黑遮罩与投影（rgba(0,0,0,x) 原样保留）
+ * ================================================================== */
+
+:root,
+:root[data-theme="dark"] {
+  --bg-base: #0d1117;
+  --bg-surface: #161b22;
+  --bg-inset: #21262d;
+  --border: #30363d;
+  --border-strong: #484f58;
+  --text-bright: #e6edf3;
+  --text-primary: #c9d1d9;
+  --text-muted: #8b949e;
+  --text-dim: #6e7681;
+  --accent: #58a6ff;
+  --accent-strong: #1f6feb;
+  --accent-hover: #388bfd;
+  --accent-soft: #79c0ff;
+  --success: #238636;
+  --success-bright: #3fdc72;
+  --success-text: #7ee787;
+  --warning: #d29922;
+  --warning-deep: #9e6a03;
+  --danger: #f85149;
+  --danger-text: #ff7b72;
+  --white: #fff;
+  --black: #000;
+  --power-off-icon: #4a5568;
+  --power-off-sub: #586069;
+  --tag-learn-bg: #3d2b00;
+  --floppy-led-off: #253d2c;
+  --bg-surface-a72: rgba(22, 27, 34, 0.72);
+  --bg-surface-a78: rgba(22, 27, 34, 0.78);
+  --bg-surface-a55: rgba(22, 27, 34, 0.55);
+  --text-muted-a28: rgba(139, 148, 158, 0.28);
+  --accent-hover-a12: rgba(56, 139, 253, 0.12);
+  --border-a80: rgba(48, 54, 61, 0.8);
+  --success-bright-a85: rgba(63, 220, 114, 0.85);
+  --danger-a22: rgba(248, 81, 73, 0.133333);
+  --accent-strong-a33: rgba(31, 111, 235, 0.2);
+  --warning-deep-a33: rgba(158, 106, 3, 0.2);
+  --warning-deep-a22: rgba(158, 106, 3, 0.133333);
+  --success-a33: rgba(35, 134, 54, 0.2);
+  --bg-surface-acc: rgba(22, 27, 34, 0.8);
+  --white-a44: rgba(255, 255, 255, 0.266667);
+}
+
+:root[data-theme="light"] {
+  --bg-base: #ffffff;
+  --bg-surface: #f6f8fa;
+  --bg-inset: #eaeef2;
+  --border: #d0d7de;
+  --border-strong: #afb8c1;
+  --text-bright: #1f2328;
+  --text-primary: #1f2328;
+  --text-muted: #656d76;
+  --text-dim: #5c636a;
+  --accent: #0969da;
+  --accent-strong: #0550ae;
+  --accent-hover: #218bff;
+  --accent-soft: #54aeff;
+  --success: #1a7f37;
+  --success-bright: #1f883d;
+  --success-text: #1a7f37;
+  --warning: #9a6700;
+  --warning-deep: #7d4e00;
+  --danger: #cf222e;
+  --danger-text: #a40e26;
+  --white: #ffffff;
+  --black: #000000;
+  --power-off-icon: #8c959f;
+  --power-off-sub: #5c636a;
+  --tag-learn-bg: #fff8c5;
+  --floppy-led-off: #d8dee4;
+  --bg-surface-a72: rgba(246, 248, 250, 0.72);
+  --bg-surface-a78: rgba(246, 248, 250, 0.78);
+  --bg-surface-a55: rgba(246, 248, 250, 0.55);
+  --text-muted-a28: rgba(101, 109, 118, 0.28);
+  --accent-hover-a12: rgba(33, 139, 255, 0.12);
+  --border-a80: rgba(208, 215, 222, 0.8);
+  --success-bright-a85: rgba(31, 136, 61, 0.85);
+  --danger-a22: rgba(207, 34, 46, 0.133333);
+  --accent-strong-a33: rgba(5, 80, 174, 0.2);
+  --warning-deep-a33: rgba(125, 78, 0, 0.2);
+  --warning-deep-a22: rgba(125, 78, 0, 0.133333);
+  --success-a33: rgba(26, 127, 55, 0.2);
+  --bg-surface-acc: rgba(246, 248, 250, 0.8);
+  --white-a44: rgba(255, 255, 255, 0.266667);
+}
+
 /* ==========================================================================
    Ember FC 界面样式
    --------------------------------------------------------------------------
@@ -12,7 +115,7 @@
    布局（移动端 ≤820px）
      .sidebar 变成底部抽屉，点面板上沿的 .drawer-handle 收起/展开。
 
-   配色沿用 fceux-web：底 #0d1117 / 面 #161b22 / 线 #30363d / 字 #c9d1d9
+   配色沿用 fceux-web：底 var(--bg-base) / 面 var(--bg-surface) / 线 var(--border) / 字 var(--text-primary)
    ========================================================================== */
 
 * {
@@ -24,8 +127,8 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #0d1117;
-  color: #c9d1d9;
+  background: var(--bg-base);
+  color: var(--text-primary);
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -77,8 +180,8 @@ body {
   flex-wrap: nowrap;
   gap: 12px;
   padding: 8px 14px;
-  background: #161b22;
-  border-bottom: 1px solid #30363d;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
   /* 顶栏是 flex 容器，宽度由 padding 决定，box-sizing 保证不额外撑宽 */
   box-sizing: border-box;
   /* 压在面板（抽屉 z-index:20）**之上**。
@@ -119,23 +222,23 @@ body {
 .brand-name {
   font-size: 14px;
   font-weight: 600;
-  color: #e6edf3;
+  color: var(--text-bright);
   white-space: nowrap;
 }
 
 .brand-ver {
   font-size: 11px;
-  color: #6e7681;
+  color: var(--text-dim);
   padding: 1px 6px;
-  border: 1px solid #30363d;
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 
 .tag-learn {
   font-size: 11px;
-  color: #d29922;
-  border: 1px solid #9e6a03;
-  background: #3d2b00;
+  color: var(--warning);
+  border: 1px solid var(--warning-deep);
+  background: var(--tag-learn-bg);
   padding: 1px 7px;
   border-radius: 8px;
   white-space: nowrap;
@@ -157,39 +260,39 @@ body {
   font-size: 11px;
   padding: 2px 9px;
   border-radius: 10px;
-  background: #21262d;
-  border: 1px solid #30363d;
-  color: #8b949e;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
 .status-running {
-  background: #1f6feb33;
-  border-color: #1f6feb;
-  color: #79c0ff;
+  background: var(--accent-strong-a33);
+  border-color: var(--accent-strong);
+  color: var(--accent-soft);
 }
 
 .status-paused {
-  background: #9e6a0333;
-  border-color: #9e6a03;
-  color: #d29922;
+  background: var(--warning-deep-a33);
+  border-color: var(--warning-deep);
+  color: var(--warning);
 }
 
 .status-error {
-  background: #f8514922;
-  border-color: #f85149;
-  color: #ff7b72;
+  background: var(--danger-a22);
+  border-color: var(--danger);
+  color: var(--danger-text);
 }
 
 .status-ready {
-  background: #23863633;
-  border-color: #238636;
-  color: #7ee787;
+  background: var(--success-a33);
+  border-color: var(--success);
+  color: var(--success-text);
 }
 
 .fps {
   font-size: 11px;
-  color: #6e7681;
+  color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
 
@@ -210,15 +313,15 @@ body {
 }
 
 .banner-error {
-  background: #f8514922;
-  border: 1px solid #f85149;
-  color: #ff7b72;
+  background: var(--danger-a22);
+  border: 1px solid var(--danger);
+  color: var(--danger-text);
 }
 
 .banner-warn {
-  background: #9e6a0322;
-  border: 1px solid #9e6a03;
-  color: #d29922;
+  background: var(--warning-deep-a22);
+  border: 1px solid var(--warning-deep);
+  color: var(--warning);
 }
 
 /* ------------------------------------------------------------------ 主区 */
@@ -239,7 +342,7 @@ body {
   min-width: 0;
   min-height: 0;
   padding: 14px;
-  background: #000;
+  background: var(--black);
   overflow: hidden;
 }
 
@@ -319,15 +422,15 @@ body {
 
 .capture-hint-box {
   /* 上游用的是毛玻璃圆角提示框 */
-  background: rgba(22, 27, 34, 0.78);
+  background: var(--bg-surface-a78);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(139, 148, 158, 0.28);
+  border: 1px solid var(--text-muted-a28);
   border-radius: 6px;
   padding: 6px 10px;
   font-size: 12px;
   line-height: 1.4;
-  color: #c9d1d9;
+  color: var(--text-primary);
   white-space: nowrap;
   animation: capture-hint-in 160ms ease-out;
 }
@@ -340,7 +443,7 @@ body {
 .power-off-icon {
   width: 46px;
   height: 46px;
-  color: #4a5568;
+  color: var(--power-off-icon);
   /* 图标本身画在 24 单位坐标系里，这里放大显示 */
   flex: 0 0 auto;
 }
@@ -348,13 +451,13 @@ body {
 .power-off-title {
   font-size: 15px;
   letter-spacing: 0.08em;
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 .power-off-sub {
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: #586069;
+  color: var(--power-off-sub);
 }
 
 /* 小屏（手机竖屏）时整块等比缩小，避免文字挤满屏幕 */
@@ -447,6 +550,94 @@ body {
     padding: 2px 7px;
     font-size: 11px;
   }
+
+  /* 手柄 / 键盘按钮在手机上只剩图标：文字藏在 .lbl-full 里，
+     由上面的 640px 断点统一处理。这里定成**等宽**，
+     否则 ⌨ 字形比 🕹 宽，两个并排按钮一大一小很难看。 */
+  .topbar-pad,
+  .topbar-kb {
+    box-sizing: border-box;
+    width: 32px;
+    padding: 0;
+    font-size: 13px;
+    text-align: center;
+  }
+}
+
+/* 更窄的屏幕（≤430px，基本覆盖所有竖屏手机）。
+   390px 实测：brand 段 168 + right 段 211 = 379px，加左右 padding 直接顶满 390，
+   再加手柄按钮后就换行成两行（顶栏高 63px），所以必须再省出空间。
+
+   省法（都不砍元素，只压尺寸）：
+     · 版本号字号降到 9px、内边距收紧     ≈ -10px
+     · 品牌名字号降到 11px               ≈ -8px
+     · 各处 gap 从 6 收到 3              ≈ -18px
+     · 按钮内边距收窄                    ≈ -12px
+   合计约 -48px，390px 下能回到单行。 */
+@media (max-width: 430px) {
+  .topbar {
+    gap: 3px;
+    padding: 6px 5px;
+  }
+
+  .topbar-right {
+    gap: 3px;
+  }
+
+  .brand {
+    gap: 3px;
+  }
+
+  .brand-name {
+    font-size: 11px;
+  }
+
+  /* 版本号在手机上省掉 —— 顶栏加手柄按钮后 390px 装不下，
+     省它最划算：v1.0.x 对用户没用，真要看「关于」弹窗里有。 */
+  .brand-ver {
+    display: none;
+  }
+
+  .tag-learn {
+    font-size: 9px;
+    padding: 0 3px;
+  }
+
+  .topbar-pad,
+  .topbar-kb {
+    width: 30px;
+  }
+
+  .topbar-about {
+    padding: 2px 5px;
+    font-size: 11px;
+  }
+
+  .topbar-theme {
+    width: 26px;
+  }
+}
+
+/* 320px 级别的极小屏（iPhone SE 一代、老安卓）。
+   元素总宽 278px，加上 gap 与左右 padding 已经顶满 320，
+   单行放不下「关于」，藏掉它 —— 这个宽度下用户基本不会去翻关于页面。
+   藏了才回到单行，否则顶栏变成两行 63px，吃掉画面高度。 */
+@media (max-width: 350px) {
+  .topbar-about {
+    display: none;
+  }
+
+  .brand-name {
+    font-size: 10px;
+  }
+
+  .topbar {
+    gap: 2px;
+  }
+
+  .topbar-right {
+    gap: 2px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -469,9 +660,9 @@ body {
    原先绝对定位贴在画面左下角，会被 3D 电视机挡住，故移出画面区。 */
 .mode-badge {
   font-size: 10px;
-  color: #6e7681;
-  background: #161b22cc;
-  border: 1px solid #30363d;
+  color: var(--text-dim);
+  background: var(--bg-surface-acc);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 2px 7px;
   pointer-events: none;
@@ -505,13 +696,13 @@ body {
 }
 
 .sidebar::-webkit-scrollbar-thumb {
-  background: #30363d;
+  background: var(--border);
   border-radius: 4px;
 }
 
 .panel {
-  background: #161b22;
-  border: 1px solid #30363d;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 9px 10px;
 }
@@ -520,7 +711,7 @@ body {
   margin: 0 0 8px;
   font-size: 11px;
   font-weight: 600;
-  color: #6e7681;
+  color: var(--text-dim);
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
@@ -539,7 +730,7 @@ body {
 .rom-name {
   margin-top: 6px;
   font-size: 11px;
-  color: #7ee787;
+  color: var(--success-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -547,10 +738,54 @@ body {
 
 .vol-val {
   font-size: 11px;
-  color: #8b949e;
+  color: var(--text-muted);
   min-width: 34px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------- 速度与截图的按钮 */
+
+/* 面板里的小按钮。项目里 Tailwind 类大面积失效，尺寸与配色全部显式写死。 */
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 1;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mini-btn:hover:not(:disabled) {
+  background: var(--border);
+  border-color: var(--border-strong);
+}
+
+/* 选中态：速度当前档位、静音开启时都用这个高亮 */
+.mini-btn.on {
+  color: var(--bg-base);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mini-btn.wide {
+  min-width: 108px;
 }
 
 /* ------------------------------------------------------------------ 按钮 */
@@ -561,9 +796,9 @@ body {
   padding: 6px 10px;
   font-size: 12px;
   font-family: inherit;
-  color: #c9d1d9;
-  background: #21262d;
-  border: 1px solid #30363d;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
   transition:
@@ -574,9 +809,9 @@ body {
 }
 
 .btn:hover:not(:disabled) {
-  background: #30363d;
-  border-color: #58a6ff;
-  color: #e6edf3;
+  background: var(--border);
+  border-color: var(--accent);
+  color: var(--text-bright);
 }
 
 .btn:disabled {
@@ -585,15 +820,15 @@ body {
 }
 
 .btn-primary {
-  background: #1f6feb;
-  border-color: #1f6feb;
-  color: #fff;
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--white);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #388bfd;
-  border-color: #388bfd;
-  color: #fff;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--white);
 }
 
 /* 紧凑按钮：渲染面板里两个并排的小按钮（3D/2D、帧率） */
@@ -621,15 +856,15 @@ body {
   font-size: 12px;
   font-weight: 500;
   font-family: inherit;
-  color: #c9d1d9;
-  background: #161b22;
-  border: 1px solid #30363d;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
   appearance: none;
   /* 自绘箭头：系统箭头在深色底上几乎看不见 */
-  background-image: linear-gradient(45deg, transparent 50%, #8b949e 50%),
-    linear-gradient(135deg, #8b949e 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
   background-position: calc(100% - 15px) center, calc(100% - 10px) center;
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
@@ -637,7 +872,7 @@ body {
 }
 
 .machine-select:hover:not(:disabled) {
-  border-color: #1f6feb;
+  border-color: var(--accent-strong);
 }
 
 .machine-select:disabled {
@@ -646,21 +881,21 @@ body {
 }
 
 .machine-select:focus-visible {
-  outline: 2px solid #1f6feb;
+  outline: 2px solid var(--accent-strong);
   outline-offset: 1px;
 }
 
 /* 展开后的列表由系统绘制，只能给底色和字色，optgroup 标题会被系统压暗 */
 .machine-select option,
 .machine-select optgroup {
-  background: #161b22;
-  color: #c9d1d9;
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .builtin-hint {
   margin: 6px 0 0;
   font-size: 10px;
-  color: #484f58;
+  color: var(--border-strong);
   text-align: center;
 }
 
@@ -669,8 +904,8 @@ body {
   display: inline-block;
   width: 10px;
   height: 10px;
-  border: 1.5px solid #ffffff44;
-  border-top-color: #58a6ff;
+  border: 1.5px solid var(--white-a44);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
@@ -691,12 +926,12 @@ body {
   align-items: center;
   gap: 7px;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
   cursor: pointer;
 }
 
 .switch input {
-  accent-color: #1f6feb;
+  accent-color: var(--accent-strong);
   cursor: pointer;
 }
 
@@ -704,15 +939,15 @@ body {
 input[type='range'] {
   flex: 1 1 auto;
   min-width: 0;
-  accent-color: #1f6feb;
+  accent-color: var(--accent-strong);
   cursor: pointer;
 }
 
 /* ------------------------------------------------------------------ 外设面板 */
 
 .periph-panel {
-  background: #161b22;
-  border: 1px solid #30363d;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 9px 10px;
   display: flex;
@@ -725,8 +960,8 @@ input[type='range'] {
   padding-bottom: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: #6e7681;
-  border-bottom: 1px solid #30363d;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
@@ -740,7 +975,7 @@ input[type='range'] {
 .periph-label {
   font-size: 11px;
   font-weight: 600;
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 .periph-row {
@@ -749,13 +984,13 @@ input[type='range'] {
   gap: 6px;
   padding: 5px 7px;
   font-size: 11px;
-  background: #0d1117;
-  border: 1px solid #21262d;
+  background: var(--bg-base);
+  border: 1px solid var(--bg-inset);
   border-radius: 5px;
 }
 
 .periph-drive-no {
-  color: #6e7681;
+  color: var(--text-dim);
   flex: 0 0 auto;
 }
 
@@ -767,33 +1002,33 @@ input[type='range'] {
   width: 11px;
   height: 6px;
   border-radius: 1px;
-  background: #253d2c;
+  background: var(--floppy-led-off);
   box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.6);
   transition: background 60ms linear, box-shadow 60ms linear;
 }
 
 .floppy-led.led-on {
-  background: #3fdc72;
-  box-shadow: 0 0 6px 1px rgba(63, 220, 114, 0.85);
+  background: var(--success-bright);
+  box-shadow: 0 0 6px 1px var(--success-bright-a85);
 }
 
 .periph-name {
   flex: 1 1 auto;
   min-width: 0;
-  color: #7ee787;
+  color: var(--success-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .periph-modified {
-  color: #d29922;
+  color: var(--warning);
   margin-left: 4px;
 }
 
 .periph-empty {
   flex: 1 1 auto;
-  color: #484f58;
+  color: var(--border-strong);
 }
 
 /* 写保护勾选框：跟真机磁盘角上的滑块对应，勾上后学习机写不进去。 */
@@ -803,25 +1038,25 @@ input[type='range'] {
   gap: 3px;
   flex: 0 0 auto;
   font-size: 10px;
-  color: #8b949e;
+  color: var(--text-muted);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
 }
 
 .periph-wp:hover {
-  color: #c9d1d9;
+  color: var(--text-primary);
 }
 
 /* 勾上时整行文字变警示色，一眼看出这张盘是只读的。 */
 .periph-wp:has(input:checked) {
-  color: #d29922;
+  color: var(--warning);
 }
 
 .periph-wp input {
   margin: 0;
   cursor: pointer;
-  accent-color: #d29922;
+  accent-color: var(--warning);
 }
 
 .periph-head {
@@ -833,7 +1068,7 @@ input[type='range'] {
 
 .periph-meta {
   font-size: 10px;
-  color: #6e7681;
+  color: var(--text-dim);
 }
 
 .periph-actions {
@@ -844,7 +1079,7 @@ input[type='range'] {
 .periph-hint {
   margin: 0;
   font-size: 10px;
-  color: #484f58;
+  color: var(--border-strong);
   line-height: 1.5;
 }
 
@@ -852,8 +1087,8 @@ input[type='range'] {
 .periph-printview {
   max-height: 240px;
   overflow: auto;
-  background: #fff;
-  border: 1px solid #30363d;
+  background: var(--white);
+  border: 1px solid var(--border);
   border-radius: 5px;
 }
 
@@ -880,9 +1115,9 @@ input[type='range'] {
   gap: 12px;
   padding: 7px 14px;
   font-size: 11px;
-  color: #6e7681;
-  background: #161b22;
-  border-top: 1px solid #30363d;
+  color: var(--text-dim);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
   overflow: hidden;
   white-space: nowrap;
   /* 压在抽屉（z-index:20）**之上**：面板收起时向下滑，必然经过底栏这一行，
@@ -898,7 +1133,7 @@ input[type='range'] {
 }
 
 .hint-mouse {
-  color: #79c0ff;
+  color: var(--accent-soft);
   margin-left: auto;
 }
 
@@ -973,24 +1208,47 @@ input[type='range'] {
 .topbar-kb {
   padding: 3px 9px;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
   background: transparent;
-  border: 1px solid #30363d;
+  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
 }
 
+/* 顶栏触屏手柄开关：外观与键盘按钮一致，两个并排算一组功能钮 */
+.topbar-pad {
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.topbar-pad:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.topbar-pad.on {
+  color: var(--accent);
+  border-color: var(--accent-strong);
+  background: var(--accent-hover-a12);
+}
+
 .topbar-kb:hover {
-  color: #c9d1d9;
-  border-color: #484f58;
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
 /* 键盘已展开：高亮成主题蓝，和「收起」语义对应 */
 .topbar-kb.on {
-  color: #58a6ff;
-  border-color: #1f6feb;
-  background: rgba(56, 139, 253, 0.12);
+  color: var(--accent);
+  border-color: var(--accent-strong);
+  background: var(--accent-hover-a12);
 }
 
 /* 虚拟键盘按钮只对触屏设备有意义 —— 它唤起的是系统软键盘。
@@ -1005,17 +1263,48 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 .topbar-about {
   padding: 3px 10px;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
   background: transparent;
-  border: 1px solid #30363d;
+  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .topbar-about:hover {
-  color: #c9d1d9;
-  border-color: #484f58;
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* 主题切换按钮：跟「关于」同样式，但内容是一个太阳/月亮字形，所以定宽定高
+   保证两个字形切换时按钮宽度不跳。 */
+.topbar-theme {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.topbar-theme:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-inset);
+}
+
+/* 亮色主题下太阳/月亮的字形粗细观感不同，稍微提一点字重压住 */
+:root[data-theme='light'] .topbar-theme {
+  font-size: 15px;
 }
 
 /* ---- 关于弹窗 ---- */
@@ -1035,8 +1324,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 .about-box {
   width: 100%;
   max-width: 380px;
-  background: #161b22;
-  border: 1px solid #30363d;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
   overflow: hidden;
@@ -1047,14 +1336,44 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px 10px;
-  border-bottom: 1px solid #30363d;
+  border-bottom: 1px solid var(--border);
+}
+
+/* 关于弹窗里的产品标识：logo + 产品名 + 一句话说明 */
+.about-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.about-logo {
+  width: 34px;
+  height: 34px;
+  display: block;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+.about-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.about-subtitle {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .about-title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #e6edf3;
+  color: var(--text-bright);
 }
 
 .about-close {
@@ -1063,7 +1382,7 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   padding: 0;
   font-size: 18px;
   line-height: 1;
-  color: #8b949e;
+  color: var(--text-muted);
   background: transparent;
   border: none;
   border-radius: 5px;
@@ -1071,8 +1390,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 }
 
 .about-close:hover {
-  color: #e6edf3;
-  background: #21262d;
+  color: var(--text-bright);
+  background: var(--bg-inset);
 }
 
 .about-body {
@@ -1089,12 +1408,12 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 .about-label {
   flex: 0 0 auto;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 .about-value {
   font-size: 13px;
-  color: #e6edf3;
+  color: var(--text-bright);
   word-break: break-all;
 }
 
@@ -1102,11 +1421,11 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 .about-ver {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
-  color: #58a6ff;
+  color: var(--accent);
 }
 
 .about-link {
-  color: #58a6ff;
+  color: var(--accent);
   text-decoration: none;
   word-break: break-all;
 }
@@ -1124,8 +1443,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   padding-top: 12px;
   font-size: 12px;
   line-height: 1.65;
-  color: #8b949e;
-  border-top: 1px solid #21262d;
+  color: var(--text-muted);
+  border-top: 1px solid var(--bg-inset);
 }
 
 /* 窄屏：弹窗几乎占满宽度，按钮加大便于点按 */
@@ -1144,8 +1463,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   flex: 0 0 auto;
   /* 上边多留 2px：overflow:hidden 会裁掉按键外发光/投影的上沿 */
   padding: 8px 10px 6px;
-  background: #161b22;
-  border-top: 1px solid #30363d;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
   /* 手柄已用 .pad-wrap 的 scale 兜住窄屏，不需要横向滚动 ——
      overflow-x:auto 反而会在缩放时冒出滚动条，把底栏顶高。 */
   overflow: hidden;
@@ -1158,6 +1477,70 @@ html:not([data-kb-capable="1"]) .topbar-kb {
      不用更高：底栏 30 还在上面，层级顺序保持 底栏 > 手柄 > 面板。 */
   position: relative;
   z-index: 25;
+
+  /* ---- 上滑动效 ----
+     收起态：高度收到 0、边框透明、内边距去掉，底部不留任何空白。
+     展开态（.open）：高度回到手柄实际高度。
+
+     高度用 max-height 而不是 height —— height 需要写死像素值，
+     手柄在窄屏会 .pad-wrap scale(0.92/0.86)，实际高度会变，写死就会裁掉或留白。
+     max-height 给一个足够大的上限，实际高度由内容撑开。
+
+     上限取 240px（不是刚好 131px）：390px 手机实测 131px，平板/横屏/缩放大屏
+     上手柄更高。给足余量才能不裁切。代价是 max-height 从 0 → 240 的插值里，
+     前 45% 的时间高度被实际内容卡在 131 不动，观感上前半段「先停一下再动」——
+     所以位移交给 .touch-bar-inner 的 translateY 来主导，高度只负责让位。 */
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top-color: transparent;
+  /* 收起时高度收得**比内容滑走稍慢**（280ms vs 220ms）——
+     高度先收会把还在往下滑的手柄从上面裁掉一截，看着像被切了。 */
+  transition:
+    max-height 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-top-color 160ms ease;
+  /* 收起后不能再接收点击 —— 高度为 0 但子元素仍在，不加这条会有
+     「看不见却能点」的幽灵热区。 */
+  pointer-events: none;
+}
+
+.touch-bar.open {
+  max-height: 240px;
+  padding-top: 8px;
+  padding-bottom: 6px;
+  border-top-color: var(--border);
+  pointer-events: auto;
+}
+
+/* 手柄内容层：从下往上滑进来。
+   touch-bar 高度动画负责「让出空间」，这一层的 translateY 负责「滑」，
+   两件事分开做 —— 只改高度会像抽屉拉开，只改位移会盖住画面。 */
+.touch-bar-inner {
+  transform: translateY(100%);
+  opacity: 0;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
+}
+
+.touch-bar.open .touch-bar-inner {
+  transform: translateY(0);
+  opacity: 1;
+  /* 不加延迟 —— 容器实测帧率低时（如 15fps 的受限环境），延迟会变成
+     一帧完全静止，看着像「卡一下再出来」。位移与高度同时起最好。 */
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+}
+
+/* 系统开了「减少动态效果」就跳过动画，直接显示 —— 前庭功能敏感用户
+   看到滑动会不适。无障碍标准要求尊重这个偏好。 */
+@media (prefers-reduced-motion: reduce) {
+ .touch-bar,
+  .touch-bar-inner {
+    transition: none;
+  }
 }
 
 /* ------------------------------------------------------------------ 移动端 */
@@ -1284,13 +1667,13 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     overflow: hidden;
     /* 毛玻璃：半透明底 + 模糊身后画面。面板盖住屏幕时还能透出下面的颜色，
        比整块不透明更轻，也更像真机的控制面板。 */
-    background: rgba(22, 27, 34, 0.72);
+    background: var(--bg-surface-a72);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
     /* 收起：必须滑到**整个视口之外**，而不是「滑到把手下面」。
        面板 bottom 定位在把手上沿（bottom: 24px），从那里往下滑，
        滑的距离不够就会停在底栏那一片上方 —— 面板是半透明毛玻璃
-       （rgba(22,27,34,0.72) + blur），压在底栏上会让底栏文字糊成一片。
+       （var(--bg-surface-a72) + blur），压在底栏上会让底栏文字糊成一片。
 
        位移 = 自身高度 + 24px（让开把手那一行）+ 100vh（保证整块出视口）。
        以前只写 100% + 零星余量，面板矮的时候算出来刚好不够，
@@ -1347,10 +1730,10 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     border: none;
     /* 和面板同一套毛玻璃底：透明地浮在画面上既看不出是把手，
        也分不清哪里能点。圆角跟上沿呼应，视觉上和面板连成一体。 */
-    background: rgba(22, 27, 34, 0.72);
+    background: var(--bg-surface-a72);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border-top: 1px solid #30363d;
+    border-top: 1px solid var(--border);
     border-radius: 12px 12px 0 0;
     cursor: pointer;
     touch-action: none;
@@ -1374,21 +1757,21 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   /* 面板内的卡片跟着走半透明：毛玻璃底上再压一层不透明色块，
      会把下面的画面全挡死，毛玻璃就白做了。 */
   .sidebar .panel {
-    background: rgba(22, 27, 34, 0.55);
-    border-color: rgba(48, 54, 61, 0.8);
+    background: var(--bg-surface-a55);
+    border-color: var(--border-a80);
   }
 
   .drawer-handle-bar {
     display: block;
     width: 34px;
     height: 4px;
-    background: #484f58;
+    background: var(--border-strong);
     border-radius: 2px;
     transition: background 0.15s ease;
   }
 
   .drawer-handle:active .drawer-handle-bar {
-    background: #6e7681;
+    background: var(--text-dim);
   }
 
 

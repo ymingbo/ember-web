@@ -769,11 +769,74 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   // 音量控制
   // ------------------------------------------------------------------
+  /** 当前音量（0~1）。静音时 GainNode 压 0，靠这个值恢复。 */
+  const volumeRef = useRef(0.5);
+
   const setVolume = useCallback((volume: number) => {
+    const v = Math.max(0, Math.min(1, volume));
+    // 记下当前音量：取消静音时要恢复到用户设过的值，不是写死的 0.5
+    volumeRef.current = v;
     if (gainNodeRef.current) {
-      gainNodeRef.current.gain.value = Math.max(0, Math.min(1, volume));
+      gainNodeRef.current.gain.value = v;
     }
   }, []);
+
+  /* 一键静音：保留原来的音量值，取消静音时恢复。
+     实现上直接把 GainNode 压到 0 —— 核心那边的 sound.startMuted / setAudioMode
+     是桌面版的输出模式开关，Web 走的是一整条 ScriptProcessor → GainNode → 扬声器
+     的链路，压 GainNode 就够了，不用改核心。 */
+  const [muted, setMutedState] = useState(false);
+  const toggleMute = useCallback(() => {
+    setMutedState((prev) => {
+      const next = !prev;
+      if (gainNodeRef.current) {
+        // 静音存到一个备份里，恢复时用；不静音就写回音量条的值
+        gainNodeRef.current.gain.value = next ? 0 : volumeRef.current;
+      }
+      return next;
+    });
+  }, []);
+
+  /* ---- 截图 ----
+   * 用核心的帧缓冲（getFramebuffer 返回的 RGBA）直接生成 PNG，
+   * 不截 canvas —— canvas 上还有 3D 电视外壳和扫描线等渲染效果，
+   * 用户想要的是**机器画面本身**，和上游 output.screenshot 的语义一致。
+   *
+   * 上游的 output.screenshot 是核心侧写的，Web 这边核心没有文件系统，
+   * 所以在浏览器里用 Canvas 转 PNG 再触发下载。 */
+  const captureScreenshot = useCallback((): boolean => {
+    const fb = getFramebuffer();
+    if (!fb.data || !fb.width || !fb.height) return false;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = fb.width;
+    canvas.height = fb.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+
+    /* 核心输出是 RGBA8888，但 alpha 通道不参与显示（很多像素 alpha 为 0）。
+       直接 putImageData 会把 alpha 一起画上去，半透明区域看起来发灰、发透。
+       所以先复制一份并把 alpha 全置 255，得到不透明画面。 */
+    const copy = new Uint8ClampedArray(fb.data.length);
+    copy.set(fb.data);
+    for (let i = 3; i < copy.length; i += 4) copy[i] = 255;
+    ctx.putImageData(new ImageData(copy, fb.width, fb.height), 0, 0);
+
+    // 触发下载
+    try {
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      a.href = url;
+      a.download = `ember-${ts}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [getFramebuffer]);
 
   // ------------------------------------------------------------------
   // 清理
@@ -838,6 +901,11 @@ export function useEmulator() {
     // 帧率模式（'native' 原生场频 / '60' 锁 60Hz）
     frameRateMode,
     setFrameRateMode: changeFrameRateMode,
+    // 静音
+    muted,
+    toggleMute,
+    // 截图
+    captureScreenshot,
     // 实例引用（高级用法）
     instance: instanceRef.current,
   };

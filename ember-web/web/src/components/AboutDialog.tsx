@@ -37,7 +37,14 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
       {/* 点内容区不关闭 —— stopPropagation 拦住冒泡到遮罩 */}
       <div className="about-box" onClick={(e) => e.stopPropagation()}>
         <div className="about-head">
-          <h2 className="about-title">关于</h2>
+          <div className="about-brand">
+            {/* 产品 logo 与顶栏用的是同一张图（public/brand-mark.png） */}
+            <img className="about-logo" src="./brand-mark.png" alt="Ember FC" />
+            <div className="about-brand-text">
+              <h2 className="about-title">Ember FC</h2>
+              <span className="about-subtitle">网页版学习机 / FC 模拟器</span>
+            </div>
+          </div>
           <button type="button" className="about-close" onClick={onClose} aria-label="关闭">
             ×
           </button>

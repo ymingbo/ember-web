@@ -207,6 +207,33 @@ export function OnScreenController({
             flexDirection: 'row',
             alignItems: 'center',
             gap: 14,
+            /* SELECT / START 要和右边的 A / B 圆键**在同一条水平线上**，
+               不能跟着机身 alignItems:center 走。
+
+               实测（机身 318x108，padding 8/10）：
+                 A/B 圆键 36px 高，中心 Y = 79
+                 SEL/START 14px 高，居中时中心 Y = 53
+               差 26px —— 看着就是中间两颗键飘在上面，和右侧红键不在一条线上。
+
+               做法：先把自身对齐方式改成 flex-start（脱离父级 center），
+               再用 marginTop 把键推到与 A/B **中心对齐**的位置。
+
+               注意不能只对齐上沿：
+                 A/B  top 61 + 36/2 = 79（中心）
+                 若 SEL 也对齐 top 61，中心 = 61 + 7 = 68，仍差 11
+
+               所以要按中心反推 top：
+                 目标 top = 79 - 14/2 = 72
+                 marginTop = 72 - 内容区上沿 9 = 63
+
+               内容区上沿 = padding-top 8 + border 1 = 9（机身有 1px 边）
+               一开始按 8 算，实测偏了 1px（中心 80 对 A/B 的 79），改为 63。
+
+               用 alignSelf + marginTop 而不是 translateY：
+               translateY 只是视觉位移，键盘焦点、点击热区跟着走但布局不变，
+               以后机身高度一改就又要重算。marginTop 参与布局，量得准。 */
+            alignSelf: 'flex-start',
+            marginTop: 63,
           }}
         >
           {(
