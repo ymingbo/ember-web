@@ -216,8 +216,22 @@ void main() {
   } else {
     result_7 = (-(tmpvar_9) * u_material.w);
   }
-  result_7 = (result_7 * (0.21 + (0.79 * clamp((38.0 * max((dot(u_shadowPlane.xyz, v_pos)
-    - u_shadowPlane.w), (v_pos.z - 0.023))), 0.0, 1.0))));
+  /* 屏幕半圆阴影。
+     原式是 clamp(38.0 * d, 0.0, 1.0)：斜率 38 表示在极短距离内就从 0 跳到 1，
+     clamp 又把两端直接拍平，中间几乎没有过渡区 —— 结果是边界成了一条硬边，
+     半圆弧线上插值一抖动就出现肉眼可见的色阶断层。
+     改成 smoothstep：斜率仍然是 38（阴影落点位置不变），但用三次平滑曲线
+     在 0..1 之间过渡，硬边变成柔和的光晕。系数 0.21/0.79 是原版明暗对比，保留。 */
+  highp float shadowD = 38.0 * max((dot(u_shadowPlane.xyz, v_pos)
+    - u_shadowPlane.w), (v_pos.z - 0.023));
+  /* 阴影过渡带加极微量抖动，打散 8 位色深的色阶断层。
+     屏幕暗部亮度只落在 22~54/255 这一小段，这个区间里 8 位色深只能分出十几档，
+     再平滑的渐变也会被量化成一圈圈台阶。加约 1/255 的抖动把量化误差摊成细密网点。
+     用 gl_FragCoord 做的屏幕空间哈希，不用数组（部分 GLSL 驱动对常量数组支持不好）；
+     幅度压到 1/255 —— 只够打散色阶，在被照亮的画面区域看不出颗粒，
+     那层逐像素随机噪声仍然保持关闭（见下方注释）。 */
+  highp float shadowMix = clamp(smoothstep(0.0, 1.0, shadowD), 0.0, 1.0);
+  result_7 = (result_7 * (0.21 + (0.79 * shadowMix)));
   lowp vec4 tmpvar_10;
   tmpvar_10.w = 1.0;
   /* 逐像素随机噪声 —— 关掉。
@@ -227,6 +241,15 @@ void main() {
      这正是「文字周围有不干净像素」最直接的来源。
      代价：画面少了那层细微颗粒感，变成完全干净的数字画面。 */
   tmpvar_10.xyz = sqrt((color_1 + (result_7 * ((0.638 * tmpvar_6) + 0.362))));
+  /* 输出端抖动（dithering）。
+     屏幕暗部的亮度只落在 22~54/255 这一小段，8 位量化在这个区间只能分出十几档，
+     阴影这种大面积平滑渐变就被切成一圈圈可见的色阶台阶。
+     在写进帧缓冲之前给每个像素按屏幕坐标叠约 1/255 的伪随机偏移，
+     把量化误差摊成细密网点，肉眼看到的就是连续过渡。
+     幅度 1/255 是标准值：够打散色阶，但远低于可见颗粒的阈值，
+     不会重新引入上面关掉的那层 CRT 噪点。 */
+  highp float ditherN = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  tmpvar_10.xyz = tmpvar_10.xyz + (ditherN - 0.5) / 255.0;
   gl_FragColor = tmpvar_10;
 }`;
 
@@ -315,12 +338,20 @@ void main() {
   } else {
     result_8 = (-(tmpvar_10) * u_material.w);
   }
-  result_8 = (result_8 * (0.21 + (0.79 * clamp((38.0 * max((dot(u_shadowPlane.xyz, v_pos)
-    - u_shadowPlane.w), (v_pos.z - 0.023))), 0.0, 1.0))));
+  /* 屏幕半圆阴影 —— 同前一个着色器：smoothstep 平滑过渡 + 1/255 抖动打散色阶。 */
+  highp float shadowD = 38.0 * max((dot(u_shadowPlane.xyz, v_pos)
+    - u_shadowPlane.w), (v_pos.z - 0.023));
+  highp float shadowMix = clamp(smoothstep(0.0, 1.0, shadowD), 0.0, 1.0);
+  result_8 = (result_8 * (0.21 + (0.79 * shadowMix)));
 
   lowp vec4 tmpvar_11;
   tmpvar_11.w = 1.0;
-  tmpvar_11.xyz = (sqrt((color_1 + result_8)) + (0.01171875 * (tmpvar_3.x - 0.5)));
+  tmpvar_11.xyz = sqrt((color_1 + result_8));
+  /* 同前一个着色器：输出端 1/255 抖动打散阴影色阶。
+     原来这里用的是纹理噪点（tmpvar_3.x）幅度 0.0117，约 3/255 —— 比标准抖动大 3 倍，
+     在纯色区域会显出颗粒；改成 1/255 的屏幕坐标哈希，只够打散色阶。 */
+  highp float ditherN = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  tmpvar_11.xyz = tmpvar_11.xyz + (ditherN - 0.5) / 255.0;
   gl_FragColor = tmpvar_11;
 }`;
 

@@ -104,7 +104,7 @@ const RELEASE_VERSION: string = '1.0.8';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.64.7';
+export const WORK_VERSION: string = '2.65.8';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -200,10 +200,10 @@ async function loadMachineManifest(): Promise<MachineEntry[]> {
   }
 }
 
-/** 下拉菜单里代表"浏览本地 ROM 文件"的选项值 —— 和机型 id 区分开。 */
-const OPTION_BROWSE = '__browse__';
-/** 下拉菜单里代表"经典 FC 卡带"的选项值 —— 不加载内置 ROM，只切机型等用户插卡。 */
-const OPTION_FC = '__fc__';
+
+/** 下拉框里代表「当前运行的是本地 ROM 文件」的选项值 —— 和内置机型 id 区分开。
+    选中它不会重新加载任何东西，只是让下拉框能显示当前正在跑的文件名。 */
+const OPTION_LOCAL_ROM = '__local_rom__';
 
 /** 状态机的中文说明。 */
 const STATUS_TEXT: Record<string, string> = {
@@ -407,9 +407,16 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   /* 正在加载的机型 id，用来在下拉框旁边转「加载中…」 */
   const [bootingId, setBootingId] = useState<string | null>(null);
-  /* 下拉框当前选中的值。选完内置机型后保持选中，选中「浏览本地 ROM…」后自动退回。 */
-  const [selectedMachine, setSelectedMachine] = useState<string>(OPTION_FC);
-  /* 「浏览本地 ROM…」需要一个能由代码点开的 input，用 ref 直接触发 */
+  /* 下拉框当前选中的值。选完内置机型后保持选中。
+     初值留空：空值不匹配任何 option，浏览器会显示第一个可选机型当占位，
+     这样不需要额外造一个「请选择」的空选项。 */
+  const [selectedMachine, setSelectedMachine] = useState<string>('');
+  /* 当前运行的 ROM 是不是从「浏览」按钮选的本地文件。
+     是 → 下拉框额外插入一项显示实际文件名（选它的值 OPTION_LOCAL_ROM），
+     否则下拉框只列内置机型。用它而不是直接看 state.romName 判断，
+     是因为内置机型加载后的 romName 是机型标签，两者要靠来源区分。 */
+  const [loadedFromLocal, setLoadedFromLocal] = useState(false);
+  /* 「浏览」按钮需要一个能由代码点开的 input，用 ref 直接触发 */
   const romFileRef = useRef<HTMLInputElement | null>(null);
   /* 机型清单。先放兜底值保证首屏就有菜单，再异步换成 roms/machines.json 的内容。 */
   const [machines, setMachines] = useState<MachineEntry[]>(FALLBACK_ROMS);
@@ -463,14 +470,33 @@ export default function App() {
     }
   }, []);
 
+  /* 浏览本地文件：加载后直接开机，和选内置机型一样一气呵成。
+     loadRom 只把状态置成 ready，这里补一次 powerOn。
+
+     不传 machine 参数 —— 走 iNES 头解析，也就是 FC 卡带模式。
+     学习机固件是裸 ROM、没有 iNES 头，只能从机型下拉框里选，不走这里。 */
   const handleLoadRom = useCallback(
     async (file: File) => {
-      const arrayBuffer = await file.arrayBuffer();
-      /* loadRom 只把状态置成 ready，**不开机** —— powerOn 由用户自己点。
-         所以这里不收面板：机器还没跑，用户多半还要继续在面板上选东西。 */
-      await loadRom(new Uint8Array(arrayBuffer), file.name);
+      setBootingId(file.name);
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const ok = await loadRom(new Uint8Array(arrayBuffer), file.name);
+        if (ok) {
+          /* 下拉框切到「本地文件」项 —— 否则它仍停在上次选的内置机型名上，
+             和实际在跑的东西对不上，看着像在跑学习机。 */
+          setLoadedFromLocal(true);
+          setSelectedMachine(OPTION_LOCAL_ROM);
+          powerOn();
+          // 开机后把面板让开，面板盖着画面没法操作
+          collapseDrawerIfCoveringScreen();
+        }
+      } catch (e) {
+        setRenderError(`加载「${file.name}」失败：${(e as Error).message}`);
+      } finally {
+        setBootingId(null);
+      }
     },
-    [loadRom],
+    [loadRom, powerOn, collapseDrawerIfCoveringScreen],
   );
 
   /* 点内置机型：取 ROM → 加载 → 自动开机。三步一气呵成，
@@ -485,6 +511,8 @@ export default function App() {
         const ok = await loadRom(buf, item.label, item.machine);
         // powerOn 是同步的，loadRom 成功就直接开机
         if (ok) {
+          // 换成内置机型了，下拉框回到「内置机型」语义
+          setLoadedFromLocal(false);
           powerOn();
           /* 开机了就把面板让开 —— 面板盖着画面没法操作机器。 */
           collapseDrawerIfCoveringScreen();
@@ -499,16 +527,15 @@ export default function App() {
     [loadRom, powerOn, collapseDrawerIfCoveringScreen],
   );
 
-  /* 下拉框选择：内置机型 → 加载开机；经典 FC → 只切机型不动 ROM；
-     浏览本地 ROM → 弹文件选择框。 */
+  /* 下拉框选择：选中内置机型就加载并开机。
+     浏览本地 ROM 由下拉框旁边的按钮负责，不占选项；
+     没有「经典 FC 卡带」这种模式选项 —— 浏览时按 iNES 头解析就是卡带模式。 */
   const handleMachinePick = useCallback(
     (value: string) => {
-      if (value === OPTION_BROWSE) {
-        romFileRef.current?.click();
-        return;
-      }
       setSelectedMachine(value);
-      if (value === OPTION_FC) return;
+      /* 选中「本地文件」那一项不重新加载 —— 文件对象已经不在了（没留住 File 句柄），
+         重复选它只会什么都没发生。当前画面不动就是正确行为。 */
+      if (value === OPTION_LOCAL_ROM) return;
       const item = machines.find((m) => m.file === value);
       if (item) void handleBuiltin(item);
     },
@@ -538,6 +565,18 @@ export default function App() {
   );
 
   const running = state.status === 'running' || state.status === 'paused';
+
+  /* 开机按钮的颜色类，对应整台机器的四态：
+       is-off     没加载 ROM / 加载中 —— 灰蓝，按不了
+       is-ready   已加载未开机         —— 蓝，可以开机
+       is-on      运行中               —— 绿
+       is-paused  已开机但暂停         —— 暗绿
+     用状态机直接映射，不引入额外 state，避免两处状态不同步。 */
+  const powerBtnStateClass =
+    state.status === 'running' ? 'is-on'
+    : state.status === 'paused' ? 'is-paused'
+    : state.status === 'ready' ? 'is-ready'
+    : 'is-off';
 
   return (
     <div className="app">
@@ -701,13 +740,19 @@ export default function App() {
               {/* 开机 / 关机 / 复位：按下就说明要操作机器了，
                   面板若正盖在画面上就让开（判据见 collapseDrawerIfCoveringScreen）。
                   不遮挡的布局（桌面侧栏并排）什么都不做。 */}
+              {/* 开机按钮用自身颜色指示整台机器的状态（见 app.css 的 .power-btn）：
+                   灰蓝  没有 ROM，按不了
+                   蓝    已加载、可以开机
+                   绿    已开机、正在跑
+                   暗绿  已开机但暂停
+                 比「永远蓝」有用：这排按钮里只有它常驻代表运行状态。 */}
               <button
-                className="btn btn-primary"
+                className={`btn power-btn ${powerBtnStateClass}`}
                 onClick={() => {
                   powerOn();
                   collapseDrawerIfCoveringScreen();
                 }}
-                disabled={state.status === 'idle'}
+                disabled={state.status === 'idle' || state.status === 'loading'}
               >
                 开机
               </button>
@@ -733,6 +778,8 @@ export default function App() {
               >
                 复位
               </button>
+              {/* 不做状态高亮：状态已经由上面开机按钮的颜色表达了，
+                  这里再抢一个主色反而两边打架。有功能就能点，没功能就灰着。 */}
               <button
                 className="btn"
                 onClick={state.status === 'paused' ? resume : pause}
@@ -744,7 +791,7 @@ export default function App() {
           </div>
 
           <div className="panel">
-            <h3 className="panel-title">机型</h3>
+            <h3 className="panel-title">机型/卡带</h3>
             <div className="machine-select-row">
               <select
                 className="machine-select"
@@ -753,11 +800,29 @@ export default function App() {
                 disabled={bootingId !== null}
                 aria-label="选择机型"
               >
-                <optgroup label="经典 FC">
-                  <option value={OPTION_FC}>经典 FC 卡带</option>
-                </optgroup>
+                {/* 占位提示项。没有它，value 为空串时不匹配任何 option，
+                    浏览器会把 selectedIndex 归 0，初始状态看着像「已经选中了裕兴」。
+                    disabled 让用户展开列表后不能选回这一项 —— 它只是提示，不是选项。
+                    加载 ROM 后也留着，列表结构保持稳定，不会因为选了东西就少一行。 */}
+                <option value="" disabled>
+                  请选择机型或卡带
+                </option>
+                {/* 正在跑本地文件时，把实际文件名作为当前项放在分隔线上面。
+                    没有它，下拉框会一直显示上次选的内置机型名，与实际运行的
+                    ROM 完全对不上。用 optgroup 当分隔线：它本身就是一条带标题的
+                    分隔，标题写「本地 ROM」，下面挂的就是本机加载过的那张卡。
+                    没加载本地文件时这一组整个不渲染，分隔线也就不出现。 */}
+                {loadedFromLocal && state.romName && (
+                  <optgroup label="本地 ROM">
+                    <option value={OPTION_LOCAL_ROM}>{state.romName}</option>
+                  </optgroup>
+                )}
+                {/* 内置机型各品牌分组。标题加「内置 ·」前缀，和上面「本地 ROM」组
+                    形成明确对照 —— 否则两组标题看起来是平级的，读不出归属。
+                    optgroup 不能嵌套，所以没法再套一层「内置机型」总标题，
+                    只能靠每个分组标题都带前缀来表达。 */}
                 {machineGroups.map((g) => (
-                  <optgroup key={g} label={g}>
+                  <optgroup key={g} label={`内置 · ${g}`}>
                     {machines
                       .filter((m) => m.group === g)
                       .map((m) => (
@@ -767,13 +832,21 @@ export default function App() {
                       ))}
                   </optgroup>
                 ))}
-                <optgroup label="其它">
-                  <option value={OPTION_BROWSE}>浏览本地 ROM…</option>
-                </optgroup>
               </select>
+              {/* 浏览本地 ROM 做成下拉框旁边的按钮：原先藏在选项列表底部，
+                  用户要先展开、再滚到底才能找到，而且选中后还得退回原选项。 */}
+              <button
+                type="button"
+                className="btn machine-browse"
+                onClick={() => romFileRef.current?.click()}
+                disabled={bootingId !== null}
+                title="选择一个本地 .nes / .rom 文件加载"
+              >
+                浏览
+              </button>
               {bootingId !== null && <span className="spin" aria-hidden="true" />}
             </div>
-            {/* 选择本地文件用的隐藏 input —— 选中「浏览本地 ROM…」时由代码点开 */}
+            {/* 选择本地文件用的隐藏 input —— 由旁边的「浏览」按钮点开 */}
             <input
               ref={romFileRef}
               className="hidden-input"
@@ -782,15 +855,26 @@ export default function App() {
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) handleLoadRom(f);
+                /* 清空 value：否则连续选同一个文件不会再触发 change */
                 e.target.value = '';
-                // 选完文件把下拉退回到原选项，避免它一直停在「浏览本地 ROM…」
-                setSelectedMachine(prev => (prev === OPTION_BROWSE ? '' : prev));
               }}
             />
             <p className="builtin-hint">
               {bootingId !== null ? '正在加载并开机…' : '选中即加载并开机'}
             </p>
-            {state.romName && <div className="rom-name" title={state.romName}>{state.romName}</div>}
+            {/* 当前运行的 ROM。下拉框已经显示名字了，这里只补一行说明来源。
+                来源做成独立的小标签（badge），和文件名分开放：
+                本地文件用强调色，内置机型用中性色，一眼能分出是在跑自己导入的卡
+                还是在跑自带的固件。文件名本身保持常规颜色，不被标签的着色带偏。
+                文件名用 ellipsis 截断，完整名字放 title 里。 */}
+            {state.romName && (
+              <div className="rom-line" title={state.romName}>
+                <span className={`rom-badge ${loadedFromLocal ? 'is-local' : 'is-builtin'}`}>
+                  {loadedFromLocal ? '本地' : '内置'}
+                </span>
+                <span className="rom-file">{state.romName}</span>
+              </div>
+            )}
           </div>
 
           <div className="panel">

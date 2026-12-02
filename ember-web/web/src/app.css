@@ -266,16 +266,22 @@ body {
   white-space: nowrap;
 }
 
+/* 顶栏状态徽标和「开机」按钮的颜色必须一一对应，用户才能把两处联系起来：
+     就绪 ready    → 蓝（可以开机）
+     运行 running  → 绿
+     暂停 paused   → 暗绿
+   这里原来是 running 给蓝色、ready 给绿色，跟按钮正好相反，必须纠正。 */
 .status-running {
-  background: var(--accent-strong-a33);
-  border-color: var(--accent-strong);
-  color: var(--accent-soft);
+  background: var(--success-bright-a85);
+  border-color: var(--success-bright);
+  color: var(--black);
 }
 
 .status-paused {
-  background: var(--warning-deep-a33);
-  border-color: var(--warning-deep);
-  color: var(--warning);
+  /* 用主题变量而不是硬编码 rgba，亮色主题下才是对的绿 */
+  background: var(--success-a33);
+  border-color: var(--success);
+  color: var(--success-text);
 }
 
 .status-error {
@@ -285,9 +291,9 @@ body {
 }
 
 .status-ready {
-  background: var(--success-a33);
-  border-color: var(--success);
-  color: var(--success-text);
+  background: var(--accent-strong-a33);
+  border-color: var(--accent-strong);
+  color: var(--accent-soft);
 }
 
 .fps {
@@ -499,10 +505,21 @@ body {
     display: block;
   }
 
-  /* 只剩圆点时收窄内边距，做成圆形小灯 */
+  /* 只剩圆点时收窄内边距，做成圆形小灯。
+     注意：本文件末尾还有一条 `@media (max-width: 640px) .status` 规则
+     （在「窄屏顶栏」那一整块里），它的 padding 同样必须是**对称值** ——
+     两条里任何一条写成 `2px 7px` 这种横向大于竖向的，都会把容器撑成
+     22×16 的长方形，配上这里的 border-radius:50% 就是个椭圆。
+     改这条时记得一起去改末尾那条。 */
   .status {
     padding: 5px;
     border-radius: 50%;
+    min-width: 16px;
+    min-height: 16px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 
@@ -727,13 +744,58 @@ body {
   margin-bottom: 0;
 }
 
-.rom-name {
+/* 当前 ROM 那一行：来源标签 + 文件名。
+   标签做成圆角小 pill，和文件名之间留出间隔 —— 之前写成「本地文件：xxx」
+   一整串同色文字，标签和名字糊在一起，扫一眼分不清哪部分是来源、哪部分是文件名。 */
+.rom-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 6px;
+  min-width: 0;
   font-size: 11px;
+}
+
+/* 来源标签。两种来源用不同色：本地用强调蓝，内置用中性灰。
+   flex: 0 0 auto 保证它不被长文件名挤压变形，缩的只有文件名。 */
+.rom-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+/* 本地来源标签也用绿色系 —— 文件名已经是绿色了，标签再换蓝色两个色会抢。
+   做法是同色但更实：深绿底 + 绿字，和右边纯绿字形成「标签 / 内容」的关系。 */
+.rom-badge.is-local {
   color: var(--success-text);
+  background: rgba(46, 160, 67, 0.25);
+  border-color: var(--success-text);
+}
+
+/* 内置来源标签刻意做得弱：灰字 + 虚线边框，不抢视线。
+   本地才是用户自己导进来的、需要一眼认出来的，所以只有它用实色高亮。 */
+.rom-badge.is-builtin {
+  color: var(--text-dim);
+  background: transparent;
+  border-color: var(--border-strong);
+  border-style: dashed;
+}
+
+/* 文件名保持原来的绿色成功色，是这一行最醒目的部分。
+   用等宽字体：文件名里有下划线、扩展名，等宽更容易分辨。 */
+.rom-file {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--success-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .vol-val {
@@ -825,6 +887,64 @@ body {
   color: var(--white);
 }
 
+/* ===== 开机按钮：用自身颜色指示整台机器的状态 =====
+   三态而不是「永远蓝」，因为开机按钮是这个界面唯一常驻的运行控制键，
+   让它变色比去别处找状态指示灯直观。
+     灰蓝  没有 ROM，按不了（disabled 自带半透明，这里再压暗底色）
+     蓝    已加载、可以开机
+     绿    已开机、正在跑
+     暗绿  已开机但暂停（比运行态沉一档，一眼区分「开着」和「在跑」） */
+/* 没加载 ROM 时的「灰蓝」。
+   原来用 --bg-inset（#21262d）是纯中性灰，偏暖，看不出蓝调；
+   这里直接给带蓝的深色，和蓝色待机态、绿色运行态同属一个色系递进。 */
+.power-btn.is-off {
+  background: rgba(31, 111, 235, 0.14);
+  border-color: rgba(88, 166, 255, 0.35);
+  color: var(--accent-soft);
+}
+
+/* .btn:disabled 会把整块压到 0.4 不透明度，灰蓝会淡到看不清颜色。
+   这个按钮的灰本身就是信号（「没 ROM，按不了」），所以要让它看得见。 */
+.power-btn:disabled {
+  opacity: 0.65;
+}
+
+.power-btn.is-ready {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--white);
+}
+
+.power-btn.is-ready:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--white);
+}
+
+.power-btn.is-on {
+  background: var(--success-bright);
+  border-color: var(--success-bright);
+  color: var(--black);
+}
+
+.power-btn.is-on:hover:not(:disabled) {
+  background: var(--success-bright);
+  border-color: var(--success-text);
+  color: var(--black);
+}
+
+.power-btn.is-paused {
+  background: var(--success);
+  border-color: var(--success);
+  color: var(--white);
+}
+
+.power-btn.is-paused:hover:not(:disabled) {
+  background: var(--success);
+  border-color: var(--success-bright);
+  color: var(--white);
+}
+
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
@@ -847,6 +967,23 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 浏览本地 ROM 的按钮，紧挨着机型下拉框。
+   padding 与 .machine-select 对齐（都是 9px 竖向），否则两者高度差 6px，看着歪。
+   不参与 flex 伸展：下拉框占满剩余宽度，按钮保持内容宽度。 */
+.machine-browse {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+
+/* 占位提示项（「请选择机型或卡带」）。
+   disabled 的 option 在多数浏览器里自带灰化，但 Firefox 会保持原色，
+   显式指定颜色才能跨浏览器一致 —— 它必须看起来像提示，不像选项。 */
+.machine-select option[disabled] {
+  color: var(--text-dim);
+  font-style: italic;
 }
 
 .machine-select {
@@ -1579,9 +1716,15 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     padding: 1px 5px;
   }
 
+  /* 这条在文件最末尾，是窄屏下真正生效的 .status 规则。
+     窄屏时文字已被 .lbl-full 隐藏、只剩 6×6 圆点，所以内边距必须对称，
+     否则横向 7px + 竖向 2px 撑出 22×16 的长方形，
+     配上前面那条 border-radius: 50% 就成了椭圆 —— 用户看到的正是这个。
+     给成对称的 5px，容器就是 16×16 的正圆。 */
   .status {
     font-size: 10px;
-    padding: 2px 7px;
+    padding: 5px;
+    border-radius: 50%;
   }
 
   .fps,
