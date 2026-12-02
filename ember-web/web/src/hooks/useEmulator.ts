@@ -28,13 +28,73 @@ async function loadWasmModule(): Promise<EmberWasmModule> {
      拼出完整地址。这样根路径和任意子目录部署都能找到文件。 */
   const wasmDir = new URL('wasm/', document.baseURI).href;
 
-  wasmModulePromise = import('../ember/ember_wasm.js').then((mod) =>
-    mod.default({
+  /*
+   * 缓存键用「插件包内容哈希」，不是构建时间。
+   *
+   * 内容哈希的好处：插件没变时，多个版本共用同一份缓存，不用重复下载 380 KB；
+   * 插件一变，URL 立刻不同，旧缓存不可能被用到。构建时间做不到这一点，
+   * 每次构建都让所有用户重新下一遍。
+   */
+  const buildTag = __EMBER_DATA_HASH__;
+  wasmModulePromise = (async () => {
+    const mod = await import('../ember/ember_wasm.js');
+
+    /*
+     * ---- 加载前的一致性校验 ----
+     *
+     * ember_wasm.js 里内嵌了 data 包的字节数（remote_package_size）和每个插件
+     * 在包里的偏移表。.wasm / .data 文件名固定，静态服务器普遍长缓存；只要
+     * 浏览器缓存了旧的 .data 而 .js 是新的（或反过来），偏移表就和实际内容
+     * 错位，取插件时读到别的插件的数据，表现为
+     *   「CoreError: 缺少 mapper 号 167 的插件（mappers.noMatch）」
+     * 或者插件内容张冠李戴、模拟器行为莫名其妙。不同浏览器缓存不同，
+     * 于是一台机器上三个浏览器三种表现 —— 全是这个错配造成的。
+     *
+     * 所以加载前先用 HEAD 拿实际字节数，和 .js 里声明的比对：
+     *   相等       -> 版本配套，正常加载
+     *   不等       -> 缓存里有旧文件，用一次性随机参数强制穿透缓存再取
+     *   穿透后仍不等 -> 服务器上的文件本身就是错配的，给明确中文错误，不硬跑
+     *
+     * 这一步把「奇奇怪怪的错误」挡在初始化之前。
+     */
+    const declaredSize = __EMBER_DATA_SIZE__;
+    const dataUrl = `${wasmDir}ember_wasm.data`;
+    let cacheBust = `?v=${buildTag}`;
+
+    if (declaredSize > 0) {
+      let actual = await probeSize(`${dataUrl}${cacheBust}`);
+      if (actual > 0 && actual !== declaredSize) {
+        // 缓存里的旧文件：换一个一次性参数重取，绕过所有中间缓存。
+        cacheBust = `?v=${buildTag}&r=${Math.random().toString(36).slice(2)}`;
+        actual = await probeSize(`${dataUrl}${cacheBust}`);
+        if (actual > 0 && actual !== declaredSize) {
+          throw new Error(
+            `模拟器资源版本不一致：插件包 ember_wasm.data 实际 ${actual} 字节，` +
+              `程序期望 ${declaredSize} 字节。请确认部署目录里的 wasm/ember_wasm.js、` +
+              `wasm/ember_wasm.data、wasm/ember_wasm.wasm 是同一次构建的产物（整包覆盖，不要混放）。`,
+          );
+        }
+      }
+    }
+
+    return mod.default({
       locateFile: (path: string) =>
-        path.endsWith('.wasm') || path.endsWith('.data') ? `${wasmDir}${path}` : path,
-    }),
-  );
+        path.endsWith('.wasm') || path.endsWith('.data') ? `${wasmDir}${path}${cacheBust}` : path,
+    });
+  })();
   return wasmModulePromise;
+}
+
+/** HEAD 请求拿字节数；拿不到（无 Content-Length 等）返回 0 表示无法判断。 */
+async function probeSize(url: string): Promise<number> {
+  try {
+    const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    if (!res.ok) return 0;
+    const len = Number(res.headers.get('content-length') ?? '0');
+    return Number.isFinite(len) && len > 0 ? len : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -519,7 +579,14 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   const sendKey = useCallback((code: string, down: boolean): boolean => {
     const instance = instanceRef.current;
-    if (!instance || !instance.hasKeyboard()) return false;
+    if (!instance) return false;
+    /*
+     * 不在这里判断有没有键盘。
+     * 模拟器里按当前接的键盘分派：接了 Family BASIC 就给 Family BASIC，
+     * 接了小霸王矩阵键盘就给它，两种都没接时事件交给卡带。
+     * 前端先拦一道会误伤：小霸王键盘是按卡带首次写 $4016=$05 才接上的，
+     * 在那之前前端就把按键丢了，接上之后用户按的那些键等于没按过。
+     */
     return instance.sendKey(code, down) === 0;
   }, []);
 

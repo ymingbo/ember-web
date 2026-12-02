@@ -41,7 +41,7 @@ FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
       dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
       padApuPort_(pad_, apu_),
-      expansionPort_(padApuPort_, *tapeDeck_, keyboard_),
+      expansionPort_(padApuPort_, *tapeDeck_, keyboard_, suborKeyboard_),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
   debug_.setVideoPosition([this] { return ppu_.positionAt(scheduler_.now()); });
@@ -73,6 +73,7 @@ void FcMachine::powerOn() {
   tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
   keyboard_.reset();
+  suborKeyboard_.reset();
   // 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。
   scheduler_.reset();
   ram_.fill(0);
@@ -97,6 +98,7 @@ void FcMachine::powerOff() {
 void FcMachine::softReset() {
   if (!poweredOn_) return;
   keyboard_.reset();
+  suborKeyboard_.reset();
   apu_.reset(false);
   dma_.reset(false);
   ppu_.reset(false);
@@ -133,16 +135,48 @@ void FcMachine::takeAudio(std::vector<float>& samples) {
 }
 
 void FcMachine::connectFamilyKeyboard(bool connected) {
+  /*
+   * 只管 Family BASIC 键盘，不动小霸王键盘。
+   *
+   * 小霸王键盘由装载卡带时按 mapper 号直接接上（ember_load_rom），是独立来源。
+   * SimulationRuntime 在换主机、换卡带、开机之后都会调这里一次，传的是主机的
+   * familyKeyboard_ 开关（默认 false）。如果这里按 false 把键盘种类置成 None，
+   * 刚接上的小霸王键盘会被立刻拔掉，按键就全失效了。
+   */
   keyboard_.releaseAll();
-  expansionPort_.connectKeyboard(connected);
+  if (connected) {
+    expansionPort_.connectKeyboard(FcExpansionPort::KeyboardKind::FamilyBasic);
+  } else if (expansionPort_.keyboardKind() == FcExpansionPort::KeyboardKind::FamilyBasic) {
+    expansionPort_.connectKeyboard(FcExpansionPort::KeyboardKind::None);
+  }
+}
+
+void FcMachine::connectSuborKeyboard(bool connected) {
+  keyboard_.releaseAll();
+  suborKeyboard_.releaseAll();
+  expansionPort_.connectKeyboard(connected ? FcExpansionPort::KeyboardKind::Subor : FcExpansionPort::KeyboardKind::None);
 }
 
 void FcMachine::input(const hw::InputEvent& event) {
-  // 接上 Family BASIC 键盘后，键盘事件只给键盘（键位表里没有的键丢弃）；鼠标等其他事件仍交给卡带的脚本。
-  if (expansionPort_.keyboardConnected()) {
-    if (const auto* key = std::get_if<hw::KeyInput>(&event)) {
-      keyboard_.setKey(key->code, key->down);
-      return;
+  /*
+   * 键盘事件分派：
+   * - 接着 Family BASIC 键盘：只给 Family BASIC 键盘（键位表里没有的键丢弃）。
+   * - 接着小霸王矩阵键盘：只给小霸王键盘。
+   * - 都没接：键事件仍给小霸王键盘记着（按下状态留着），再交给卡带。
+   *   小霸王键盘是按卡带首次写 $4016=$05 才判定的，在那之前用户按的键
+   *   如果直接丢掉，等键盘接上时那些键等于从来没按过。
+   */
+  if (const auto* key = std::get_if<hw::KeyInput>(&event)) {
+    switch (expansionPort_.keyboardKind()) {
+      case FcExpansionPort::KeyboardKind::FamilyBasic:
+        keyboard_.setKey(key->code, key->down);
+        return;
+      case FcExpansionPort::KeyboardKind::Subor:
+        suborKeyboard_.setKey(key->code, key->down);
+        return;
+      case FcExpansionPort::KeyboardKind::None:
+        suborKeyboard_.setKey(key->code, key->down);
+        break;
     }
   }
   slot_.input(event);

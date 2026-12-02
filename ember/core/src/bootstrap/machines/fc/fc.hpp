@@ -87,6 +87,13 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   contracts::hardware::Scheduler* cartridgeScheduler() override { return &scheduler_; }
   [[nodiscard]] contracts::hardware::ClockDomain cartridgeCpuClock() const override { return contracts::hardware::ClockDomain{CPU_TICKS_PER_CYCLE}; }
   void connectFamilyKeyboard(bool connected) override;
+
+  /**
+   * 接上小霸王 167 系列卡带的矩阵键盘（与 Family BASIC 键盘互斥，接它会断开 Family BASIC 键盘）。
+   * 不经过 contracts 的输入服务接口，由 Web 层在打开这类卡带时直接调用。
+   */
+  void connectSuborKeyboard(bool connected);
+
   /** 接上 Family BASIC 键盘时，键盘属于机器；否则经典 FC 没有键盘。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return expansionPort_.keyboardConnected(); }
 
@@ -101,6 +108,9 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   [[nodiscard]] const logic::hardware::NametableRam& nametableRam() const { return nametableRam_; }
   /** 不经 CPU 直接读 PPU 总线（图案表与名称表，不含调色板），读不改变 PPU 的状态。 */
   std::uint8_t peekPpuBus(std::uint16_t address) { return ppuBus_.read(address); }
+  /** $4016-$4017 的外设接口（手柄口、磁带与键盘）。 */
+  [[nodiscard]] FcExpansionPort& expansionPort() { return expansionPort_; }
+  [[nodiscard]] const FcExpansionPort& expansionPort() const { return expansionPort_; }
 
  private:
   // MachineDebugger
@@ -160,6 +170,8 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   PadApuPort padApuPort_;
   /** Family BASIC 键盘（接在扩展口上，默认没接）。 */
   logic::hardware::KeyboardFc keyboard_;
+  /** 小霸王 167 系列卡带的矩阵键盘（接在扩展口上，默认没接）。 */
+  logic::hardware::KeyboardSubor suborKeyboard_;
   /** $4016-$4017 的外设接口：在上面叠加磁带机与键盘的信号线。 */
   FcExpansionPort expansionPort_;
   std::array<logic::hardware::Joypad, logic::hardware::Pad2a03::PORT_COUNT> joypads_;

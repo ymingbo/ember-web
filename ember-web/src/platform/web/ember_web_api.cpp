@@ -316,6 +316,21 @@ int ember_load_rom(EmberEmulator* emu, const uint8_t* data, size_t size) {
           *emu->machine
       );
       emu->machine->cartridgeSlot().insert(*emu->cartridge);
+
+      /*
+       * 小霸王学习卡的矩阵键盘直接接上，不等卡带写 $4016=$05 再惰性接入。
+       *
+       * 惰性接入看似更"智能"，但卡带首次写 $405 之前的所有按键都会被算作
+       * 还没接键盘，而且一旦接上就不会再退回手柄选通状态，容易把普通手柄的
+       * $4016 选通信号也吃掉。按 mapper 号一次接好，行为可预期。
+       *
+       * 见过的小霸王学习卡 mapper：167（SuporV40、英语词霸）、241（Edu）、15（SuporV20）。
+       */
+      const auto romMapper = image.description.mapper;
+      if (romMapper == 167U || romMapper == 241U || romMapper == 15U) {
+        auto* fc = dynamic_cast<ember::bootstrap::FcMachine*>(emu->machine.get());
+        if (fc != nullptr) fc->connectSuborKeyboard(true);
+      }
     } else {
       // ---- 学习机模式 ----
       std::vector<std::uint8_t> rom;

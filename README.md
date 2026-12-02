@@ -66,7 +66,23 @@ Emscripten 编译成 WebAssembly，前端是 React + Vite，产物是纯静态�
 `logic/hardware/paging-um6576/paging-um6576.hpp`、`bootstrap/machines/sb97/sb97-board.hpp`、
 `logic/hardware/dma-2a03/dma-2a03.cpp`、`logic/hardware/dma-um6576/dma-um6576.cpp`。
 
-这两处改动都只影响编译与模拟手感，不改变机型行为。该目录使用 GPL-3.0-only 许可，原始版权归 sungbin 所有。
+**3. 小霸王矩阵键盘（新增 2 个文件 + 改 3 个文件）**
+
+新增 `logic/hardware/keyboard-subor/keyboard-subor.{hpp,cpp}` —— 13 组 × 2 半字节的矩阵
+键盘，状态机照 FCEUX `KeyBoardSubor` 与 VirtuaNESex `EXPAD_Subor_Keyboard`，键位表照抄
+FCEUX `KeyBoardSubor.h`。
+
+改 `bootstrap/machines/fc/fc-expansion-port.hpp`（`KeyboardKind` 增加 `Subor`，写 `$4016`
+时转发给矩阵键盘，读 `$4017` 时只在键盘处于扫描态才覆盖位 1-4）、
+`bootstrap/machines/fc/fc.{hpp,cpp}`（新增 `connectSuborKeyboard`，与 Family BASIC 键盘互斥；
+`connectFamilyKeyboard` 只处理 Family BASIC，不动小霸王键盘）。
+
+**4. mapper 插件：mapper-15 去掉 CHR RAM 写保护、mapper-241 补开放总线读取**
+
+见上方 1.0.8 版本说明。两处都以 VirtuaNESex 同名 `MapperNNN.cpp` 的实现为准。
+
+以上四处改动都只影响具体卡带的兼容性，不改变机型行为。该目录使用 GPL-3.0-only 许可，
+原始版权归 sungbin 所有。
 
 ### ROM 扩展名
 
@@ -131,6 +147,64 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 - `web/dist/` 是纯静态产物，可直接丢到任意子目录部署；资源引用为相对路径。
 
 ## 版本更新
+
+### 1.0.8 — 小霸王学习卡键盘与资源加载机制
+
+这一版围绕「把小霸王学习卡跑起来」做，顺带堵上了资源版本错配这个会反复咬人的坑。
+
+**新支持的卡带**
+
+- **SuporV40、英语词霸**（mapper 167）—— 小霸王矩阵键盘可用
+- **Edu (C)**（mapper 241）—— 教育卡，启动握手与键盘都正常
+- **SuporV20 (C)**（mapper 15）—— 画面、声音、键盘均正常
+
+**小霸王矩阵键盘（新增 `KeyboardSubor`）**
+
+这类卡的键盘不走 Family BASIC 的协议：写 `$4016` 用 `$05`/`$04`/`$06` 三个命令推进扫描组
+与半字节，读 `$4017` 的位 1-4 取当前组的 4 个键，13 组 × 2 半字节。键位表照抄 FCEUX
+`KeyBoardSubor.h`，状态机照 FCEUX 与 VirtuaNESex 的 `EXPAD_Subor_Keyboard`。
+
+接入时机是**按 mapper 号在装载卡带时一次接好**（167 / 241 / 15），不做「等卡带首次写
+`$4016=$05` 再接」的惰性接入 —— 后者会让首次写之前的按键全部丢失，且接上后不再退回
+手柄选通状态。`$4017` 位 1-4 与普通手柄的 B/A/Select/Start 共用，所以只在键盘真正进入
+扫描态后才覆盖，否则手柄读不出任何按键。
+
+**mapper-15 插件：CHR RAM 写保护导致画面全黑**
+
+上游插件在 `mode & 3 == 0/3` 时把 CHR RAM 设成只读。SuporV20 是 PRG 512KB + 纯 CHR RAM
+的卡，图形全靠软件 `STA $2007` 写入（ROM 里 209 处），切 bank 用的正是 `STA $8000`
+（模式 0），于是每切一次 bank 就把 CHR RAM 锁死，画面全黑而 CPU/APU 照常跑。
+去掉了这行写保护，与 VirtuaNESex `Mapper015::Write()` 一致 —— 它只切 PRG bank 和镜像，
+完全不碰 CHR 访问权限。
+
+**mapper-241 插件：补上 `$4100-$5FFF` 的开放总线读取**
+
+Edu 在 `$F641` 用 `LDA $5FF0 / AND #$40 / BEQ` 等 LPC 语音芯片就绪位。插件原先没有声明
+这段地址的读，读回 0 就永远等不到。补上 `{"bus":"cpu","range":"$4100-$5FFF","read":true}`
+并返回 `addr >> 8`（照 VirtuaNESex `Mapper::ReadLow()`），`$5FF0 >> 8 = 0x5F` 位 6 为 1，
+恰好满足等待条件。
+
+**资源加载：从机制上杜绝版本错配**
+
+`.wasm` / `.data` 文件名是固定的，静态服务器普遍长缓存；而 `ember_wasm.js` 里内嵌着
+插件包的字节数和每个插件在包内的偏移表。只要 `.js` 和 `.data` 不是同一次构建的产物，
+偏移表就整体错位，按偏移取插件会取到别的插件的数据 —— 表现是「缺少 mapper 号 167 的插件」
+这类假报错、插件张冠李戴，而且**不同浏览器因为缓存不同会给出完全不同的表现**。
+
+这一版做了三件事：
+
+- 缓存键改用插件包**内容哈希**（不是构建时间戳）：插件没变时多版本共用缓存，插件一变
+  URL 立刻不同，旧缓存不可能被用到
+- 加载前用 HEAD 比对服务器上 `.data` 的实际字节数与构建期注入的期望值：不等就加一次性
+  随机参数强制穿透缓存重取，仍不等就抛明确的中文错误，不带着损坏状态硬跑
+- 错误信息写清是哪个文件、实际多少字节、期望多少字节
+
+**键盘监听器改为常驻**
+
+`KeyboardController` 原来把 `keydown`/`keyup` 的 effect 依赖写成回调身份，父组件任何一次
+重渲染都会先解绑再重绑，中间有空窗；React 严格模式下 effect 跑两次，清理顺序一旦错开，
+监听器会彻底消失 —— 表现是画面声音正常、键盘手柄鼠标全无反应，而且换回历史版本也复现。
+改成回调存 ref、effect 依赖数组留空，监听器只注册一次。
 
 ### 1.0.7 — 顶栏手柄开关、主题切换与手机顶栏重排
 

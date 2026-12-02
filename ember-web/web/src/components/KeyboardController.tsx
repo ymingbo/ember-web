@@ -1,4 +1,4 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import type { PadButton } from '../types/ember';
 
 interface KeyboardControllerProps {
@@ -124,14 +124,31 @@ export function KeyboardController({
     [enabled, keyMap, onButtonUp, port, learningMachineMode, onSendKey],
   );
 
+  /*
+   * 监听器只挂一次，永不解绑。
+   *
+   * 原来写成 useEffect(..., [handleKeyDown, handleKeyUp])：这两个回调依赖 keyMap、
+   * onButtonDown 等，父组件任何一次重渲染都可能换掉它们的身份，于是每次都会
+   * 解绑再重绑。重绑之间存在空窗，而且 React 严格模式下 effect 会执行两次，
+   * 一旦清理顺序错开，监听器就彻底没了 —— 表现是「键盘完全没反应」，
+   * 但画面声音照常，手动在控制台加一个 keydown 监听反而一切正常。
+   *
+   * 改成用 ref 保存最新的回调，effect 依赖数组为空：监听器注册后常驻，
+   * 回调永远是当前这一份。
+   */
+  const handlersRef = useRef({ handleKeyDown, handleKeyUp });
+  handlersRef.current = { handleKeyDown, handleKeyUp };
+
   useEffect(() => {
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
+    const onKeyDown = (e: KeyboardEvent) => handlersRef.current.handleKeyDown(e);
+    const onKeyUp = (e: KeyboardEvent) => handlersRef.current.handleKeyUp(e);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
     };
-  }, [handleKeyDown, handleKeyUp]);
+  }, []);
 
   return null; // 无 UI，只是事件监听
 }

@@ -234,52 +234,6 @@ export const VirtualKeyboard = forwardRef<VirtualKeyboardHandle, VirtualKeyboard
          实测表现为「事件能到 textarea，但 defaultPrevented 一直是 false」。 */
     }, [tapCode, hasKeyboard, enabled]);
 
-    /* ---- 诊断：把收到的所有键盘/输入事件记录下来 ----
-       手机上输入法的差异极大，光看文档猜不出来。打开 ?kbd=1 后在输入法里
-       按一下出问题的键，页面上会列出浏览器实际发出的 code/key/keyCode，
-       据此判断是解析漏了还是信息本身丢失。 */
-    useEffect(() => {
-      if (typeof window === 'undefined') return;
-      if (!new URLSearchParams(window.location.search).has('kbd')) return;
-      const log: string[] = [];
-      const show = () => {
-        let box = document.getElementById('__kbd_log');
-        if (!box) {
-          box = document.createElement('pre');
-          box.id = '__kbd_log';
-          box.style.cssText =
-            'position:fixed;left:0;right:0;top:40px;z-index:99999;max-height:45vh;overflow:auto;' +
-            'margin:0;padding:8px;font-size:11px;line-height:1.5;color:var(--text-primary);' +
-            'background:var(--bg-base);border-bottom:1px solid var(--border);white-space:pre-wrap';
-          document.body.appendChild(box);
-        }
-        box.textContent = log.slice(-14).join('\n');
-      };
-      const rec = (tag: string, e: Event) => {
-        const k = e as KeyboardEvent;
-        const i = e as InputEvent;
-        log.push(
-          `${tag} code="${k.code ?? ''}" key="${k.key ?? ''}" keyCode=${k.keyCode ?? '-'} ` +
-            `inputType="${i.inputType ?? ''}" data="${(i.data ?? '').toString().slice(0, 8)}"`,
-        );
-        show();
-      };
-      const el = inputRef.current;
-      const onKD = (e: Event) => rec('keydown', e);
-      const onBI = (e: Event) => rec('beforeinput', e);
-      const onIN = (e: Event) => rec('input', e);
-      el?.addEventListener('keydown', onKD, true);
-      el?.addEventListener('beforeinput', onBI, true);
-      el?.addEventListener('input', onIN, true);
-      window.addEventListener('keydown', onKD, true);
-      return () => {
-        el?.removeEventListener('keydown', onKD, true);
-        el?.removeEventListener('beforeinput', onBI, true);
-        el?.removeEventListener('input', onIN, true);
-        window.removeEventListener('keydown', onKD, true);
-        document.getElementById('__kbd_log')?.remove();
-      };
-    }, [enabled, hasKeyboard]);
 
     /* ---- 特殊键：Enter / Backspace / Tab / 方向键 ----
        手机输入法的方向键**不一定带 code**。实测三种形态：
