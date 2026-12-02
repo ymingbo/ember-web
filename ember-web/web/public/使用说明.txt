@@ -1,0 +1,139 @@
+Ember Web v1.0.8 — 裕兴/步步高/小霸王/金字塔等学习机与 FC 卡带网页模拟器
+=======================================================================
+
+一个跑在浏览器里的模拟器，基于 Ember（famiclone）核心移植到 WebAssembly。
+支持裕兴、步步高、小霸王、金字塔/金太阳等学习机 ROM，以及普通 FC 卡带（.nes / .rom）。
+
+
+怎么运行
+--------
+
+**不能双击 index.html** —— file:// 协议下浏览器禁止加载 .wasm，会白屏。
+
+在本目录起一个静态服务器：
+
+    python3 -m http.server 8080
+
+然后浏览器打开 http://localhost:8080
+
+其它等价做法：
+
+    npx serve .
+    php -S localhost:8080
+
+部署到 nginx / Apache 等任意 Web 服务器都可以，纯静态、无后端。
+资源引用全部是相对路径，放在子目录里也能跑。
+
+
+部署注意
+--------
+
+  · .wasm 必须以 application/wasm 返回 —— MIME 错了会白屏
+  · .data 以 application/octet-stream 返回
+  · Nginx 若在 server 级定义了 types 块，会覆盖 MIME 表导致白屏，应写在 location 里
+  · 单线程编译，不需要 COOP/COEP 响应头
+  · wasm/ember_wasm.js、wasm/ember_wasm.wasm、wasm/ember_wasm.data 必须整包一起覆盖，
+    不要只替换其中一部分。三者版本不一致时加载会直接报「资源版本不一致」并拒绝启动，
+    这是有意为之：旧插件包配新程序会取到错位的插件，表现成莫名其妙的 mapper 报错。
+  · .data / .wasm 的请求地址自带内容哈希参数（?v=...），插件包一变 URL 就变，
+    正常情况下不需要手动清浏览器缓存。
+
+
+本版更新（1.0.8）
+-----------------
+
+新支持的卡带
+  · SuporV40、英语词霸（mapper 167）—— 小霸王矩阵键盘可用
+  · Edu (C)（mapper 241）—— 教育卡，启动握手与键盘都正常
+  · SuporV20 (C)（mapper 15）—— 画面、声音、键盘均正常
+
+小霸王矩阵键盘
+  · 这类卡的键盘不走 Family BASIC 协议：写 $4016 用 $05/$04/$06 推进扫描组
+    与半字节，读 $4017 的位 1-4 取当前组的 4 个键，13 组 × 2 半字节
+  · 键位表照抄 FCEUX KeyBoardSubor.h，状态机照 FCEUX 与 VirtuaNESex
+  · 装载卡带时按 mapper 号一次接好，不做惰性接入
+  · $4017 位 1-4 与手柄的 B/A/Select/Start 共用，只在键盘进入扫描态后才覆盖，
+    否则手柄读不出任何按键
+
+mapper-15 插件：CHR RAM 写保护导致画面全黑
+  · 上游插件在模式 0/3 时把 CHR RAM 设为只读。SuporV20 是纯 CHR RAM 的卡，
+    图形全靠软件 STA $2007 写入（ROM 里 209 处），切 bank 用的正是 STA $8000
+    （模式 0），于是每切一次 bank 就把 CHR RAM 锁死 —— 画面全黑而声音键盘正常
+  · 去掉写保护，与 VirtuaNESex Mapper015::Write() 一致
+
+mapper-241 插件：补上 $4100-$5FFF 的开放总线读取
+  · Edu 在 $F641 等 LPC 语音芯片就绪位，插件原先没声明这段地址的读，
+    读回 0 就永远等不到，卡在启动循环里
+  · 补上后返回 addr >> 8，$5FF0 >> 8 = 0x5F 位 6 为 1，恰好满足等待条件
+
+资源加载：从机制上杜绝版本错配
+  · 缓存键改用插件包内容哈希，插件一变 URL 立刻不同
+  · 加载前比对 data 实际字节数与构建期期望值，不等就穿透缓存重取，
+    仍不等则抛明确错误，不带着损坏状态硬跑
+
+键盘监听器改为常驻
+  · 原先 effect 依赖回调身份，父组件重渲染会反复解绑重绑，
+    严格模式下监听器可能彻底消失 —— 表现为画面声音正常但键盘手柄鼠标全无反应
+  · 改成回调存 ref、依赖数组留空，监听器只注册一次
+
+
+包含的机型
+----------
+
+  yuxing_v9.2-98.rom   裕兴 V9.2 · 98型卡
+  yuxing_v9.2-f.rom    裕兴 V9.2 · F 型卡
+  yuxing_v9.0-98.rom   裕兴 V9.0 · 98型卡
+  yuxing_v8.3-d.rom    裕兴 V8.3 · D 型卡
+  yuxing_v8.2-d.rom    裕兴 V8.2 · D 型卡
+  yuxing_v8.0-c.rom    裕兴 V8.0 · C 型卡
+  bbg98_bios.rom       步步高 98 型
+  bbg1_bios.rom        步步高 软驱一号
+  sb97.rom             小霸王 SB-97
+  sb2000_bios.rom      小霸王 SB-2000
+  pec9588.rom          金字塔 PEC-9588
+  pec586.rom           金字塔 PEC-586
+  pec686f.rom          金字塔 PEC-686F
+  cec1_v1.21.rom       中华学习机 CEC-I v1.21
+  cec1_v1.1a.rom       中华学习机 CEC-I v1.1a
+
+另外支持普通 FC 卡带：把 .nes / .rom 文件放进来，选「浏览本地文件」加载即可。
+新增机型的方法见 roms/如何新增机型.md。
+
+
+操作方式
+--------
+
+  方向键            移动
+  Z                 A 键
+  X                 B 键
+  Shift             Select
+  Enter             Start
+
+学习机机型下方向键 / Z / X / Enter 同时映射手柄。鼠标可直接在画面上操作。
+手机上有触屏手柄，顶栏 🕹 按钮一键开关。
+
+小霸王学习卡（mapper 167 / 241 / 15）会自动接上矩阵键盘，键位与实体键盘一致：
+字母、数字、符号键直接对应，回车为换行，空格为空格。若卡带自身也带手柄逻辑，
+$4017 的位 1-4 会被键盘扫描占用，此时手柄的 B/A/Select/Start 可能读不到 ——
+这是硬件本身的共用设计，不是模拟缺陷。
+
+
+目录结构
+--------
+
+  index.html            入口页面
+  使用说明.txt          本文件
+  assets/               JS 与 CSS（文件名带哈希）
+  wasm/                 WebAssembly 核心（.js 胶水、.wasm、.data 插件包）
+  roms/                 机型 ROM 与 machines.json 清单
+  brand-mark.png        logo
+  favicon.*             站点图标
+
+
+开源
+----
+
+GPL-3.0。核心来自 sungbindev/famiclone，见 README 里的来源与移植改动说明。
+
+  https://github.com/ymingbo/ember-web
+
