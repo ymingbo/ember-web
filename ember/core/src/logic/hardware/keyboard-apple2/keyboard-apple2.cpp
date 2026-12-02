@@ -72,17 +72,25 @@ const KeyEntry* findSymbol(std::string_view code) {
 
 int KeyboardApple2::asciiFor(std::string_view code) const {
   const bool control = controlLeft_ || controlRight_;
-  if (const FunctionKey* function = findFunction(code)) return function->value;
+  const bool appleII = model_ == Apple2KeyboardModel::AppleII;
+  if (!appleII) {
+    if (const FunctionKey* function = findFunction(code)) return function->value;
+  }
   const int letter = letterIndex(code);
   if (letter >= 0) {
     if (control) return letter + 1;
-    const bool upper = capsLock_ || shiftDown();
+    // 苹果 II/II+ 没有小写字形，字母总是大写。
+    const bool upper = appleII || capsLock_ || shiftDown();
     return (upper ? 'A' : 'a') + letter;
   }
   const KeyEntry* entry = findSymbol(code);
   if (entry == nullptr) return -1;
   int value = shiftDown() ? entry->shifted : entry->plain;
   if (control) {
+    if (appleII) {
+      // 键盘编码器把 Ctrl 组合的字符码高两位清掉。
+      return value & 0x1F;
+    }
     // 数字 6 与 Ctrl 产生 $1E；括号、反斜线与（Shift 的）减号产生 $1B-$1D、$1F；
     // 其余数字与符号不变。
     if (code == "Digit6") return 0x1E;
@@ -117,6 +125,8 @@ bool KeyboardApple2::setKey(std::string_view code, bool down) {
     return true;
   }
   if (code == "CapsLock") {
+    // 苹果 II/II+ 没有大小写锁定键。
+    if (model_ == Apple2KeyboardModel::AppleII) return false;
     if (down) capsLock_ = !capsLock_;
     return true;
   }

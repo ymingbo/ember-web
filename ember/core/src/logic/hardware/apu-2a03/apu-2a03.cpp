@@ -205,6 +205,12 @@ void Apu2a03::takeAudio(std::vector<float>& samples) {
   samples.swap(samples_);
 }
 
+void Apu2a03::setCpuFrequency(double cpuFrequency) {
+  catchUp(scheduler_.now());
+  sampler_ = shared::BandLimitedSampler(cpuFrequency, SAMPLE_RATE);
+  sampler_.reset(cycle_);
+}
+
 void Apu2a03::stepCycle() {
   ++cycle_;
   stepFrameCounter();

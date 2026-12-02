@@ -66,8 +66,8 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   static constexpr contracts::hardware::MasterTime PPU_TICKS_PER_DOT = 4;
   /** 上电后 PPU 第 0 点相对时间 0 的延迟（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime PPU_PHASE_TICKS = 1;
-  /** 打印机没有数据多久之后输出当前页（6 秒，主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 6 * 21'477'272;
+  /** 打印机没有数据多久之后输出当前页（10 秒，主时钟周期数）。 */
+  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 21'477'272;
   /** 软驱盘片上一个位的时间：4 微秒（主时钟周期数，带小数）。 */
   static constexpr double DISK_BIT_TICKS = MASTER_CLOCK_HZ * 4e-6;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */

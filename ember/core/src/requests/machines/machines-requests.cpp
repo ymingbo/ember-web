@@ -31,6 +31,9 @@ void addMachineRequests(platform::RequestRouter& router, std::shared_ptr<contrac
   router.add("machines", contract::MACHINES_BOOT_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->boot(contract::parseMachinesBootParams(params, "params")));
   });
+  router.add("machines", contract::MACHINES_SET_CARD_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->setCard(contract::parseMachinesSetCardParams(params, "params")));
+  });
 }
 
 }  // namespace ember::requests::machines

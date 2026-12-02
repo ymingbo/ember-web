@@ -20,7 +20,10 @@ class MachineService {
  public:
   virtual ~MachineService() = default;
 
-  /** 机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxing、cec1。 */
+  /**
+   * 机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、
+   * pec9588、pec586、yuxing、bung、cec1、apple2、apple2plus。
+   */
   [[nodiscard]] virtual MachinesListResult list() const = 0;
 
   /**
@@ -46,6 +49,12 @@ class MachineService {
    * @throws shared::CoreError machines.* 的错误，以及 runtime.hostUnsupported。
    */
   virtual MachinesBootResult boot(const MachinesBootParams& params) = 0;
+
+  /**
+   * 装上或卸下一个机型的 Z80 卡，记住状态供下次开机沿用。
+   * @throws shared::CoreError machines.notFound、machines.cardUnsupported。
+   */
+  virtual MachinesSetCardResult setCard(const MachinesSetCardParams& params) = 0;
 };
 
 }  // namespace ember::contracts::machines

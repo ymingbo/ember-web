@@ -18,7 +18,7 @@ namespace ember::logic::machines {
 namespace {
 
 /** 已知 ROM 表：校验值取自各机型的真实 ROM 文件。 */
-constexpr std::array<KnownRom, 16> KNOWN_ROMS{{
+constexpr std::array<KnownRom, 20> KNOWN_ROMS{{
     {0x40A4C574U, "sb97", "SB97"},
     {0xE07BD2C3U, "sb2000", "SB2000"},
     {0xB3D11A3CU, "bbg1", "软驱一号"},
@@ -33,8 +33,12 @@ constexpr std::array<KnownRom, 16> KNOWN_ROMS{{
     {0x6085FEE8U, "yuxing", "V9.0-98"},
     {0x2A1E4D89U, "yuxing", "V9.2-98"},
     {0x5C6CE13EU, "yuxing", "V9.2-F"},
+    {0xC8FBEF89U, "bung", "V1.0a"},
+    {0x98F2033BU, "bung", "V1.5a"},
     {0x23C31D9FU, "cec1", "V1.1a"},
     {0xD6F01F26U, "cec1", "V1.21"},
+    {0xBA210588U, "apple2", "苹果 II"},
+    {0x1D05C1B1U, "apple2plus", "苹果 II+"},
 }};
 
 }  // namespace

@@ -20,11 +20,18 @@ namespace ember::logic::hardware::disk2 {
 namespace {
 
 constexpr std::uint8_t ADDRESS_MARK[3] = {0xD5, 0xAA, 0x96};
+/** 13 扇区盘（5 加 3 编码）的地址场起始标记。 */
+constexpr std::uint8_t ADDRESS_MARK_13[3] = {0xD5, 0xAA, 0xB5};
 constexpr std::uint8_t DATA_MARK[3] = {0xD5, 0xAA, 0xAD};
 constexpr std::uint8_t TRAILER[3] = {0xDE, 0xAA, 0xEB};
 /** 数据场里半字节的个数：86 个辅助、256 个主体。 */
 constexpr std::size_t AUX_COUNT = 86;
 constexpr std::size_t DATA_NIBBLES = AUX_COUNT + SECTOR_SIZE;
+/** 5 加 3 数据场里半字节的个数：1 个末尾低 3 位、153 个拼接值、255 个高 5 位、1 个末尾高 5 位。 */
+constexpr std::size_t DATA53_NIBBLES = 410;
+/** 5 加 3 里每组的字节数与组数。 */
+constexpr std::size_t GROUP53_BYTES = 5;
+constexpr std::size_t GROUP53_COUNT = 51;
 /** 地址场之后最多隔多少个半字节必须出现数据场的起始标记。 */
 constexpr std::size_t DATA_SEARCH_LIMIT = 100;
 
@@ -55,6 +62,19 @@ constexpr std::array<std::uint8_t, 256> makeDecodeTable() {
 }
 constexpr std::array<std::uint8_t, 256> DECODE_TABLE = makeDecodeTable();
 
+/** 5 位值换成磁盘半字节（5 加 3 编码，32 个合法半字节）。 */
+constexpr std::array<std::uint8_t, 32> ENCODE53_TABLE = {0xAB, 0xAD, 0xAE, 0xAF, 0xB5, 0xB6, 0xB7, 0xBA, 0xBB, 0xBD, 0xBE, 0xBF, 0xD6, 0xD7, 0xDA, 0xDB,
+                                                       0xDD, 0xDE, 0xDF, 0xEA, 0xEB, 0xED, 0xEE, 0xEF, 0xF5, 0xF6, 0xF7, 0xFA, 0xFB, 0xFD, 0xFE, 0xFF};
+
+/** 磁盘半字节换成 5 位值，不合法的半字节是 0xFF（5 位值最大 31，不会冲突）。 */
+constexpr std::array<std::uint8_t, 256> makeDecode53Table() {
+  std::array<std::uint8_t, 256> table{};
+  for (auto& entry : table) entry = 0xFF;
+  for (std::size_t value = 0; value < ENCODE53_TABLE.size(); ++value) table[ENCODE53_TABLE[value]] = static_cast<std::uint8_t>(value);
+  return table;
+}
+constexpr std::array<std::uint8_t, 256> DECODE53_TABLE = makeDecode53Table();
+
 /** 物理扇区号换成逻辑扇区号。 */
 std::array<std::uint8_t, MAX_SECTORS_PER_TRACK> physicalToLogical(const Format& format) {
   std::array<std::uint8_t, MAX_SECTORS_PER_TRACK> table{};
@@ -72,8 +92,8 @@ class BitWriter {
     for (int bit = 7; bit >= 0; --bit) bits_.push_back(static_cast<std::uint8_t>((value >> bit) & 1U));
   }
 
-  void marks(const std::uint8_t (&bytes)[3]) {
-    for (const std::uint8_t value : bytes) nibble(value);
+  void marks(const std::uint8_t* bytes) {
+    for (std::size_t index = 0; index < 3; ++index) nibble(bytes[index]);
   }
 
   /** 同步字节：FF 后面跟两个 0 位。 */
@@ -119,6 +139,45 @@ class BitWriter {
     marks(TRAILER);
   }
 
+  /** 一个扇区的 5 加 3 数据场：起始标记、411 个 5 位半字节、收尾标记。 */
+  void dataField53(std::span<const std::uint8_t> data) {
+    // 每 5 个字节一组：高 5 位直接存进主体区，低 3 位拼成三个 5 位值存进辅助区。
+    std::array<std::uint8_t, DATA53_NIBBLES> values{};
+    std::size_t source = 0;
+    for (std::size_t step = GROUP53_COUNT; step-- > 0;) {
+      const std::size_t index = step;
+      const std::uint8_t a = data[source];
+      const std::uint8_t b = data[source + 1];
+      const std::uint8_t c = data[source + 2];
+      const std::uint8_t d = data[source + 3];
+      const std::uint8_t e = data[source + 4];
+      source += GROUP53_BYTES;
+      values[index + 0x00] = a >> 3;
+      values[index + 0x33] = b >> 3;
+      values[index + 0x66] = c >> 3;
+      values[index + 0x99] = d >> 3;
+      values[index + 0xCC] = e >> 3;
+      values[index + 0x100] = static_cast<std::uint8_t>(((a & 7U) << 2) | ((d & 4U) >> 1) | ((e & 4U) >> 2));
+      values[index + 0x133] = static_cast<std::uint8_t>(((b & 7U) << 2) | (d & 2U) | ((e & 2U) >> 1));
+      values[index + 0x166] = static_cast<std::uint8_t>(((c & 7U) << 2) | ((d & 1U) << 1) | (e & 1U));
+    }
+    values[0xFF] = data[SECTOR_SIZE - 1] >> 3;
+    values[0x199] = data[SECTOR_SIZE - 1] & 7U;
+    marks(DATA_MARK);
+    // 辅助区倒序在前，主体区顺序在后，相邻半字节按异或链接，最后一个校验半字节。
+    std::uint8_t previous = 0;
+    for (std::size_t index = DATA53_NIBBLES; index-- > 0x100;) {
+      nibble(ENCODE53_TABLE[values[index] ^ previous]);
+      previous = values[index];
+    }
+    for (std::size_t index = 0; index < 0x100; ++index) {
+      nibble(ENCODE53_TABLE[values[index] ^ previous]);
+      previous = values[index];
+    }
+    nibble(ENCODE53_TABLE[previous]);
+    marks(TRAILER);
+  }
+
  private:
   std::vector<std::uint8_t>& bits_;
 };
@@ -140,17 +199,44 @@ std::vector<std::uint8_t> readNibbles(std::span<const std::uint8_t> bits) {
   return nibbles;
 }
 
+/** .nib 镜像的第一个磁道是不是 13 扇区盘：数两种地址场起始标记的个数。 */
+bool nibbleTrackIs13Sector(std::span<const std::uint8_t> track) {
+  unsigned marks13 = 0;
+  unsigned marks16 = 0;
+  for (std::size_t index = 0; index + 3 < track.size(); ++index) {
+    if (track[index] != ADDRESS_MARK[0] || track[index + 1] != ADDRESS_MARK[1]) continue;
+    if (track[index + 2] == ADDRESS_MARK_13[2]) ++marks13;
+    else if (track[index + 2] == ADDRESS_MARK[2]) ++marks16;
+  }
+  return marks13 > marks16;
+}
+
 }  // namespace
 
 std::optional<Format> pyramidFormatOf(std::span<const std::uint8_t> image) {
-  if (image.size() == PYRAMID_FORMAT.imageSize()) return PYRAMID_FORMAT;
-  if (image.size() == PYRAMID_FORMAT.trackCount * NIBBLE_TRACK_BYTES) return nibbleFormat(PYRAMID_FORMAT.trackCount, PYRAMID_FORMAT.trackBits);
+  // 金字塔学习机的 RWTS 靠锁存保持逐位读，读写用位级模型。
+  if (image.size() == PYRAMID_FORMAT.imageSize()) {
+    Format format = PYRAMID_FORMAT;
+    format.bitRead = true;
+    return format;
+  }
+  if (image.size() == PYRAMID_FORMAT.trackCount * NIBBLE_TRACK_BYTES) {
+    Format format = nibbleFormat(PYRAMID_FORMAT.trackCount, PYRAMID_FORMAT.trackBits);
+    format.bitRead = true;
+    return format;
+  }
   return std::nullopt;
 }
 
 std::optional<Format> appleFormatOf(std::span<const std::uint8_t> image) {
   if (parseWoz(image).has_value()) return Format{TRACK_COUNT, 0, {}, 254, 0, 0, 0, 0, Layout::woz};
-  if (image.size() == 35 * NIBBLE_TRACK_BYTES) return nibbleFormat(35, appleDosFormat(35).trackBits);
+  if (image.size() == appleDos32Format().imageSize()) return appleDos32Format();
+  // .nib 按第一个磁道的地址场认出是 13 还是 16 扇区盘。13 扇区盘一个磁道的内容展开后约 53000 位，
+  // 比 16 扇区的一圈（51200 位）长，截到 51200 会切掉末尾的扇区；给足一圈的位数，多出的补成同步字节。
+  if (image.size() == 35 * NIBBLE_TRACK_BYTES) {
+    const bool thirteen = nibbleTrackIs13Sector(image.first(NIBBLE_TRACK_BYTES));
+    return nibbleFormat(35, thirteen ? 58000 : appleDosFormat(35).trackBits);
+  }
   if (image.size() == 40 * NIBBLE_TRACK_BYTES) return nibbleFormat(40, appleDosFormat(40).trackBits);
   unsigned trackCount = 0;
   if (image.size() == APPLE_SIZE_35) trackCount = 35;
@@ -173,16 +259,19 @@ std::vector<std::uint8_t> encodeTrack(const Format& format, unsigned track, std:
   bits.reserve(format.trackBits);
   BitWriter writer(bits);
   const auto toLogical = physicalToLogical(format);
+  const bool fiveAndThree = format.encoding == Encoding::fiveAndThree;
   writer.sync(format.gapTrackStart);
   for (unsigned physical = 0; physical < format.sectorsPerTrack; ++physical) {
-    writer.marks(ADDRESS_MARK);
+    writer.marks(fiveAndThree ? ADDRESS_MARK_13 : ADDRESS_MARK);
     writer.fourAndFour(format.volume);
     writer.fourAndFour(static_cast<std::uint8_t>(track));
     writer.fourAndFour(static_cast<std::uint8_t>(physical));
     writer.fourAndFour(static_cast<std::uint8_t>(format.volume ^ track ^ physical));
     writer.marks(TRAILER);
     writer.sync(format.gapAfterAddress);
-    writer.dataField(sectors.subspan(toLogical[physical] * SECTOR_SIZE, SECTOR_SIZE));
+    const std::span<const std::uint8_t> data = sectors.subspan(toLogical[physical] * SECTOR_SIZE, SECTOR_SIZE);
+    if (fiveAndThree) writer.dataField53(data);
+    else writer.dataField(data);
     writer.sync(format.gapAfterData);
   }
   // 剩下的位补成同步字节的样子（FF 加两个 0 位，循环）。
@@ -191,9 +280,75 @@ std::vector<std::uint8_t> encodeTrack(const Format& format, unsigned track, std:
   return bits;
 }
 
+namespace {
+
+/** 从一圈位里解出 5 加 3 编码（13 扇区盘）的完好扇区。 */
+std::vector<DecodedSector> decodeTrack53(const Format& format, std::span<const std::uint8_t> bits) {
+  std::vector<DecodedSector> found;
+  const auto toLogical = physicalToLogical(format);
+  const std::vector<std::uint8_t> nibbles = readNibbles(bits);
+  const std::size_t size = nibbles.size();
+  const auto at = [&](std::size_t position) { return position < size ? nibbles[position] : std::uint8_t{0}; };
+  const auto matches = [&](std::size_t position, const std::uint8_t* mark) { return at(position) == mark[0] && at(position + 1) == mark[1] && at(position + 2) == mark[2]; };
+  const auto fourAndFour = [&](std::size_t position) { return static_cast<std::uint8_t>(((at(position) << 1) | 1U) & at(position + 1)); };
+  for (std::size_t start = 0; start < size; ++start) {
+    if (!matches(start, ADDRESS_MARK_13)) continue;
+    const std::uint8_t volume = fourAndFour(start + 3);
+    const std::uint8_t track = fourAndFour(start + 5);
+    const std::uint8_t sector = fourAndFour(start + 7);
+    const std::uint8_t check = fourAndFour(start + 9);
+    if (check != static_cast<std::uint8_t>(volume ^ track ^ sector) || sector >= format.sectorsPerTrack) continue;
+    const std::size_t afterAddress = start + 11;
+    for (std::size_t probe = afterAddress; probe < afterAddress + DATA_SEARCH_LIMIT; ++probe) {
+      if (!matches(probe, DATA_MARK)) continue;
+      // 411 个半字节逐个解码并按异或还原成原始值，最后一个是校验。
+      std::array<std::uint8_t, DATA53_NIBBLES + 1> values{};
+      bool valid = true;
+      std::uint8_t previous = 0;
+      for (std::size_t index = 0; index < values.size() && valid; ++index) {
+        const std::uint8_t decoded = DECODE53_TABLE[at(probe + 3 + index)];
+        valid = decoded != 0xFF;
+        previous ^= decoded;
+        values[index] = previous;
+      }
+      if (!valid || values[DATA53_NIBBLES] != 0) break;
+      DecodedSector decoded;
+      decoded.track = track;
+      decoded.physical = sector;
+      decoded.logical = toLogical[sector];
+      // 第一个值是第 256 个字节的低 3 位；随后 153 个拼接值倒序给出各组字节的低 3 位。
+      decoded.data[SECTOR_SIZE - 1] = values[0] & 7U;
+      for (std::size_t index = 0x99; index-- > 0;) {
+        const std::size_t position = index + 1;
+        const std::size_t group = index / 0x33;
+        const std::size_t offset = group + GROUP53_BYTES * (GROUP53_COUNT - 1 - index % 0x33);
+        const unsigned bit = static_cast<unsigned>(2 - group);
+        const std::uint8_t value = values[position];
+        decoded.data[offset] |= static_cast<std::uint8_t>((value & 0x1CU) >> 2);
+        decoded.data[offset + 3] |= static_cast<std::uint8_t>(((value & 2U) >> 1) << bit);
+        decoded.data[offset + 4] |= static_cast<std::uint8_t>((value & 1U) << bit);
+      }
+      // 255 个高 5 位值与第 256 个字节的高 5 位。
+      for (std::size_t index = 0; index < 0xFF; ++index) {
+        const std::size_t offset = index / 0x33 + GROUP53_BYTES * (GROUP53_COUNT - 1 - index % 0x33);
+        decoded.data[offset] |= static_cast<std::uint8_t>(values[0x9A + index] << 3);
+      }
+      decoded.data[SECTOR_SIZE - 1] |= static_cast<std::uint8_t>(values[DATA53_NIBBLES - 1] << 3);
+      const auto same = std::find_if(found.begin(), found.end(), [&](const DecodedSector& item) { return item.physical == decoded.physical; });
+      if (same != found.end()) *same = decoded;
+      else found.push_back(decoded);
+      break;
+    }
+  }
+  return found;
+}
+
+}  // namespace
+
 std::vector<DecodedSector> decodeTrack(const Format& format, std::span<const std::uint8_t> bits) {
   std::vector<DecodedSector> found;
   if (bits.empty()) return found;
+  if (format.encoding == Encoding::fiveAndThree) return decodeTrack53(format, bits);
   const auto toLogical = physicalToLogical(format);
   const std::vector<std::uint8_t> nibbles = readNibbles(bits);
   const std::size_t size = nibbles.size();

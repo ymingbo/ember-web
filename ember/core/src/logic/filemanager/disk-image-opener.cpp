@@ -32,8 +32,6 @@ namespace api = contracts::filemanager;
 namespace {
 
 constexpr std::size_t PYRAMID_IMAGE_SIZE = 143360;
-/** 金字塔 .nib 镜像的大小：40 道，每道 6656 个半字节。 */
-constexpr std::size_t PYRAMID_NIB_IMAGE_SIZE = 40 * 6656;
 constexpr std::size_t FAT_SECTOR_SIZE = 512;
 
 /** 自己持有镜像字节的文件系统：位流格式解码出来的镜像没有别的主人。 */
@@ -64,6 +62,8 @@ class OwningFileSystem final : public api::DiskFileSystem {
 std::unique_ptr<api::DiskFileSystem> openApple(std::vector<std::uint8_t>& image, const AppleIdentity& identity, bool writable) {
   if (identity.kind == AppleKind::ProDos) return ProDosFileSystem::open(image, identity, writable);
   if (identity.kind == AppleKind::Pascal) return PascalFileSystem::open(image, identity);
+  // DOS 3.2 只读：列目录与导出。
+  if (identity.kind == AppleKind::Dos32) return AppleDosFileSystem::open(image, identity, false);
   return AppleDosFileSystem::open(image, identity, writable);
 }
 
@@ -135,13 +135,13 @@ std::vector<std::uint8_t> createFatBlank(const FatBlankParameters& parameters) {
 
 }  // namespace
 
-IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view extension, const api::AppleBitstreamDecoder* decoder) {
+IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view extension, const api::FloppyBitstreamCodec* codec) {
   IdentifiedImage result;
   if (extension == "nib" || extension == "woz") {
-    if (decoder != nullptr) {
+    if (codec != nullptr) {
       // 先认金字塔的盘：它的扇区号都小于 16、卷目录表也像 DOS 3.3，按苹果格式解会误认成空目录的苹果盘
-      if (decoder->isPyramidDisk(image, extension)) {
-        if (std::optional<std::vector<std::uint8_t>> decoded = decoder->decodePyramid(image, extension)) {
+      if (codec->isPyramidDisk(image, extension)) {
+        if (std::optional<std::vector<std::uint8_t>> decoded = codec->decodePyramid(image, extension)) {
           auto owner = std::make_unique<OwningFileSystem>(std::move(*decoded));
           if (std::unique_ptr<PyramidFileSystem> inner = PyramidFileSystem::open(owner->bytes())) {
             result.formatId = inner->traits().formatId;
@@ -155,7 +155,7 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
         result.formatName = "金字塔 DOS（认不出目录）";
         return result;
       }
-      if (std::optional<std::vector<std::uint8_t>> decoded = decoder->decode(image, extension)) {
+      if (std::optional<std::vector<std::uint8_t>> decoded = codec->decode(image, extension)) {
         const AppleIdentity identity = identifyApple(*decoded, "dsk");
         if (identity.kind != AppleKind::None) {
           auto owner = std::make_unique<OwningFileSystem>(std::move(*decoded));
@@ -194,8 +194,10 @@ const std::vector<BlankImageKind>& blankImageKinds() {
     std::vector<BlankImageKind> result;
     for (const FatBlankParameters& parameters : FAT_BLANKS) result.push_back(BlankImageKind{parameters.id, parameters.title, "img"});
     result.push_back(BlankImageKind{"appledos33", "5.25 英寸 140 KB（Apple DOS 3.3）", "dsk"});
+    result.push_back(BlankImageKind{"appledos33_160", "5.25 英寸 160 KB（Apple DOS 3.3）", "dsk"});
     result.push_back(BlankImageKind{"prodos", "5.25 英寸 140 KB（ProDOS）", "po"});
-    result.push_back(BlankImageKind{"pyramid", "5.25 英寸 140 KB（金字塔 PEC-9588，空白，要在机器里 INIT）", "nib"});
+    result.push_back(BlankImageKind{"prodos_160", "5.25 英寸 160 KB（ProDOS）", "po"});
+    result.push_back(BlankImageKind{"pyramid", "5.25 英寸 140 KB（金字塔 PEC-9588）", "dsk"});
     return result;
   }();
   return kinds;
@@ -205,18 +207,26 @@ std::vector<std::uint8_t> createBlankImage(const std::string& kindId) {
   for (const FatBlankParameters& parameters : FAT_BLANKS) {
     if (kindId == parameters.id) return createFatBlank(parameters);
   }
-  if (kindId == "pyramid") return std::vector<std::uint8_t>(PYRAMID_NIB_IMAGE_SIZE, 0);
-  constexpr unsigned tracks = 35;
-  std::vector<std::uint8_t> image(PYRAMID_IMAGE_SIZE, 0);
-  std::vector<std::uint8_t> linear(PYRAMID_IMAGE_SIZE, 0);
-  if (kindId == "appledos33") {
-    AppleDosFileSystem::format(linear, tracks);
-    appleFromLinear(image, linear, AppleOrder::Dos, AppleOrder::Dos, tracks);
+  if (kindId == "pyramid") {
+    // 先格式化成空盘，直接输出 .dsk（文件按物理扇区号存放，与文件系统一致），建好就能直接用
+    std::vector<std::uint8_t> image(PYRAMID_IMAGE_SIZE, 0);
+    PyramidFileSystem::format(image);
     return image;
   }
-  if (kindId == "prodos") {
-    ProDosFileSystem::format(linear, "BLANK");
-    appleFromLinear(image, linear, AppleOrder::ProDos, AppleOrder::ProDos, tracks);
+  // 160 KB 的盘是 40 道，140 KB 是 35 道；每道 16 个扇区、每扇区 256 字节。
+  const bool apple = kindId == "appledos33" || kindId == "appledos33_160" || kindId == "prodos" || kindId == "prodos_160";
+  if (apple) {
+    const unsigned tracks = (kindId == "appledos33_160" || kindId == "prodos_160") ? 40 : 35;
+    const std::size_t size = static_cast<std::size_t>(tracks) * 16 * 256;
+    std::vector<std::uint8_t> image(size, 0);
+    std::vector<std::uint8_t> linear(size, 0);
+    if (kindId == "appledos33" || kindId == "appledos33_160") {
+      AppleDosFileSystem::format(linear, tracks);
+      appleFromLinear(image, linear, AppleOrder::Dos, AppleOrder::Dos, tracks);
+    } else {
+      ProDosFileSystem::format(linear, "BLANK");
+      appleFromLinear(image, linear, AppleOrder::ProDos, AppleOrder::ProDos, tracks);
+    }
     return image;
   }
   throw shared::CoreError(api::ERROR_UNSUPPORTED, "没有这种空白镜像：" + kindId);

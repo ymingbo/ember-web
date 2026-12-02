@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：cpu-6502.hpp
- * 说明：6502 CPU 核：全部官方指令与 nestest 用到的非官方指令，周期精确；
+ * 说明：6502 CPU 核：全部官方指令与非官方指令（含 KIL 停机，只能复位解除），周期精确；
  *       十进制模式默认关闭（2A03 没有），主机型号用的是完整的 6502 时调用 setDecimalMode 打开。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
@@ -14,6 +14,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 
 #include "contracts/hardware/clock.hpp"
 #include "contracts/hardware/cpu-bus.hpp"
@@ -57,11 +59,25 @@ class Cpu6502 final : public contracts::hardware::Cpu {
    */
   void setDecimalMode(bool enabled) { decimalMode_ = enabled; }
 
+  /**
+   * 设置逐周期时长的提供者（每个总线周期开始时调一次，返回这个周期占的主时钟周期数）。
+   * 苹果类机型用它实现每行末尾的拉长周期；传空函数恢复按时钟域固定分频。
+   */
+  void setCycleTicks(std::function<contracts::hardware::MasterTime()> provider) { cycleTicks_ = std::move(provider); }
+
+  /**
+   * 设置让出条件：每条指令执行前检查，成立时 run 提前返回（协处理卡接管总线时用）；
+   * 传空函数取消。
+   */
+  void setYield(std::function<bool()> predicate) { yield_ = std::move(predicate); }
+
  private:
   /** 内存操作的访问方式：决定带索引的寻址是否一定做一次修正前的空读。 */
   enum class Access : std::uint8_t { Read, Write, Modify };
 
   // 总线周期
+  /** 这个周期占的主时钟周期数：有提供者时问它，否则按时钟域。 */
+  [[nodiscard]] contracts::hardware::MasterTime cycleTicks() const { return cycleTicks_ ? cycleTicks_() : domain_.ticksPerCycle; }
   std::uint8_t readCycle(std::uint16_t address);
   void writeCycle(std::uint16_t address, std::uint8_t value);
   void stallWhileHalted();
@@ -75,6 +91,8 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   void interrupt(bool software);
   std::uint16_t effectiveAddress(Mode mode, Access access);
   std::uint16_t indexedAddress(std::uint16_t base, std::uint8_t index, Access access);
+  /** SHA/SHX/SHY/TAS：存入值与基址高字节加一相与；跨页时目标地址高字节变成存入值。 */
+  void storeUnstable(Op op, Mode mode);
   void executeImplied(Op op);
   void executeRead(Op op, std::uint8_t value);
   std::uint8_t storeValue(Op op) const;
@@ -94,6 +112,8 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   void adc(std::uint8_t value);
   /** SBC：十进制模式打开且 D 位为 1 时按 BCD 相减，否则按补码相加。 */
   void sbc(std::uint8_t value);
+  /** ARR：AND 后 ROR，C 取结果位 6、V 取位 6 异或位 5；十进制模式另按 NMOS 规则修正。 */
+  void arr(std::uint8_t value);
   void compare(std::uint8_t reg, std::uint8_t value);
   std::uint8_t shiftLeft(std::uint8_t value);
   std::uint8_t shiftRight(std::uint8_t value);
@@ -116,6 +136,12 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   std::uint8_t status_{0};
   std::uint64_t cycles_{0};
   bool decimalMode_{false};
+  /** KIL 停机：不再访问总线，时钟照常走，复位解除。 */
+  bool jammed_{false};
+  /** 逐周期时长的提供者，空时按时钟域固定分频。 */
+  std::function<contracts::hardware::MasterTime()> cycleTicks_;
+  /** 让出条件，空时不让出。 */
+  std::function<bool()> yield_;
 
   // 中断采样：每个周期结束时更新，“prev”是上一个周期结束时的值。
   contracts::hardware::InterruptObserver* observer_{nullptr};

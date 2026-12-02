@@ -5,9 +5,9 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
- * 备注：识别按内容，扩展名只作顺序偏好与位流格式的判断：.nib、.woz 先认金字塔的盘（磁道上全是 0 至 13 号扇区），
- *       按金字塔格式解码后只读打开（认不出目录时标“金字塔 DOS（认不出目录）”），否则经解码器按苹果格式解成扇区镜像只读打开；
- *       苹果格式含 DOS 3.3、ProDOS 与 Apple Pascal（只读）；143360 字节的 .dsk 不是苹果格式时按金字塔 DOS 只读打开；
+ * 备注：识别按内容，扩展名只作顺序偏好与位流格式的判断：.nib、.woz 先认金字塔的盘（只有 40 道且磁道上全是 0 至 13 号扇区），
+ *       按金字塔格式解码后只读打开（认不出目录时标“金字塔 DOS（认不出目录）”），否则经解码器按苹果格式（16 或 13 扇区）解成扇区镜像只读打开；
+ *       苹果格式含 DOS 3.3、DOS 3.2（只读）、ProDOS 与 Apple Pascal（只读）；143360 字节的 .dsk 不是苹果格式时按金字塔 DOS 只读打开；
  *       认不出文件系统时给出说明：全是 0 的是“空白（未格式化）”，其余是“未识别”，不凭大小猜格式。
  * ------------------------------------------------------------------------
  */
@@ -38,9 +38,9 @@ struct IdentifiedImage {
  * 认出镜像的文件系统并打开。
  * @param image 镜像字节，文件系统直接改它（位流格式除外，它们解码后只读）；必须活得比结果久。
  * @param extension 小写扩展名，不带点。
- * @param decoder 位流格式的解码器；为空时 .nib 与 .woz 认不出。
+ * @param codec 位流格式的编解码器；为空时 .nib 与 .woz 认不出。
  */
-[[nodiscard]] IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view extension, const contracts::filemanager::AppleBitstreamDecoder* decoder);
+[[nodiscard]] IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view extension, const contracts::filemanager::FloppyBitstreamCodec* codec);
 
 /** 一种能新建的空白镜像。 */
 struct BlankImageKind {
@@ -56,7 +56,8 @@ struct BlankImageKind {
 [[nodiscard]] const std::vector<BlankImageKind>& blankImageKinds();
 
 /**
- * 生成空白镜像的内容（已格式化，ProDOS 的卷名是 BLANK；金字塔的是 266240 字节全 0 的 .nib，要在机器里格式化）。
+ * 生成空白镜像的内容（都已格式化，ProDOS 的卷名是 BLANK；金字塔的是已格式化的 143360 字节 .dsk）。
+ * @param kindId 空白镜像的种类标识。
  * @throws shared::CoreError filemanager.unsupported：没有这种空白镜像。
  */
 [[nodiscard]] std::vector<std::uint8_t> createBlankImage(const std::string& kindId);

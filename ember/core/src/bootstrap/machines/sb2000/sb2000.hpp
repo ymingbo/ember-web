@@ -8,7 +8,7 @@
  * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），PPU 5 分频（每个 CPU 周期 3 个点），每行 341 点、每帧 312 行（50 Hz）；
  *       CPU 分频以真机 hwtest 实测为准：定时器选 CPU 时钟、预分频 16、预置 $FF 时 120 帧下溢约 1040 次（16 分频只有 975 次）；
  *       CPU 总线的译码见 sb2000.cpp；整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
- *       并口接一台虚拟针式打印机（有输出方时），打印机 6 秒没有数据就输出当前页；
+ *       并口接一台虚拟针式打印机（有输出方时），打印机 10 秒没有数据就输出当前页；
  *       FC 兼容模式（向 $4301 写 $55 进入，只有硬复位才回到 6576 模式，见 docs/02 第 6.8 节）：PPU 换成标准 PPU（PAL 312 行），
  *       声音换成标准 APU（PAL），程序窗口与显存换成 MMC3 映射（主板自己的逻辑，见 sb2000-fc-board.hpp），CPU 仍是同一个，在写 $4301 的指令结束后复位；
  *       具体实现只在这里创建并连线，模块之间不互相引用。
@@ -85,8 +85,8 @@ class Sb2000Machine final : public contracts::hardware::Machine, private contrac
   static constexpr contracts::hardware::MasterTime FDC_STEP_TICKS = 64;
   /** 软驱控制器轮询一个驱动器占的步数（约 220 微秒）。 */
   static constexpr unsigned FDC_POLL_STEPS = 91;
-  /** 打印机没有数据多久之后输出当前页（6 秒，主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 6 * 26'601'712;
+  /** 打印机没有数据多久之后输出当前页（10 秒，主时钟周期数）。 */
+  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 26'601'712;
 
   /**
    * @param bios BIOS ROM 的内容，必须是 BIOS_SIZE 字节（不含 iNES 文件头）。

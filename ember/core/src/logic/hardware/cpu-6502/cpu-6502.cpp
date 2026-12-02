@@ -71,6 +71,7 @@ void Cpu6502::reset(bool power) {
   prevNeedNmi_ = false;
   runIrq_ = false;
   prevRunIrq_ = false;
+  jammed_ = false;
   // 复位前已经有效的 NMI 不算新的边沿。
   nmiLevel_ = nmi_.active();
 
@@ -91,7 +92,16 @@ void Cpu6502::reset(bool power) {
 std::uint32_t Cpu6502::run(std::uint32_t cycles) {
   const std::uint64_t start = cycles_;
   while (cycles_ - start < cycles) {
+    // 协处理卡接管总线时让出，在指令边界提前返回。
+    if (yield_ && yield_()) break;
+    // KIL 停机：不再取指与访问总线，时钟照常走（画面与声音的事件继续触发），只能复位解除。
+    if (jammed_) {
+      clock_.advance(cycleTicks());
+      finishCycle();
+      continue;
+    }
     executeInstruction();
+    if (jammed_) continue;
     // 用倒数第二个周期结束时的采样结果决定是否响应中断。
     if (prevNeedNmi_ || prevRunIrq_) interrupt(false);
   }
@@ -116,19 +126,21 @@ void Cpu6502::setRegisters(const hw::CpuRegisters& registers) {
 
 std::uint8_t Cpu6502::readCycle(std::uint16_t address) {
   stallWhileHalted();
-  const hw::MasterTime first = domain_.ticksPerCycle / 2;
+  const hw::MasterTime ticks = cycleTicks();
+  const hw::MasterTime first = ticks / 2;
   clock_.advance(first);
   const std::uint8_t value = bus_.read(address);
-  clock_.advance(domain_.ticksPerCycle - first);
+  clock_.advance(ticks - first);
   finishCycle();
   return value;
 }
 
 void Cpu6502::writeCycle(std::uint16_t address, std::uint8_t value) {
-  const hw::MasterTime first = domain_.ticksPerCycle / 2;
+  const hw::MasterTime ticks = cycleTicks();
+  const hw::MasterTime first = ticks / 2;
   clock_.advance(first);
   bus_.write(address, value);
-  clock_.advance(domain_.ticksPerCycle - first);
+  clock_.advance(ticks - first);
   finishCycle();
 }
 
@@ -137,7 +149,7 @@ void Cpu6502::stallWhileHalted() {
   while (rdy_.active()) {
     if (++stalled > MAX_STALL_CYCLES) throw shared::CoreError(hw::ERROR_CPU_STALLED, "RDY 线长时间有效，暂停方没有释放");
     // 暂停的周期不访问总线，时钟照常走，暂停方的事件在其中触发。
-    clock_.advance(domain_.ticksPerCycle);
+    clock_.advance(cycleTicks());
     finishCycle();
   }
 }
@@ -228,6 +240,15 @@ void Cpu6502::executeInstruction() {
       return;
     case Op::Beq:
       branch(flag(FLAG_ZERO));
+      return;
+    case Op::Kil:
+      jammed_ = true;
+      return;
+    case Op::Sha:
+    case Op::Shx:
+    case Op::Shy:
+    case Op::Tas:
+      storeUnstable(info.op, info.mode);
       return;
     default:
       break;
@@ -340,6 +361,47 @@ std::uint16_t Cpu6502::effectiveAddress(Mode mode, Access access) {
       // 其余寻址方式不经这里取地址。
       return 0;
   }
+}
+
+void Cpu6502::storeUnstable(Op op, Mode mode) {
+  std::uint16_t base = 0;
+  std::uint8_t index = 0;
+  if (mode == Mode::IndirectY) {
+    const std::uint8_t zeroPage = fetch();
+    const std::uint8_t low = readCycle(zeroPage);
+    const std::uint8_t high = readCycle(static_cast<std::uint8_t>(zeroPage + 1));
+    base = makeAddress(low, high);
+    index = y_;
+  } else {
+    const std::uint8_t low = fetch();
+    const std::uint8_t high = fetch();
+    base = makeAddress(low, high);
+    index = mode == Mode::AbsoluteX ? x_ : y_;
+  }
+  const auto address = static_cast<std::uint16_t>(base + index);
+  // 与普通带索引写一样，高字节修正前先读一次错误的地址。
+  readCycle(static_cast<std::uint16_t>((base & 0xFF00) | (address & 0x00FF)));
+  std::uint8_t value = 0;
+  switch (op) {
+    case Op::Sha:
+      value = static_cast<std::uint8_t>(a_ & x_);
+      break;
+    case Op::Shx:
+      value = x_;
+      break;
+    case Op::Shy:
+      value = y_;
+      break;
+    default:  // TAS：先把 A 与 X 的与送进栈指针，再参与存数。
+      sp_ = static_cast<std::uint8_t>(a_ & x_);
+      value = sp_;
+      break;
+  }
+  value &= static_cast<std::uint8_t>((base >> 8) + 1);
+  // 跨页时总线高字节被存入值拉低，目标地址落在存入值作高字节的页里。
+  const bool crossed = ((base ^ address) & 0xFF00) != 0;
+  const auto target = crossed ? static_cast<std::uint16_t>((value << 8) | (address & 0x00FF)) : address;
+  writeCycle(target, value);
 }
 
 std::uint16_t Cpu6502::indexedAddress(std::uint16_t base, std::uint8_t index, Access access) {
@@ -477,9 +539,61 @@ void Cpu6502::executeRead(Op op, std::uint8_t value) {
       setFlag(FLAG_OVERFLOW, (value & 0x40) != 0);
       setFlag(FLAG_NEGATIVE, (value & 0x80) != 0);
       break;
+    case Op::Anc:
+      a_ &= value;
+      setZeroNegative(a_);
+      setFlag(FLAG_CARRY, flag(FLAG_NEGATIVE));
+      break;
+    case Op::Alr:
+      a_ = shiftRight(static_cast<std::uint8_t>(a_ & value));
+      break;
+    case Op::Arr:
+      arr(value);
+      break;
+    case Op::Xaa:
+      // 不稳定指令：真机结果随芯片与温度变化，按常见的确定近似（A 视为全 1）实现，未确认。
+      a_ = static_cast<std::uint8_t>(x_ & value);
+      setZeroNegative(a_);
+      break;
+    case Op::Axs: {
+      const unsigned combined = a_ & x_;
+      x_ = static_cast<std::uint8_t>(combined - value);
+      setFlag(FLAG_CARRY, combined >= value);
+      setZeroNegative(x_);
+      break;
+    }
+    case Op::Las: {
+      const std::uint8_t result = static_cast<std::uint8_t>(value & sp_);
+      a_ = result;
+      x_ = result;
+      sp_ = result;
+      setZeroNegative(result);
+      break;
+    }
     default:
       // NOP 的各种变体：读了操作数，什么也不做。
       break;
+  }
+}
+
+void Cpu6502::arr(std::uint8_t value) {
+  const std::uint8_t combined = static_cast<std::uint8_t>(a_ & value);
+  const auto result = static_cast<std::uint8_t>((combined >> 1) | (flag(FLAG_CARRY) ? 0x80U : 0U));
+  a_ = result;
+  setZeroNegative(result);
+  setFlag(FLAG_CARRY, (result & 0x40) != 0);
+  setFlag(FLAG_OVERFLOW, ((result ^ static_cast<std::uint8_t>(result << 1)) & 0x40) != 0);
+  if (decimalMode_ && flag(FLAG_DECIMAL)) {
+    // 十进制模式的 NMOS 行为：N、Z、V 按上面的二进制结果，A 与 C 另按半字节修正。
+    if ((combined & 0x0F) + (combined & 0x01) > 0x05) {
+      a_ = static_cast<std::uint8_t>((a_ & 0xF0) | ((a_ + 0x06) & 0x0F));
+    }
+    if (combined + (combined & 0x10) >= 0x50) {
+      a_ = static_cast<std::uint8_t>(a_ + 0x60);
+      setFlag(FLAG_CARRY, true);
+    } else {
+      setFlag(FLAG_CARRY, false);
+    }
   }
 }
 

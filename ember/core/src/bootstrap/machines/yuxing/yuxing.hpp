@@ -74,8 +74,8 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
   static constexpr contracts::hardware::MasterTime FDC_STEP_TICKS = 64;
   /** 软驱控制器轮询一个驱动器占的步数（约 220 微秒）。 */
   static constexpr unsigned FDC_POLL_STEPS = 91;
-  /** 打印机没有数据多久之后输出当前页（6 秒，主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 6 * 26'601'712;
+  /** 打印机没有数据多久之后输出当前页（10 秒，主时钟周期数）。 */
+  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 26'601'712;
 
   /**
    * @param rom ROM 的内容，大小必须是 1024K（不含 iNES 文件头）。

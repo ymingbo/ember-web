@@ -190,13 +190,13 @@ void importItem(api::DiskFileSystem& fileSystem, const api::EntryPath& directory
 }  // namespace
 
 FileManager::FileManager(std::shared_ptr<api::FileManagerStorage> storage, std::shared_ptr<platform::FileWatchFactory> watchFactory, std::shared_ptr<contracts::runtime::RuntimeService> runtime,
-                                   std::vector<std::shared_ptr<hw::FloppyDrive>> drives, std::shared_ptr<api::AppleBitstreamDecoder> decoder, std::shared_ptr<platform::EventSink> events,
+                                   std::vector<std::shared_ptr<hw::FloppyDrive>> drives, std::shared_ptr<api::FloppyBitstreamCodec> codec, std::shared_ptr<platform::EventSink> events,
                                    std::shared_ptr<platform::ErrorLog> errors)
     : storage_(std::move(storage)),
       watchFactory_(std::move(watchFactory)),
       runtime_(std::move(runtime)),
       drives_(std::move(drives)),
-      decoder_(std::move(decoder)),
+      codec_(std::move(codec)),
       events_(std::move(events)),
       errors_(std::move(errors)) {
   scanThread_ = std::thread([this] { scanLoop(); });
@@ -382,7 +382,7 @@ FileManager::Source FileManager::loadSource(const std::string& root, const std::
 }
 
 std::unique_ptr<api::DiskFileSystem> FileManager::openFileSystem(std::vector<std::uint8_t>& bytes, const std::string& image) {
-  IdentifiedImage identified = identifyImage(bytes, extensionOf(image), decoder_.get());
+  IdentifiedImage identified = identifyImage(bytes, extensionOf(image), codec_.get());
   if (identified.fileSystem == nullptr) fail(api::ERROR_UNKNOWN_FORMAT, "不认识这个镜像的格式（" + identified.formatName + "），无法查看");
   return std::move(identified.fileSystem);
 }
@@ -398,7 +398,8 @@ api::FilemanagerListResult FileManager::list(const api::FilemanagerListParams& p
   const std::unique_ptr<api::DiskFileSystem> fileSystem = openFileSystem(source.bytes, params.image);
   api::FilemanagerListResult result;
   const api::FileSystemTraits& traits = fileSystem->traits();
-  result.fileSystem = api::FileSystemInfo{traits.formatId, traits.formatName, traits.writable, traits.subdirectories};
+  result.fileSystem = api::FileSystemInfo{traits.formatId, traits.formatName, traits.writable, traits.subdirectories,
+                                          traits.sectorsPerTrack != 0 ? std::optional<std::int64_t>(traits.sectorsPerTrack) : std::nullopt};
   const api::FileSystemSpace space = fileSystem->space();
   result.capacity = static_cast<std::int64_t>(space.capacity);
   result.freeSpace = static_cast<std::int64_t>(space.free);
@@ -461,7 +462,10 @@ void FileManager::apply(const std::string& image, const std::string& description
   std::vector<std::uint8_t> work = before;
   {
     const std::unique_ptr<api::DiskFileSystem> fileSystem = openFileSystem(work, image);
-    if (!fileSystem->traits().writable) fail(api::ERROR_READ_ONLY, "位流格式（.nib、.woz）的镜像只能查看，不能修改");
+    if (!fileSystem->traits().writable) {
+      const std::string extension = extensionOf(image);
+      fail(api::ERROR_READ_ONLY, (extension == "nib" || extension == "woz") ? "位流格式（.nib、.woz）的镜像只能查看，不能修改" : fileSystem->traits().formatName + " 的镜像只能查看，不能修改");
+    }
     operation(*fileSystem);
   }
   std::vector<std::size_t> ends;

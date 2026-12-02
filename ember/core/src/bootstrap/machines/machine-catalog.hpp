@@ -1,7 +1,12 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：machine-catalog.hpp
- * 说明：主机型号目录：按型号名创建主机；有 fc（经典 FC，要卡带）、sb97（小霸王 97 学习机，要 ROM）、sb2000（小霸王 2000 学习机，要 ROM）、bbg1（步步高软驱一号，要 ROM）、bbg98（步步高 98，要 ROM）、pec9588（金字塔 PEC-9588，要 ROM）、pec586（金字塔 PEC-586(686)，要 ROM）、yuxing（裕兴学习机，要 ROM）与 cec1（中华学习机 CEC-I，要 ROM）。
+ * 说明：主机型号目录：按型号名创建主机；有 fc（经典 FC，要卡带）、
+ *       sb97（小霸王 97 学习机，要 ROM）、sb2000（小霸王 2000 学习机，要 ROM）、
+ *       bbg1（步步高软驱一号，要 ROM）、bbg98（步步高 98，要 ROM）、
+ *       pec9588（金字塔 PEC-9588，要 ROM）、pec586（金字塔 PEC-586(686)，要 ROM）、
+ *       yuxing（裕兴学习机，要 ROM）、bung（邦谷学习机，要 ROM）、cec1（中华学习机 CEC-I，
+ *       要 ROM）、apple2（苹果 II 原版，要 ROM）与 apple2plus（苹果 II+，要 ROM）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -41,7 +46,8 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
   [[nodiscard]] std::shared_ptr<contracts::hardware::FloppyDrive> floppyDrive() const { return floppyDrive_; }
 
   [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> create(const std::string& host) const override;
-  [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> createWithRom(const std::string& machine, std::vector<std::uint8_t> rom) const override;
+  [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> createWithRom(const std::string& machine, std::vector<std::uint8_t> rom,
+                                                                          const contracts::runtime::MachineOptions& options = {}) const override;
 
  private:
   std::shared_ptr<contracts::hardware::PrinterOutput> printerOutput_;

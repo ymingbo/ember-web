@@ -13,7 +13,13 @@
  *       合成按主时钟推进：每个采样一个调度器事件，只有在播放时才登记事件，空闲时不占调度；一帧所需的字节不够时输出静音并等待；
  *       输出电平经 onLevel 回调交给主机装配里的 PSG 混音；
  *       缓冲写满时再写入的字节被丢弃（程序应先读状态位 7）；
- *       裕兴变体：没有命令字节，上电与复位后直接按 PE 码表读帧；读到结束帧后丢掉当前字节的剩余位，紧接着开始读下一段（没有确认字节）；读状态时缓冲里不到 8 个字节读 $00（可以写），否则读 $80（忙）。
+ *       裕兴变体：没有命令字节，上电与复位后直接按 PE 码表读帧；
+ *       读到结束帧后丢掉当前字节的剩余位，紧接着开始读下一段（没有确认字节）；
+ *       读状态时缓冲里不到 8 个字节读 $00（可以写），否则读 $80（忙）；
+ *       邦谷变体：码流与裕兴相同（没有命令字节、PE 码表、读到结束帧后直接开始下一段），
+ *       数据按半个字节送入（writeNibble，低半在先，凑满两个半字节成一个字节）；
+ *       读状态时位 6 为 1 表示缓冲里不到 64 位（接收缓冲还有空位）且复位后的等待已过，
+ *       否则为 0；复位之后等待约 16000 个芯片时钟（768 kHz）才开始读码流。
  * ------------------------------------------------------------------------
  */
 
@@ -36,9 +42,11 @@ class SpeechLpc final : public contracts::hardware::Device {
    * 芯片的接线变体：
    * Subor：命令字节 $0A（D6 码表）或 $0B（PE 码表），低 4 位为 $F 表示播放结束，播放结束后收到 $0F 才重新开始；
    * Bbg：命令字节 $D6（只有 D6 码表），状态低 4 位恒为 $F，读到结束帧后停止，只有复位才重新开始；
-   * Yuxing：没有命令字节，只有 PE 码表，读到结束帧后直接开始下一段；状态位 7 为 1 表示缓冲已有 8 个字节以上（忙）。
+   * Yuxing：没有命令字节，只有 PE 码表，读到结束帧后直接开始下一段；
+   * 状态位 7 为 1 表示缓冲已有 8 个字节以上（忙）；
+   * Bung：同 Yuxing 的码流，数据按半字节写入，状态位 6 为 1 表示缓冲还有空位。
    */
-  enum class Variant : std::uint8_t { Subor, Bbg, Yuxing };
+  enum class Variant : std::uint8_t { Subor, Bbg, Yuxing, Bung };
 
   /** 输出采样率（赫兹）。 */
   static constexpr unsigned SAMPLE_RATE = 10000;
@@ -48,6 +56,11 @@ class SpeechLpc final : public contracts::hardware::Device {
   static constexpr std::size_t FIFO_CAPACITY = 15;
   /** 裕兴变体：缓冲里达到这么多字节就报忙。 */
   static constexpr std::size_t YUXING_BUSY_BYTES = 8;
+  /** 邦谷变体：缓冲里不到这么多位还能写。 */
+  static constexpr std::size_t BUNG_BUSY_BITS = 64;
+  /** 邦谷变体：复位之后等待的芯片时钟数与芯片时钟频率（赫兹）。 */
+  static constexpr unsigned BUNG_STARTUP_CLOCKS = 16000;
+  static constexpr double BUNG_CHIP_HZ = 768000.0;
   /** LPC 的阶数。 */
   static constexpr unsigned ORDER = 10;
 
@@ -63,6 +76,8 @@ class SpeechLpc final : public contracts::hardware::Device {
   contracts::hardware::BusRead peek(std::uint16_t address) override { return read(address); }
   /** 写一个码流字节。 */
   void write(std::uint16_t address, std::uint8_t value) override;
+  /** 邦谷变体：写一个半字节（只取低 4 位），低半在先，凑满两个半字节送进缓冲成一个字节。 */
+  void writeNibble(std::uint8_t nibble);
   /** 复位：清空缓冲，回到等待命令字节，播放结束标志清除，输出静音。 */
   void reset(bool power) override;
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
@@ -119,8 +134,10 @@ class SpeechLpc final : public contracts::hardware::Device {
   void updateInterpolation();
   /** 格型滤波器：以 output_ 里的激励为输入，结果写回 output_。 */
   void runFilter();
-  /** 读到结束帧：播放结束置位，等待确认字节（裕兴变体不置位，直接开始读下一段）。 */
+  /** 读到结束帧：播放结束置位，等待确认字节 $0F（裕兴与邦谷变体不置位，直接开始读下一段）。 */
   void finishStream();
+  /** 没有命令字节、读到结束帧后直接开始下一段的变体。 */
+  [[nodiscard]] bool plainStream() const { return variant_ == Variant::Yuxing || variant_ == Variant::Bung; }
   /** 伪随机的清音激励位。 */
   bool nextRandomBit();
   /** 输出电平变化时才通知。 */
@@ -149,6 +166,14 @@ class SpeechLpc final : public contracts::hardware::Device {
   unsigned preloaded_{0};
   /** 一帧合成完，等下一帧的数据。 */
   bool waitingNextFrame_{false};
+  /** 邦谷变体：已经收到的低半字节，等高半字节凑成一个字节。 */
+  bool nibblePending_{false};
+  std::uint8_t pendingNibble_{0};
+  /** 邦谷变体：复位之后的等待还没有结束；等待期间收到的数据留在缓冲里。 */
+  bool starting_{false};
+  /** 复位之后的等待占的主时钟周期数。 */
+  contracts::hardware::MasterTime startupTicks_{0};
+  contracts::hardware::EventId startupEvent_{contracts::hardware::NO_EVENT};
 
   Frame previous_{};
   Frame current_{};

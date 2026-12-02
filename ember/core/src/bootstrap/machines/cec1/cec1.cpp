@@ -16,6 +16,7 @@
 #include <string>
 #include <variant>
 
+#include "bootstrap/machines/cec1/cec1-charset.hpp"
 #include "bootstrap/machines/cec1/cec1-font.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
@@ -37,7 +38,7 @@ constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 // ---------------------------------------------------------------- 装配
 
 Cec1Machine::Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
-                         hw::PrinterOutput* printerOutput)
+                         hw::PrinterOutput* printerOutput, bool withZ80Card, bool withHanziCard)
     : cartridgeIrq_(irq_),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
@@ -46,12 +47,25 @@ Cec1Machine::Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::h
       parallel_(printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : static_cast<hw::ParallelPort&>(nullParallel_)),
       disk_(scheduler_, DISK_BIT_TICKS, DISK_MOTOR_OFF_TICKS, logic::hardware::disk2::appleFormatOf),
       board_(std::move(rom), scheduler_, keyboard_, disk_, speaker_, *tapeDeck_, parallel_, CPU_TICKS_PER_CYCLE),
-      video_(scheduler_, board_, CPU_TICKS_PER_CYCLE * CYCLES_PER_LINE),
+      video_(scheduler_, board_, MASTER_TICKS_PER_LINE, LINE_STRETCH_TICKS),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
   // 完整的 6502：ADC 与 SBC 支持十进制模式。
   cpu_.setDecimalMode(true);
+  // 真机每行 65 个周期里最后一个被拉长 2 拍：行内相位落在最后一格（≥64×14）的周期占 16 拍。
+  cpu_.setCycleTicks([this] { return scheduler_.now() % MASTER_TICKS_PER_LINE >= (CYCLES_PER_LINE - 1) * CPU_TICKS_PER_CYCLE ? CPU_TICKS_PER_CYCLE + LINE_STRETCH_TICKS : CPU_TICKS_PER_CYCLE; });
   board_.setVideo(video_);
+  video_.setCharacterRom(cec1_charset::TEXT_CHARSET);
+  if (withZ80Card) {
+    // Z80 每个 T 状态占 7 个主时钟拍；CEC-I 的扩展槽是槽 1，卡挂 $C1xx 的写。
+    z80Card_.emplace(cpuBus_, scheduler_, 1, 7);
+    board_.setZ80Card(&*z80Card_);
+    cpu_.setYield([this] { return z80Card_->z80Active(); });
+  }
+  if (withHanziCard) {
+    hanziCard_.emplace(4);
+    board_.setHanziCard(&*hanziCard_);
+  }
   debug_.setVideoPosition([this] { return hw::VideoPosition{video_.frameCount(), video_.scanline(), 0}; });
   cpuBus_.mount(0x0000, 0xFFFF, board_);
   disk_.attachDrive(floppy_.get());
@@ -79,6 +93,8 @@ void Cec1Machine::powerOn() {
   board_.reset(true);
   disk_.reset(true);
   video_.reset(true);
+  if (z80Card_) z80Card_->reset();
+  if (hanziCard_) hanziCard_->powerOn();
   poweredOn_ = true;
   debug_.clearStopState();
   cpu_.reset(true);
@@ -98,14 +114,28 @@ void Cec1Machine::softReset() {
   board_.reset(false);
   disk_.reset(false);
   video_.reset(false);
+  if (z80Card_) z80Card_->reset();
+  if (hanziCard_) hanziCard_->reset();
   cpu_.reset(false);
   debug_.clearStopState();
 }
 
+void Cec1Machine::advanceCpu(hw::MasterTime ticks) {
+  const hw::MasterTime end = scheduler_.now() + ticks;
+  while (scheduler_.now() < end) {
+    const hw::MasterTime remain = end - scheduler_.now();
+    if (z80Card_ && z80Card_->z80Active()) {
+      z80Card_->runZ80(remain);
+    } else {
+      const hw::MasterTime cycles = (remain + CPU_TICKS_PER_CYCLE - 1) / CPU_TICKS_PER_CYCLE;
+      cpu_.run(static_cast<std::uint32_t>(cycles));
+    }
+  }
+}
+
 void Cec1Machine::run(hw::MasterTime ticks) {
   if (!poweredOn_ || ticks <= 0) return;
-  const hw::MasterTime cycles = (ticks + CPU_TICKS_PER_CYCLE - 1) / CPU_TICKS_PER_CYCLE;
-  cpu_.run(static_cast<std::uint32_t>(cycles));
+  advanceCpu(ticks);
 }
 
 void Cec1Machine::runFrame() {
@@ -113,6 +143,11 @@ void Cec1Machine::runFrame() {
   const std::uint64_t target = video_.frameCount() + 1;
   while (video_.frameCount() < target) {
     if (debug_.stopAtExecuteBreakpoint()) return;
+    if (z80Card_ && z80Card_->z80Active()) {
+      z80Card_->runZ80(MASTER_TICKS_PER_LINE);
+      if (debug_.hasPendingHit()) return;
+      continue;
+    }
     debug_.beforeInstruction();
     cpu_.run(1);
     if (debug_.hasPendingHit()) return;
@@ -139,13 +174,15 @@ void Cec1Machine::input(const hw::InputEvent& event) {
 // ---------------------------------------------------------------- 调试接口
 
 std::vector<hw::MemorySpace> Cec1Machine::memorySpaces() const {
-  return {
+  std::vector<hw::MemorySpace> spaces = {
       {"cpu", "CPU 总线 $0000-$FFFF：读不产生副作用，软开关与 I/O 读出 0；写经真实的总线，与 CPU 写一样有副作用", CPU_SPACE_SIZE, true},
       {"board.ram", "主存（64K）", Cec1Board::RAM_SIZE, true},
       {"board.languageCard", "语言卡存储（16K：bank 1 的 4K、bank 2 的 4K 与 $E000-$FFFF 的 8K）", Cec1Board::LANGUAGE_CARD_SIZE, true},
       {"board.rom", "ROM 文件原样：U7（32K）、U35（32K），接了汉字字库时后面是 U33（128K）与 U34（128K），只读", board_.rom().size(), false},
       {"board.font", "内置汉字字库（256K，只读，没有接 U33、U34 时汉字程序读这份）", cec1_font::FONT_SIZE, false},
   };
+  if (hanziCard_) spaces.push_back({"board.hanziCard", "汉卡的字库（128K，8 块×16K，只读）", HanziCard::MEMORY_SIZE, false});
+  return spaces;
 }
 
 void Cec1Machine::readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) {
@@ -160,6 +197,8 @@ void Cec1Machine::readMemory(std::string_view space, std::uint32_t address, std:
     copyFrom(board_.ram());
   } else if (space == "board.languageCard") {
     copyFrom(board_.languageCard());
+  } else if (space == "board.hanziCard" && hanziCard_) {
+    copyFrom(hanziCard_->memory());
   } else if (space == "board.rom") {
     copyFrom(board_.rom());
   } else if (space == "board.font") {
@@ -184,6 +223,8 @@ void Cec1Machine::writeMemory(std::string_view space, std::uint32_t address, std
     copyTo(board_.ram());
   } else if (space == "board.languageCard") {
     copyTo(board_.languageCard());
+  } else if (space == "board.hanziCard" && hanziCard_) {
+    throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.hanziCard 是只读的");
   } else if (space == "board.rom") {
     throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.rom 是只读的");
   } else if (space == "board.font") {
@@ -202,6 +243,8 @@ hw::AddressTarget Cec1Machine::resolve(std::string_view space, std::uint32_t add
       return {"ram", "board.ram", where.offset, "主存"};
     case Cec1Board::Location::Kind::LanguageCard:
       return {"ram", "board.languageCard", where.offset, "语言卡存储"};
+    case Cec1Board::Location::Kind::HanziCard:
+      return {"rom", "board.hanziCard", where.offset, "汉卡字库"};
     case Cec1Board::Location::Kind::Rom:
       return {"rom", "board.rom", where.offset, "ROM（U7 低 16K 是 LOGO、高 16K 是监控与 CEC-BASIC，U35 低 16K 是汉字表、高 16K 是汉字程序与槽 ROM，U33 与 U34 是汉字字库）"};
     case Cec1Board::Location::Kind::Register:
@@ -216,10 +259,25 @@ hw::AddressTarget Cec1Machine::resolve(std::string_view space, std::uint32_t add
   return {"none", "", 0, "没有设备，读到总线上最近的值"};
 }
 
-std::vector<std::string> Cec1Machine::stateModules() const { return {"cpu", "board", "disk"}; }
+std::vector<std::string> Cec1Machine::stateModules() const {
+  if (z80Card_) return {"cpu", "z80", "board", "disk"};
+  return {"cpu", "board", "disk"};
+}
 
 std::vector<hw::StateField> Cec1Machine::readState(std::string_view module) const {
   if (module == "cpu") return debug_.readCpuState();
+  if (module == "z80" && z80Card_) {
+    const auto r = z80Card_->core().registers();
+    return {field("active", z80Card_->z80Active() ? 1 : 0, "Z80 是否活动（6502 挂起）"),
+            field("pc", r.pc, "程序计数器"),
+            field("sp", r.sp, "栈指针"),
+            field("af", (r.a << 8) | r.f, "A 与标志"),
+            field("bc", (r.b << 8) | r.c, "BC"),
+            field("de", (r.d << 8) | r.e, "DE"),
+            field("hl", (r.h << 8) | r.l, "HL"),
+            field("ix", r.ix, "IX"),
+            field("iy", r.iy, "IY")};
+  }
   if (module == "board") {
     const Cec1Board::Switches& state = board_.switches();
     return {field("text", state.text ? 1 : 0, "文本模式（$C050 关、$C051 开）"),
@@ -249,13 +307,37 @@ std::vector<hw::StateField> Cec1Machine::readState(std::string_view module) cons
 
 void Cec1Machine::writeState(std::string_view module, std::span<const hw::StateField> fields) {
   if (module == "board" || module == "disk") throw shared::CoreError(hw::ERROR_INVALID_STATE, std::string(module) + " 的状态只读");
+  if (module == "z80" && z80Card_) {
+    auto r = z80Card_->core().registers();
+    for (const auto& f : fields) {
+      const auto v = static_cast<std::uint16_t>(f.value);
+      if (f.name == "pc") r.pc = v;
+      else if (f.name == "sp") r.sp = v;
+      else if (f.name == "af") { r.a = static_cast<std::uint8_t>(v >> 8); r.f = static_cast<std::uint8_t>(v); }
+      else if (f.name == "bc") { r.b = static_cast<std::uint8_t>(v >> 8); r.c = static_cast<std::uint8_t>(v); }
+      else if (f.name == "de") { r.d = static_cast<std::uint8_t>(v >> 8); r.e = static_cast<std::uint8_t>(v); }
+      else if (f.name == "hl") { r.h = static_cast<std::uint8_t>(v >> 8); r.l = static_cast<std::uint8_t>(v); }
+      else if (f.name == "ix") r.ix = v;
+      else if (f.name == "iy") r.iy = v;
+    }
+    z80Card_->core().setRegisters(r);
+    return;
+  }
   if (module != "cpu") throw shared::CoreError(hw::ERROR_INVALID_STATE, "没有这个状态模块：" + std::string(module));
   debug_.writeCpuState(fields);
 }
 
 hw::StepResult Cec1Machine::step(hw::StepUnit unit, std::uint64_t count, bool stopAtBreakpoints) {
   if (!poweredOn_ || count == 0) return {};
-  return debug_.step(unit, count, stopAtBreakpoints, {[&] { cpu_.run(1); }, [&] { return cpu_.registers().cycles; }, [&] { return video_.frameCount(); }, [&] { return video_.scanline(); }});
+  return debug_.step(unit, count, stopAtBreakpoints,
+                     {[&] {
+                       if (z80Card_ && z80Card_->z80Active()) {
+                         z80Card_->runZ80(7);  // 一个 T 状态的预算：恰好跑一条 Z80 指令
+                       } else {
+                         cpu_.run(1);
+                       }
+                     },
+                      [&] { return scheduler_.now(); }, [&] { return video_.frameCount(); }, [&] { return video_.scanline(); }});
 }
 
 std::vector<std::uint32_t> Cec1Machine::colorTable() const { return logic::hardware::VideoApple2::loresColors(); }

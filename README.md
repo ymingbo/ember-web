@@ -148,6 +148,77 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 
 ## 版本更新
 
+### 1.0.9 — 同步上游 Ember 0.5.0
+
+跟随上游从 0.4.5 走到 0.5.0，跨 9 个版本（0.4.6～0.4.13、0.5.0）。`ember/core/src` 同步
+67 个文件、新增 26 个文件，`schema/` 同步 3 个契约定义。
+
+**新增机型（4 个 ROM，菜单已加上）**
+
+| 机型 | 说明 | ROM |
+|------|------|-----|
+| 苹果 II | 原版，6502（带十进制模式）、Integer BASIC ROM、13 扇区引导 | `apple2.rom` |
+| 苹果 II+ | Applesoft ROM、16 扇区引导 | `apple2plus.rom` |
+| 邦谷 Dr.PC Jr. V1.5a | Dendy 制式，2A03 + 2C02，50Hz，带 AT 键盘/鼠标/软驱/语音芯片 | `bung_v1.5a.rom` |
+| 邦谷 Dr.PC Jr. V1.0a | 同上，早期版本 | `bung_v1.0a.rom` |
+
+菜单由 `roms/machines.json` 决定，从 15 项增到 19 项，分组新增「苹果」「邦谷」。
+
+**中华学习机 CEC-I 增强**
+
+- 内置真机汉字字库，文本屏英文字符改用显示码 ROM U13 的字形（`cec1-charset`）
+- 新增汉卡（槽 4，128K 只读字库卡，GB2312 一级汉字全字库）、128K 内存卡（预装 dBASE II 汉字库）
+- 新增 Z80 卡、打印卡（`hanzi-card`、`hanzi-library`、`z80-card`、`printer-card`）
+
+**MMC1 mapper 原生实现**
+
+`logic/hardware/mapper-chips/mmc1` —— FC 最常见的 mapper 之一（塞尔达、银河战士等），
+上游从纯 JS 插件改成核心里有原生实现。
+
+**位流软盘编解码重构**
+
+`apple-bitstream-decoder` 改名为 `floppy-bitstream-codec`，支持 `.nib`、`.woz` 格式的
+磁道解码与金字塔扇区镜像的编码。
+
+**契约层变化**
+
+- `MachineFactory::createWithRom` 新增 `MachineOptions` 参数（`z80Card`、`hanziCard`），有默认值，现有调用不受影响
+- `MachineService::setCard` 新增纯虚函数（装/卸 Z80 卡）
+- `FrameOutput` 新增 `mouseCursorLost` 字段
+
+**保留的移植改动（覆盖时逐一打回）**
+
+上游这版对以下几个文件**没有改动**，我们的移植改动原样保留：
+
+| 文件 | 我们的改动 | 上游状态 |
+|------|-----------|---------|
+| `logic/hardware/mouse-yuxing/` | v1.0.5 鼠标解耦（绝对/位移双模式，位移无界累加） | 仍是旧的 clamp 方案，比我们少 36 行 |
+| `bootstrap/machines/fc/fc-expansion-port.hpp`、`fc.{cpp,hpp}` | v1.0.8 接 Subor 键盘（`KeyboardKind` 分派） | 完全未改动 |
+| `logic/hardware/keyboard-subor/`（3 个文件） | v1.0.8 新增，13 组 × 2 半字节矩阵 | **上游完全没有** |
+| `plugins/mapper-15/main.js` | 去 CHR RAM 写保护（修 SuporV20 黑屏） | 仍是写保护 |
+| `plugins/mapper-241/main.js` | `$4100-$5FFF` 返回 `addr>>8`（Edu 卡握手） | 仍返回 0 |
+
+**`PAGE_SIZE` 改名（6 个文件，每次同步都要重做）**
+
+上游 0.5.0 这些文件仍用裸 `PAGE_SIZE`。Emscripten 的 `<limits.h>` 把它定义成宏 `65536`，
+`static constexpr ... PAGE_SIZE = ...` 会被宏展开成非法声明。`-UPAGE_SIZE` 挡不住头文件里的
+`#define`，所以必须改标识符为 `ROM_PAGE_SIZE`。
+
+涉及：`pyramid-board.{hpp,cpp}`（3+2 处）、`paging-um6576.hpp`（4 处）、`sb97-board.hpp`（2 处）、
+`dma-2a03.cpp`（2 处）、`dma-um6576.cpp`（2 处）。
+
+**同步流程（下次照做）**
+
+1. `git checkout -b sync-upstream-X.Y.Z`
+2. 备份 6 处移植改动（`mouse-yuxing`、`fc×3`、`keyboard-subor`、`mapper-15/241`）
+3. 用上游覆盖 `core/src`、`core/pch`、`plugins`、`schema`
+4. 打回 6 处移植改动
+5. 重做 `PAGE_SIZE` → `ROM_PAGE_SIZE` 改名（6 个文件，15 处）
+6. `node ember/tools/schema-gen/schema-gen.mjs` 重新生成契约
+7. 复制新增机型 ROM，更新 `roms/machines.json` 与 `App.tsx` 的 `FALLBACK_ROMS`
+8. 编译 wasm + 前端，浏览器实测各机型能开机出图
+
+
 ### 1.0.8 — 小霸王学习卡键盘与资源加载机制
 
 这一版围绕「把小霸王学习卡跑起来」做，顺带堵上了资源版本错配这个会反复咬人的坑。

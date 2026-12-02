@@ -67,6 +67,7 @@ Ppu2c02::Ppu2c02(hw::Scheduler& scheduler, hw::PpuBus& bus, hw::IrqLine& nmi, hw
 // ---------------------------------------------------------------- 复位与时间
 
 void Ppu2c02::reset(bool power) {
+  applyPendingTiming();
   if (eventId_ != hw::NO_EVENT) scheduler_.cancel(eventId_);
   eventId_ = hw::NO_EVENT;
 
@@ -108,6 +109,27 @@ void Ppu2c02::reset(bool power) {
 
 void Ppu2c02::catchUp(hw::MasterTime now) {
   while (nextDotTime_ <= now) runDot();
+  if (timingApplied_) {
+    timingApplied_ = false;
+    scheduleNextEvent();
+  }
+}
+
+void Ppu2c02::setTiming(int scanlinesPerFrame, int vblankLine, bool oddFrameSkip) {
+  if (vblankLine < 241) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "PPU 的 vblank 起始行不能小于 241");
+  if (scanlinesPerFrame <= vblankLine) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "PPU 每帧的行数必须大于 vblank 起始行");
+  pendingTiming_ = PendingTiming{scanlinesPerFrame, vblankLine, oddFrameSkip};
+}
+
+void Ppu2c02::applyPendingTiming() {
+  if (!pendingTiming_) return;
+  options_.scanlinesPerFrame = pendingTiming_->scanlinesPerFrame;
+  options_.vblankLine = pendingTiming_->vblankLine;
+  options_.oddFrameSkip = pendingTiming_->oddFrameSkip;
+  preRenderLine_ = options_.scanlinesPerFrame - 1;
+  vblankStartIndex_ = options_.vblankLine * DOTS_PER_SCANLINE + 1;
+  pendingTiming_.reset();
+  timingApplied_ = true;
 }
 
 std::array<std::uint32_t, 64> Ppu2c02::colorTable() const {
@@ -221,6 +243,7 @@ void Ppu2c02::runDot() {
     if (++scanline_ == options_.scanlinesPerFrame) {
       scanline_ = 0;
       oddFrame_ = !oddFrame_;
+      applyPendingTiming();
     }
   }
 }
@@ -343,6 +366,7 @@ void Ppu2c02::writeAddress(std::uint8_t value) {
   } else {
     t_ = static_cast<std::uint16_t>((t_ & 0xFF00) | value);
     v_ = t_;
+    if (options_.addressLoaded) options_.addressLoaded(v_);
   }
   w_ = !w_;
 }

@@ -74,6 +74,11 @@ class Apu2a03 final : public contracts::hardware::Device {
   /** 取走自上次以来生成的采样（单声道，范围 -1 到 1，采样率 SAMPLE_RATE）；先清空 samples 再放入。 */
   void takeAudio(std::vector<float>& samples);
 
+  /**
+   * 改 CPU 的时钟频率（赫兹）：先追赶到现在，之后的周期按新频率换算成输出采样；主时钟的分频比不变。
+   */
+  void setCpuFrequency(double cpuFrequency);
+
   // 测试与调试用
   /** 已推进到的 APU 周期。 */
   [[nodiscard]] std::int64_t cycle() const { return cycle_; }

@@ -88,5 +88,29 @@
     "machine": "cec1",
     "label": "中华学习机 CEC-I v1.1a",
     "group": "中华学习机"
+  },
+  {
+    "file": "bung_v1.5a.rom",
+    "machine": "bung",
+    "label": "邦谷 Dr.PC Jr. V1.5a",
+    "group": "邦谷"
+  },
+  {
+    "file": "bung_v1.0a.rom",
+    "machine": "bung",
+    "label": "邦谷 Dr.PC Jr. V1.0a",
+    "group": "邦谷"
+  },
+  {
+    "file": "apple2plus.rom",
+    "machine": "apple2plus",
+    "label": "苹果 II+",
+    "group": "苹果"
+  },
+  {
+    "file": "apple2.rom",
+    "machine": "apple2",
+    "label": "苹果 II",
+    "group": "苹果"
   }
 ]
