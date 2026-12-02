@@ -17,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -66,6 +67,8 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
      * 为 true 时，这样写入图案表与名称表的数据一律丢弃（调色板区的写入照常），v 仍照常推进；为 false（默认）时照常写入 v 所指的地址。
      */
     bool dropVramWriteWhileRendering{false};
+    /** $2006 第二次写把地址装入 v 之后调用，参数是装入后的 v；为空（默认）表示不启用。 */
+    std::function<void(std::uint16_t)> addressLoaded{};
   };
 
   /**
@@ -90,6 +93,12 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
 
   /** 停止：取消调度事件并释放 NMI 线上的来源；主机型号把这颗 PPU 切走时调用，再 reset 就恢复运行。 */
   void halt();
+  /**
+   * 换帧长：每帧行数、vblank 起始行与奇数帧跳点的设置，在下一帧开始时生效，复位时立即生效。
+   * @throws shared::CoreError hardware.invalidArgument：
+   *   vblank 起始行小于 241，或每帧行数不大于 vblank 起始行。
+   */
+  void setTiming(int scanlinesPerFrame, int vblankLine, bool oddFrameSkip);
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override;
   [[nodiscard]] std::uint64_t frameCount() const override { return frameCount_; }
 
@@ -144,6 +153,8 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   void scheduleNextEvent();
   void runDot();
   void publishFrame();
+  /** 把等着生效的帧长设置用上，并按新的帧长重算预渲染行与 vblank 的位置。 */
+  void applyPendingTiming();
 
   [[nodiscard]] std::uint8_t paletteIndex(std::uint16_t address) const;
 
@@ -171,6 +182,15 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   int preRenderLine_;
   /** vblank 置位那一点在一帧里的序号。 */
   int vblankStartIndex_;
+  /** 等着在下一帧开始时生效的帧长设置（每帧行数、vblank 起始行、奇数帧跳点）。 */
+  struct PendingTiming {
+    int scanlinesPerFrame;
+    int vblankLine;
+    bool oddFrameSkip;
+  };
+  std::optional<PendingTiming> pendingTiming_{};
+  /** 帧长设置刚生效，追赶结束后要重新登记下一个事件。 */
+  bool timingApplied_{false};
   contracts::hardware::EventId eventId_{contracts::hardware::NO_EVENT};
 
   // 时间：下一个要执行的点与它开始的主时钟时间

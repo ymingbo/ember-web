@@ -231,47 +231,23 @@ void YuxingMachine::input(const hw::InputEvent& event) {
 void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
   if (mouse.kind == hw::MouseKind::Wheel) return;
   if (mouse.kind == hw::MouseKind::Leave) {
-    mouse_.releasePointer();
+    mouseRemainderX_ = 0;
+    mouseRemainderY_ = 0;
+    mouse_.move(0, 0, 0);
     return;
   }
+  // 位移的单位是标准帧的像素；凑不够 1 个单位的小数留到下一次。
+  mouseRemainderX_ += mouse.dx;
+  mouseRemainderY_ += mouse.dy;
+  const double wholeX = std::trunc(mouseRemainderX_);
+  const double wholeY = std::trunc(mouseRemainderY_);
+  mouseRemainderX_ -= wholeX;
+  mouseRemainderY_ -= wholeY;
   // 界面的按键位：1 左键、2 右键、4 中键；裕兴鼠标只有左右键。
   std::uint8_t buttons = 0;
   if ((mouse.buttons & 1U) != 0) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_LEFT);
   if ((mouse.buttons & 2U) != 0) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_RIGHT);
-
-  /* 位移已经在上面的余数逻辑里取完整数，这里按界面给的坐标性质分流：
-   *
-   * 1) 未捕获（普通鼠标）：界面给**绝对坐标**，交 setPointer，
-   *    位移由 syncFrame() 按"目标 - 当前"算。单帧最多走 MAX_STEP，
-   *    没追完的下一帧接着追。旧版把 dx/dy 累加后 clamp 到 ±127，
-   *    快速甩动时一帧累加几百像素、超出部分被丢掉，指针永远追不上 ——
-   *    绝对坐标模式就是为修这个。
-   *
-   * 2) 已捕获（Pointer Lock）：浏览器不再给绝对坐标，只给
-   *    movementX/movementY。界面此时把 x/y 送 **-1** 作为"无绝对坐标"
-   *    的标记（真实坐标恒 >= 0，不可能撞这个值）。
-   *
-   *    走 move() 纯位移路径。电脑光标在锁定下无限可动、不会撞边，
-   *    若我们还把内部坐标 clamp 到 255，指针累到边沿就推不动了 ——
-   *    就是"画面覆盖不满"的根因。
-   *
-   *    上游 MouseYuxing 压根没有绝对坐标模式，YuxingMachine::applyMouse
-   *    里一直只有一行 mouse_.move(dx, dy, buttons)，ROM 那头收到的是
-   *    纯位移流，光标走到自己的边界自己停，这才是天然解耦。 */
-  if (mouse.x < 0 || mouse.y < 0) {
-    /* 位移单位是标准帧像素；凑不够 1 个单位的小数留到下一次，
-       避免慢速移动时每一步都被截断成 0（上游同样处理）。 */
-    mouseRemainderX_ += mouse.dx;
-    mouseRemainderY_ += mouse.dy;
-    const double wholeX = std::trunc(mouseRemainderX_);
-    const double wholeY = std::trunc(mouseRemainderY_);
-    mouseRemainderX_ -= wholeX;
-    mouseRemainderY_ -= wholeY;
-    mouse_.releasePointer();
-    mouse_.move(static_cast<int>(wholeX), static_cast<int>(wholeY), buttons);
-    return;
-  }
-  mouse_.setPointer(static_cast<int>(mouse.x), static_cast<int>(mouse.y), buttons);
+  mouse_.move(static_cast<int>(wholeX), static_cast<int>(wholeY), buttons);
 }
 
 // ---------------------------------------------------------------- 调试接口

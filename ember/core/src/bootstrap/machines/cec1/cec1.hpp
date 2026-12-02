@@ -28,6 +28,8 @@
 #include <vector>
 
 #include "bootstrap/machines/cec1/cec1-board.hpp"
+#include "bootstrap/machines/common/z80-card.hpp"
+#include "bootstrap/machines/common/hanzi-card.hpp"
 #include "bootstrap/machines/common/cpu-debug-kit.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/machine.hpp"
@@ -57,12 +59,16 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   static constexpr contracts::hardware::MasterTime CPU_TICKS_PER_CYCLE = 14;
   /** 每行的 CPU 周期数。 */
   static constexpr contracts::hardware::MasterTime CYCLES_PER_LINE = 65;
+  /** 每行末尾被拉长的周期多占的主时钟周期数（真机每 65 周期有一个长周期）。 */
+  static constexpr contracts::hardware::MasterTime LINE_STRETCH_TICKS = 2;
+  /** 一行占的主时钟周期数：64×14+16=912。 */
+  static constexpr contracts::hardware::MasterTime MASTER_TICKS_PER_LINE = CYCLES_PER_LINE * CPU_TICKS_PER_CYCLE + LINE_STRETCH_TICKS;
   /** 软驱盘片上一个位的时间：4 个 CPU 周期（主时钟周期数，带小数）。 */
   static constexpr double DISK_BIT_TICKS = 4.0 * CPU_TICKS_PER_CYCLE;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 14'318'180;
-  /** 打印机一直没有新数据时，把当前页送出去的等待时间：6 秒（主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 6 * 14'318'180;
+  /** 打印机一直没有新数据时，把当前页送出去的等待时间：10 秒（主时钟周期数）。 */
+  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 14'318'180;
 
   /**
    * @param rom ROM 的内容，大小必须是 64K：U7 在前、U35 在后（不含文件头），
@@ -74,10 +80,12 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
    * 销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
    * @param printerOutput 槽 1 打印机接口卡接的打印机，打印出的页交给它，必须活到主机销毁；
    * 为空时不接打印机。
+   * @param withHanziCard 是否插汉卡（槽 4，128K 字库卡）。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
   explicit Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr);
+                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr, bool withZ80Card = false,
+                       bool withHanziCard = false);
   ~Cec1Machine() override;
 
   Cec1Machine(const Cec1Machine&) = delete;
@@ -90,7 +98,7 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   void run(contracts::hardware::MasterTime ticks) override;
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return video_.frame(); }
-  [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / static_cast<double>(CPU_TICKS_PER_CYCLE * CYCLES_PER_LINE * logic::hardware::VideoApple2::SCANLINES_PER_FRAME); }
+  [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / static_cast<double>(MASTER_TICKS_PER_LINE * logic::hardware::VideoApple2::SCANLINES_PER_FRAME); }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -174,10 +182,17 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   Cec1Board board_;
   logic::hardware::VideoApple2 video_;
   logic::hardware::Cpu6502 cpu_;
+  /** Z80 协处理卡（槽 1）；装卡时才有。 */
+  std::optional<Z80Card> z80Card_;
+  /** 汉卡（槽 4）；装卡时才有。 */
+  std::optional<HanziCard> hanziCard_;
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
   bool poweredOn_{false};
+
+  /** 按活动 CPU 推进主时钟：Z80 活动时跑卡，否则跑 6502。 */
+  void advanceCpu(contracts::hardware::MasterTime ticks);
 };
 
 }  // namespace ember::bootstrap

@@ -8,7 +8,7 @@
  * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），PPU 5 分频（每个 CPU 周期 3 个点），每行 341 点、每帧 312 行、vblank 从第 291 行起（50 Hz）；APU 用 NTSC 的周期表；
  *       CPU 总线与 PPU 总线的译码见 bbg.cpp 与 bbg-board.hpp；整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
  *       软驱控制器的中断不接 CPU，固件靠查询 $FF98 的位 6 得知；语音芯片的输出按主时钟时间混进 APU 的声音；
- *       并口接一台虚拟针式打印机（有输出方时），打印机 6 秒没有数据就输出当前页；
+ *       并口接一台虚拟针式打印机（有输出方时），打印机 10 秒没有数据就输出当前页；
  *       具体实现只在这里创建并连线，模块之间不互相引用。
  * ------------------------------------------------------------------------
  */
@@ -72,8 +72,8 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   static constexpr contracts::hardware::MasterTime FDC_STEP_TICKS = 64;
   /** 软驱控制器轮询一个驱动器占的步数（约 220 微秒）。 */
   static constexpr unsigned FDC_POLL_STEPS = 91;
-  /** 打印机没有数据多久之后输出当前页（6 秒，主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 6 * 26'601'712;
+  /** 打印机没有数据多久之后输出当前页（10 秒，主时钟周期数）。 */
+  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 26'601'712;
 
   /**
    * @param variant 机型的容量（软驱一号或 98）。

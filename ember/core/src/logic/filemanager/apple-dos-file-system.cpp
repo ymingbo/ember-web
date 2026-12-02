@@ -50,11 +50,16 @@ std::unique_ptr<AppleDosFileSystem> AppleDosFileSystem::open(std::vector<std::ui
 }
 
 AppleDosFileSystem::AppleDosFileSystem(std::vector<std::uint8_t>& image, const AppleIdentity& identity, bool writable)
-    : image_(image), identity_(identity), writable_(writable), linear_(appleToLinear(image, identity.fileOrder, AppleOrder::Dos, identity.tracks)) {
-  traits_.formatId = "appledos33";
-  traits_.formatName = "Apple DOS 3.3";
-  traits_.writable = writable;
+    : image_(image),
+      identity_(identity),
+      sectors_(identity.kind == AppleKind::Dos32 ? APPLE_SECTORS_13 : APPLE_SECTORS),
+      writable_(writable && identity.kind != AppleKind::Dos32),
+      linear_(appleToLinear(image, identity.fileOrder, AppleOrder::Dos, identity.tracks, sectors_)) {
+  traits_.formatId = identity.kind == AppleKind::Dos32 ? "appledos32" : "appledos33";
+  traits_.formatName = identity.kind == AppleKind::Dos32 ? "Apple DOS 3.2" : "Apple DOS 3.3";
+  traits_.writable = writable_;
   traits_.subdirectories = false;
+  traits_.sectorsPerTrack = static_cast<unsigned>(sectors_);
 }
 
 void AppleDosFileSystem::format(std::vector<std::uint8_t>& linear, unsigned tracks) {
@@ -84,8 +89,8 @@ void AppleDosFileSystem::format(std::vector<std::uint8_t>& linear, unsigned trac
 }
 
 std::uint8_t* AppleDosFileSystem::sectorAt(unsigned track, unsigned sector) {
-  if (track >= identity_.tracks || sector >= APPLE_SECTORS) fail(api::ERROR_CORRUPT, "磁盘的磁道扇区号超出范围，文件系统已损坏");
-  return linear_.data() + (static_cast<std::size_t>(track) * APPLE_SECTORS + sector) * APPLE_SECTOR_SIZE;
+  if (track >= identity_.tracks || sector >= sectors_) fail(api::ERROR_CORRUPT, "磁盘的磁道扇区号超出范围，文件系统已损坏");
+  return linear_.data() + (static_cast<std::size_t>(track) * sectors_ + sector) * APPLE_SECTOR_SIZE;
 }
 
 std::vector<std::uint8_t*> AppleDosFileSystem::catalogEntries() {
@@ -165,20 +170,54 @@ void AppleDosFileSystem::requireWritable() const {
   if (!writable_) fail(api::ERROR_READ_ONLY, "这个镜像是只读的");
 }
 
-void AppleDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::Dos, identity_.tracks); }
+void AppleDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::Dos, identity_.tracks, sectors_); }
 
 api::FileSystemSpace AppleDosFileSystem::space() {
+  // DOS 3.2 的空闲位图布局与 DOS 3.3 不同，不解析它：把已占用的扇区数出来（引导道 0 到 2、
+  // 卷目录与目录链、各文件的列表与数据扇区），剩下的算空闲。
+  if (identity_.kind == AppleKind::Dos32) {
+    std::vector<bool> used(static_cast<std::size_t>(identity_.tracks) * sectors_, false);
+    const auto mark = [&](unsigned track, unsigned sector) {
+      if (track < identity_.tracks && sector < sectors_) used[static_cast<std::size_t>(track) * sectors_ + sector] = true;
+    };
+    for (unsigned track = 0; track <= 2 && track < identity_.tracks; ++track) {
+      for (unsigned sector = 0; sector < sectors_; ++sector) mark(track, sector);
+    }
+    mark(VTOC_TRACK, 0);
+    unsigned track = vtoc()[1];
+    unsigned sector = vtoc()[2];
+    for (std::size_t visited = 0; track != 0 && visited < MAX_CHAIN; ++visited) {
+      mark(track, sector);
+      const std::uint8_t* page = sectorAt(track, sector);
+      track = page[1];
+      sector = page[2];
+    }
+    for (const std::uint8_t* entry : catalogEntries()) {
+      if (entry[0] == 0) break;
+      if (entry[0] == ENTRY_DELETED) continue;
+      std::vector<TrackSector> lists;
+      std::vector<TrackSector> data;
+      collectFile(entry, lists, data);
+      for (const auto& [t, s] : lists) mark(t, s);
+      for (const auto& [t, s] : data) {
+        if (t != 0) mark(t, s);
+      }
+    }
+    const auto total = static_cast<std::uint64_t>(used.size());
+    const auto usedCount = static_cast<std::uint64_t>(std::count(used.begin(), used.end(), true));
+    return api::FileSystemSpace{total * APPLE_SECTOR_SIZE, (total - usedCount) * APPLE_SECTOR_SIZE};
+  }
   std::uint64_t freeSectors = 0;
   for (unsigned track = 0; track < identity_.tracks; ++track) {
-    for (unsigned sector = 0; sector < APPLE_SECTORS; ++sector) {
+    for (unsigned sector = 0; sector < sectors_; ++sector) {
       if (sectorFree(track, sector)) ++freeSectors;
     }
   }
-  return api::FileSystemSpace{static_cast<std::uint64_t>(identity_.tracks) * APPLE_SECTORS * APPLE_SECTOR_SIZE, freeSectors * APPLE_SECTOR_SIZE};
+  return api::FileSystemSpace{static_cast<std::uint64_t>(identity_.tracks) * sectors_ * APPLE_SECTOR_SIZE, freeSectors * APPLE_SECTOR_SIZE};
 }
 
 std::vector<api::DiskEntry> AppleDosFileSystem::list(const api::EntryPath& directory) {
-  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "DOS 3.3 磁盘没有文件夹");
+  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, traits_.formatName + " 磁盘没有文件夹");
   std::vector<api::DiskEntry> result;
   for (const std::uint8_t* entry : catalogEntries()) {
     if (entry[0] == 0) break;
@@ -222,9 +261,9 @@ void AppleDosFileSystem::remove(const api::EntryPath& entry) {
   commit();
 }
 
-void AppleDosFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, "DOS 3.3 磁盘没有文件夹，不能移动文件"); }
+void AppleDosFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, traits_.formatName + " 磁盘没有文件夹，不能移动文件"); }
 
-void AppleDosFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, "DOS 3.3 磁盘不能新建文件夹"); }
+void AppleDosFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, traits_.formatName + " 磁盘不能新建文件夹"); }
 
 api::ExportedFile AppleDosFileSystem::readFile(const api::EntryPath& entry) {
   const std::uint8_t* found = findEntry(entry);

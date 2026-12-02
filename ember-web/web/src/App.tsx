@@ -96,7 +96,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.0.8';
+const RELEASE_VERSION: string = '1.0.9';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -104,7 +104,7 @@ const RELEASE_VERSION: string = '1.0.8';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.65.8';
+export const WORK_VERSION: string = '2.65.9';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -166,6 +166,10 @@ const FALLBACK_ROMS: MachineEntry[] = [
   { file: 'sb97.rom', label: '小霸王 SB-97', group: '学习机', desc: '小霸王 SB-97' },
   { file: 'sb2000_bios.rom', label: '小霸王 SB-2000', group: '学习机', desc: '小霸王 SB-2000（512K 版）' },
   { file: 'pec9588.rom', label: '金字塔 PEC-9588', group: '学习机', desc: '金字塔 PEC-9588（PEC-586 / 686F 同机型）' },
+  { file: 'cec1_v1.21.rom', label: '中华学习机 CEC-I v1.21', group: '学习机', desc: '中华学习机 CEC-I（苹果 II 兼容）' },
+  { file: 'bung_v1.5a.rom', label: '邦谷 Dr.PC Jr. V1.5a', group: '学习机', desc: '邦谷 Dr.PC Jr.（Dendy 制式）' },
+  { file: 'apple2plus.rom', label: '苹果 II+', group: '学习机', desc: '苹果 II+（Applesoft ROM，16 扇区引导）' },
+  { file: 'apple2.rom', label: '苹果 II', group: '学习机', desc: '苹果 II 原版（Integer BASIC ROM，13 扇区引导）' },
 ];
 
 /** 内置 ROM 所在目录（相对 dist 根，子目录部署也能取到）。 */

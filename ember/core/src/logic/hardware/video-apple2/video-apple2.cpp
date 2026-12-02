@@ -70,8 +70,13 @@ constexpr std::uint16_t hiresLineOffset(int line) { return static_cast<std::uint
 
 }  // namespace
 
-VideoApple2::VideoApple2(hw::Scheduler& scheduler, const Apple2VideoSource& source, hw::MasterTime lineTicks)
-    : scheduler_(scheduler), source_(source), lineTicks_(lineTicks), pixels_(static_cast<std::size_t>(FRAME_WIDTH) * FRAME_HEIGHT, BLACK) {}
+VideoApple2::VideoApple2(hw::Scheduler& scheduler, const Apple2VideoSource& source, hw::MasterTime lineTicks, hw::MasterTime stretchTicks)
+    : scheduler_(scheduler),
+      source_(source),
+      lineTicks_(lineTicks),
+      cycleTicks_((lineTicks - stretchTicks) / CYCLES_PER_LINE),
+      lastCycleTicks_(cycleTicks_ + stretchTicks),
+      pixels_(static_cast<std::size_t>(FRAME_WIDTH) * FRAME_HEIGHT, BLACK) {}
 
 void VideoApple2::reset(bool power) {
   if (event_ != hw::NO_EVENT) scheduler_.cancel(event_);
@@ -80,8 +85,9 @@ void VideoApple2::reset(bool power) {
     frameCount_ = 0;
   }
   frameStart_ = scheduler_.now();
-  nextLine_ = 0;
-  event_ = scheduler_.scheduleAt(frameStart_ + lineTicks_, *this, 0);
+  line_ = 0;
+  cycleInLine_ = 0;
+  event_ = scheduler_.scheduleAt(frameStart_ + cycleTicks_, *this, 0);
 }
 
 void VideoApple2::halt() {
@@ -102,28 +108,94 @@ int VideoApple2::scanline() const {
 std::vector<std::uint32_t> VideoApple2::loresColors() { return std::vector<std::uint32_t>(LORES_COLORS.begin(), LORES_COLORS.end()); }
 
 void VideoApple2::onEvent(hw::MasterTime when, std::uint32_t /*tag*/) {
-  // 一行扫描完时，按此刻的显示开关与主存画这一行。
-  if (nextLine_ < DISPLAY_SCANLINES) renderLine(nextLine_);
-  ++nextLine_;
-  if (nextLine_ == SCANLINES_PER_FRAME) {
-    nextLine_ = 0;
-    ++frameCount_;
-    frameStart_ = when;
+  // 刚过完一个 CPU 周期：可见周期按此刻的显示开关与主存画这个周期对应的一字节。
+  if (line_ < DISPLAY_SCANLINES && cycleInLine_ >= HBL_CYCLES) renderCycle(line_, cycleInLine_);
+  ++cycleInLine_;
+  hw::MasterTime next = cycleTicks_;
+  if (cycleInLine_ == CYCLES_PER_LINE) {
+    cycleInLine_ = 0;
+    ++line_;
+    if (line_ == SCANLINES_PER_FRAME) {
+      line_ = 0;
+      ++frameCount_;
+      frameStart_ = when;
+    }
+  } else if (cycleInLine_ == CYCLES_PER_LINE - 1) {
+    // 下一个是行末被拉长的周期。
+    next = lastCycleTicks_;
   }
-  event_ = scheduler_.scheduleAt(when + lineTicks_, *this, 0);
+  event_ = scheduler_.scheduleAt(when + next, *this, 0);
 }
 
 void VideoApple2::renderNow() {
-  for (int line = 0; line < DISPLAY_SCANLINES; ++line) renderLine(line);
+  for (int line = 0; line < DISPLAY_SCANLINES; ++line) {
+    beginLine(line);
+    for (int column = 0; column < TEXT_COLUMNS; ++column) renderColumn(line, column, column == TEXT_COLUMNS - 1);
+  }
 }
 
-void VideoApple2::renderLine(int line) {
+std::uint16_t VideoApple2::floatingBusAddress() const {
+  // 真机扫描器的计数器方程：水平计数器每行 65 拍，行内第 41 拍预置（跳过一个状态）；
+  // 垂直计数器每帧 262 行，第 256 行预置。消隐期也用同一套方程，读出屏幕孔洞与幻影行。
+  const int hClock = (cycleInLine_ + 40) % CYCLES_PER_LINE;
+  int hState = 0x18 + hClock;
+  if (hClock >= 41) --hState;
+  const int h0 = hState & 1, h1 = (hState >> 1) & 1, h2 = (hState >> 2) & 1;
+  const int h3 = (hState >> 3) & 1, h4 = (hState >> 4) & 1, h5 = (hState >> 5) & 1;
+  int vState = 0x100 + line_;
+  if (line_ >= 256) vState -= SCANLINES_PER_FRAME;
+  const int vA = vState & 1, vB = (vState >> 1) & 1, vC = (vState >> 2) & 1;
+  const int v0 = (vState >> 3) & 1, v1 = (vState >> 4) & 1, v2 = (vState >> 5) & 1;
+  const int v3 = (vState >> 6) & 1, v4 = (vState >> 7) & 1;
+  const Apple2VideoMode mode = source_.videoMode();
+  bool hires = mode.hires && !mode.text;
+  // 混合模式的底部文本区（含消隐期的幻影行）用文本地址。
+  if (hires && mode.mixed && v4 != 0 && v2 != 0) hires = false;
+  const int sum = (0x0D + ((h5 << 2) | (h4 << 1) | h3) + ((v4 << 3) | (v3 << 2) | (v4 << 1) | v3)) & 0x0F;
+  auto address = static_cast<std::uint16_t>(h0 | (h1 << 1) | (h2 << 2) | (sum << 3));
+  // 苹果 II 的文本/低分辨率在水平消隐期地址加 $1000（高分辨率不加）。
+  if (!hires && h5 == 0 && (h4 == 0 || h3 == 0)) address |= 1U << 12;
+  address |= static_cast<std::uint16_t>((v0 << 7) | (v1 << 8) | (v2 << 9));
+  if (hires) {
+    address |= static_cast<std::uint16_t>((vA << 10) | (vB << 11) | (vC << 12));
+    address |= static_cast<std::uint16_t>(1U << (mode.page2 ? 14 : 13));
+  } else {
+    address |= static_cast<std::uint16_t>(1U << (mode.page2 ? 11 : 10));
+  }
+  return address;
+}
+
+void VideoApple2::renderCycle(int line, int cycle) {
+  const int column = cycle - HBL_CYCLES;
+  if (column == 0) beginLine(line);
+  renderColumn(line, column, cycle == CYCLES_PER_LINE - 1);
+}
+
+void VideoApple2::beginLine(int line) {
+  const std::size_t row = static_cast<std::size_t>(line) * 2 * FRAME_WIDTH;
+  std::fill(pixels_.begin() + static_cast<std::ptrdiff_t>(row), pixels_.begin() + static_cast<std::ptrdiff_t>(row + 2 * FRAME_WIDTH), BLACK);
+  hiresScanPos_ = 0;
+  hiresPrevColor_ = BLACK;
+  hiresPrevEnd_ = 0;
+  hiresPrevLast_ = 0;
+}
+
+void VideoApple2::renderColumn(int line, int column, bool last) {
   const Apple2VideoMode mode = source_.videoMode();
   colorEnabled_ = mode.colorEnabled;
   const std::uint16_t textPage = mode.page2 ? TEXT_PAGE_2 : TEXT_PAGE_1;
-  if (mode.text || (mode.mixed && line >= MIXED_FIRST_TEXT_ROW * GLYPH_HEIGHT)) renderTextLine(line, textPage);
-  else if (mode.hires) renderHiresLine(line, mode.page2 ? HIRES_PAGE_2 : HIRES_PAGE_1);
-  else renderLoresLine(line, textPage);
+  const bool text = mode.text || (mode.mixed && line >= MIXED_FIRST_TEXT_ROW * GLYPH_HEIGHT);
+  if (text) {
+    renderTextByte(line, column, textPage);
+  } else if (mode.hires) {
+    hiresAppend(column, source_.readVideoByte(static_cast<std::uint16_t>((mode.page2 ? HIRES_PAGE_2 : HIRES_PAGE_1) + hiresLineOffset(line) + column)));
+  } else {
+    renderLoresByte(line, column, textPage);
+  }
+  // 非高分辨率的字节也要推进信号（补 0），模式切回高分辨率时相位与延迟才接得上。
+  if (text || !mode.hires) hiresAppend(column, 0);
+  // 一行的最后一列要把最后一个字节也结算完（结算范围到行尾），否则它里面孤立的亮点画不出来。
+  hiresFlush(line, last ? HALF_DOTS_PER_LINE : column * HALF_DOTS_PER_BYTE, last);
 }
 
 void VideoApple2::putDot(int x, int y, std::uint32_t color) {
@@ -134,12 +206,18 @@ void VideoApple2::putDot(int x, int y, std::uint32_t color) {
   pixels_[index + FRAME_WIDTH + 1] = color;
 }
 
-void VideoApple2::renderTextLine(int line, std::uint16_t pageBase) {
+void VideoApple2::renderTextByte(int line, int column, std::uint16_t pageBase) {
   const bool flashOff = ((frameCount_ / FLASH_FRAMES) & 1U) != 0;
   const int row = line / GLYPH_HEIGHT;
   const int glyphLine = line % GLYPH_HEIGHT;
-  for (int column = 0; column < TEXT_COLUMNS; ++column) {
-    const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column));
+  const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column));
+  const bool inverted = value < 0x40 || (value < 0x80 && flashOff);
+  std::uint8_t bits = 0;
+  if (!characterRom_.empty()) {
+    // $80 以上（正常显示）取低 7 位；$80 以下（反相、闪烁）取低 6 位，和 $00-$3F 用同一批字模。
+    const std::size_t index = value >= 0x80 ? (value & 0x7F) : (value & 0x3F);
+    bits = characterRom_[index * apple2::FONT_GLYPH_HEIGHT + static_cast<std::size_t>(glyphLine)];
+  } else {
     // 字符码：$E0 以上显示小写字母与符号，其余取低 6 位显示成 $20-$5F 的字符。
     std::uint8_t ascii = 0;
     if (value >= 0xE0) {
@@ -148,69 +226,69 @@ void VideoApple2::renderTextLine(int line, std::uint16_t pageBase) {
       const std::uint8_t index = value & 0x3F;
       ascii = index < 0x20 ? static_cast<std::uint8_t>(index + 0x40) : index;
     }
-    const bool inverted = value < 0x40 || (value < 0x80 && flashOff);
     const std::size_t glyph = static_cast<std::size_t>(std::clamp<int>(ascii, 0x20, 0x7F) - 0x20) * apple2::FONT_GLYPH_HEIGHT;
-    const std::uint8_t bits = apple2::TEXT_FONT[glyph + static_cast<std::size_t>(glyphLine)];
-    for (int dot = 0; dot < GLYPH_WIDTH; ++dot) {
-      const bool lit = (((bits >> dot) & 1U) != 0) != inverted;
-      putDot(column * GLYPH_WIDTH + dot, line, lit ? WHITE : BLACK);
-    }
+    bits = apple2::TEXT_FONT[glyph + static_cast<std::size_t>(glyphLine)];
+  }
+  for (int dot = 0; dot < GLYPH_WIDTH; ++dot) {
+    const bool lit = (((bits >> dot) & 1U) != 0) != inverted;
+    putDot(column * GLYPH_WIDTH + dot, line, lit ? WHITE : BLACK);
   }
 }
 
-void VideoApple2::renderLoresLine(int line, std::uint16_t pageBase) {
+void VideoApple2::renderLoresByte(int line, int column, std::uint16_t pageBase) {
   const int row = line / GLYPH_HEIGHT;
   const bool upperHalf = line % GLYPH_HEIGHT < 4;
-  for (int column = 0; column < TEXT_COLUMNS; ++column) {
-    const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column));
-    const std::uint8_t index = upperHalf ? (value & 0x0F) : (value >> 4);
-    const std::uint32_t color = colorEnabled_ ? LORES_COLORS[index] : grayOf(LORES_COLORS[index]);
-    for (int dot = 0; dot < GLYPH_WIDTH; ++dot) putDot(column * GLYPH_WIDTH + dot, line, color);
-  }
+  const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column));
+  const std::uint8_t index = upperHalf ? (value & 0x0F) : (value >> 4);
+  const std::uint32_t color = colorEnabled_ ? LORES_COLORS[index] : grayOf(LORES_COLORS[index]);
+  for (int dot = 0; dot < GLYPH_WIDTH; ++dot) putDot(column * GLYPH_WIDTH + dot, line, color);
 }
 
-void VideoApple2::renderHiresLine(int line, std::uint16_t pageBase) {
-  std::array<std::uint8_t, HALF_DOTS_PER_LINE> signal{};
-  std::array<std::uint32_t, HALF_DOTS_PER_LINE> colors{};
-  const std::uint16_t base = static_cast<std::uint16_t>(pageBase + hiresLineOffset(line));
+void VideoApple2::hiresAppend(int column, std::uint8_t value) {
   // 视频信号：每个点两个半点；位 7 为 1 的字节整体延后一个半点，
   // 第一个半点保持前一字节的最后一个半点。
-  std::uint8_t previousLast = 0;
-  for (int column = 0; column < TEXT_COLUMNS; ++column) {
-    const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(base + column));
-    std::array<std::uint8_t, HALF_DOTS_PER_BYTE> halves{};
-    for (int dot = 0; dot < GLYPH_WIDTH; ++dot) halves[static_cast<std::size_t>(dot * 2)] = halves[static_cast<std::size_t>(dot * 2 + 1)] = (value >> dot) & 1U;
-    const bool delayed = (value & 0x80) != 0;
-    for (int half = 0; half < HALF_DOTS_PER_BYTE; ++half) {
-      const std::uint8_t level = !delayed ? halves[static_cast<std::size_t>(half)] : (half == 0 ? previousLast : halves[static_cast<std::size_t>(half - 1)]);
-      signal[static_cast<std::size_t>(column * HALF_DOTS_PER_BYTE + half)] = level;
-    }
-    previousLast = halves[HALF_DOTS_PER_BYTE - 1];
+  const std::size_t base = static_cast<std::size_t>(column) * HALF_DOTS_PER_BYTE;
+  std::uint8_t last = 0;
+  for (int dot = 0; dot < GLYPH_WIDTH; ++dot) {
+    const std::uint8_t level = (value >> dot) & 1U;
+    hiresSignal_[base + static_cast<std::size_t>(dot * 2)] = level;
+    hiresSignal_[base + static_cast<std::size_t>(dot * 2 + 1)] = level;
+    last = level;
   }
+  if ((value & 0x80U) != 0) {
+    for (int half = HALF_DOTS_PER_BYTE - 1; half >= 1; --half) hiresSignal_[base + static_cast<std::size_t>(half)] = hiresSignal_[base + static_cast<std::size_t>(half - 1)];
+    hiresSignal_[base] = hiresPrevLast_;
+  }
+  hiresPrevLast_ = last;
+}
+
+void VideoApple2::hiresFlush(int line, int limit, bool final) {
   // 连续亮三个半点以上是白；两个半点以内的单独亮点按起点相位取色，
   // 两个同色的单独亮点之间只隔两个半点以内时，中间补成同色，色块边缘不加色边。
-  colors.fill(BLACK);
-  std::uint32_t previousColor = BLACK;
-  int previousEnd = 0;
-  int x = 0;
-  while (x < HALF_DOTS_PER_LINE) {
-    if (signal[static_cast<std::size_t>(x)] == 0) {
-      ++x;
+  // 只结算 limit 之前的信号；亮点段延伸到已知信号末尾时可能被下一字节延长，留到下次。
+  const int known = final ? HALF_DOTS_PER_LINE : limit + HALF_DOTS_PER_BYTE;
+  const std::size_t row = static_cast<std::size_t>(line) * 2 * FRAME_WIDTH;
+  const auto paint = [&](int from, int to, std::uint32_t color) {
+    for (int x = from; x < to; ++x) {
+      pixels_[row + static_cast<std::size_t>(x)] = color;
+      pixels_[row + FRAME_WIDTH + static_cast<std::size_t>(x)] = color;
+    }
+  };
+  while (hiresScanPos_ < limit) {
+    if (hiresSignal_[static_cast<std::size_t>(hiresScanPos_)] == 0) {
+      ++hiresScanPos_;
       continue;
     }
-    int end = x;
-    while (end < HALF_DOTS_PER_LINE && signal[static_cast<std::size_t>(end)] != 0) ++end;
-    const std::uint32_t color = (!colorEnabled_ || end - x >= 3) ? WHITE : PHASE_COLORS[static_cast<std::size_t>(x & 3)];
-    std::fill(colors.begin() + x, colors.begin() + end, color);
-    if (color != WHITE && color == previousColor && x - previousEnd <= 2) std::fill(colors.begin() + previousEnd, colors.begin() + x, color);
-    previousColor = color;
-    previousEnd = end;
-    x = end;
-  }
-  const std::size_t row = static_cast<std::size_t>(line) * 2 * FRAME_WIDTH;
-  for (int pixel = 0; pixel < HALF_DOTS_PER_LINE; ++pixel) {
-    pixels_[row + static_cast<std::size_t>(pixel)] = colors[static_cast<std::size_t>(pixel)];
-    pixels_[row + FRAME_WIDTH + static_cast<std::size_t>(pixel)] = colors[static_cast<std::size_t>(pixel)];
+    const int start = hiresScanPos_;
+    int end = start;
+    while (end < known && hiresSignal_[static_cast<std::size_t>(end)] != 0) ++end;
+    if (end == known && !final) break;
+    const std::uint32_t color = (!colorEnabled_ || end - start >= 3) ? WHITE : PHASE_COLORS[static_cast<std::size_t>(start & 3)];
+    paint(start, end, color);
+    if (color != WHITE && color == hiresPrevColor_ && start - hiresPrevEnd_ <= 2) paint(hiresPrevEnd_, start, color);
+    hiresPrevColor_ = color;
+    hiresPrevEnd_ = end;
+    hiresScanPos_ = end;
   }
 }
 

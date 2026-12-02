@@ -1,0 +1,63 @@
+/*
+ * ------------------------------------------------------------------------
+ * 名称：hanzi-card.cpp
+ * 说明：苹果类机型汉卡的实现（见 hanzi-card.hpp）。
+ * 作者：sungbin
+ * 邮箱：sungbin@3578.cn
+ * 日期：2026-12-03
+ * 备注：字库按槽号放在卡里：槽号乘 32 是字模在 128K 里的偏移。
+ * ------------------------------------------------------------------------
+ */
+
+#include "bootstrap/machines/common/hanzi-card.hpp"
+
+#include <algorithm>
+
+#include "bootstrap/machines/common/hanzi-library.hpp"
+
+namespace ember::bootstrap {
+
+namespace {
+
+constexpr std::uint16_t HIGH_FIRST = 0xD000;
+constexpr std::uint16_t BANK_SPLIT = 0xE000;
+constexpr std::size_t BANK_SIZE = 0x1000;
+constexpr std::size_t UPPER_FIRST = 0x2000;
+constexpr std::uint8_t BLOCK_SELECT_BIT = 0x04;
+constexpr std::uint8_t BANK_SELECT_BIT = 0x08;
+
+}  // namespace
+
+HanziCard::HanziCard(unsigned slot) : slot_(slot), memory_(MEMORY_SIZE, 0) {}
+
+void HanziCard::powerOn() {
+  std::fill(memory_.begin(), memory_.end(), 0);
+  std::copy(hanzi_library::LIBRARY.begin(), hanzi_library::LIBRARY.end(), memory_.begin());
+  reset();
+}
+
+void HanziCard::reset() {
+  block_ = 0;
+  bank2_ = true;
+  driveWindow_ = false;
+}
+
+void HanziCard::access(std::uint8_t reg) {
+  const std::uint8_t low = reg & 0x0FU;
+  if ((low & BLOCK_SELECT_BIT) != 0) {
+    // 块号：地址位 1..0 是低两位，地址位 3 是最高位。
+    block_ = (low & 3U) | ((low & BANK_SELECT_BIT) >> 1);
+    return;
+  }
+  bank2_ = (low & BANK_SELECT_BIT) == 0;
+  // 位 1..0 为 00 与 11 时卡驱动窗口，01 与 10 时窗口回到主板。
+  const unsigned mode = low & 3U;
+  driveWindow_ = mode == 0 || mode == 3;
+}
+
+std::size_t HanziCard::offset(std::uint16_t address) const {
+  const std::size_t inBlock = address < BANK_SPLIT ? (bank2_ ? BANK_SIZE : 0U) + (address - HIGH_FIRST) : UPPER_FIRST + (address - BANK_SPLIT);
+  return static_cast<std::size_t>(block_) * BLOCK_SIZE + inBlock;
+}
+
+}  // namespace ember::bootstrap

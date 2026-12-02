@@ -36,9 +36,13 @@ constexpr std::size_t BBG98_PRG_SIZE = 2048 * 1024;
 constexpr std::size_t PYRAMID_PRG_SIZE = 512 * 1024;
 /** 裕兴的 ROM：1024KB（V8.0-C、V8.2-D、V8.3-D、V9.0-98 等学习卡都是这个大小）。 */
 constexpr std::size_t YUXING_PRG_SIZE = 1024 * 1024;
+/** 邦谷的 ROM：32KB（BIOS 的第 0 组）。 */
+constexpr std::size_t BUNG_PRG_SIZE = 32 * 1024;
 /** 中华学习机 CEC-I 的 ROM：64KB（U7 与 U35 两块 32KB 的芯片依次拼成），后面可以再接 256KB 的汉字字库。 */
 constexpr std::size_t CEC1_PRG_SIZE = 64 * 1024;
 constexpr std::size_t CEC1_LIBRARY_SIZE = 256 * 1024;
+/** 苹果 II 原版与 II+ 的系统 ROM：12KB（$D000-$FFFF）。 */
+constexpr std::size_t APPLE2_PRG_SIZE = 12 * 1024;
 
 /** 路径里最后一段（文件名）；两种分隔符都认。 */
 std::string baseName(const std::string& path) {
@@ -57,10 +61,13 @@ MachineManager::MachineManager(std::shared_ptr<api::RomStorage> storage, std::sh
                {"sb2000", "小霸王 2000", true, true, SB2000_PRG_SIZE},
                {"bbg1", "步步高 软驱一号", true, true, BBG1_PRG_SIZE},
                {"bbg98", "步步高 98", true, true, BBG98_PRG_SIZE},
-               {"pec9588", "金字塔 PEC-9588", true, true, PYRAMID_PRG_SIZE},
+               {"pec9588", "金字塔 PEC-9588", true, true, PYRAMID_PRG_SIZE, 0, 2},
                {"pec586", "金字塔 PEC-586(686)", true, true, PYRAMID_PRG_SIZE},
                {"yuxing", "裕兴", true, true, YUXING_PRG_SIZE},
-               {"cec1", "中华学习机 CEC-I", true, true, CEC1_PRG_SIZE, CEC1_LIBRARY_SIZE}} {}
+               {"bung", "邦谷", true, true, BUNG_PRG_SIZE},
+               {"cec1", "中华学习机 CEC-I", true, true, CEC1_PRG_SIZE, CEC1_LIBRARY_SIZE, 2, true, true},
+               {"apple2", "苹果 II", true, true, APPLE2_PRG_SIZE, 0, 2, true, true},
+               {"apple2plus", "苹果 II+", true, true, APPLE2_PRG_SIZE, 0, 2, true, true}} {}
 
 const MachineManager::Entry& MachineManager::entry(const std::string& id) const {
   for (const Entry& candidate : entries_) {
@@ -75,6 +82,21 @@ api::MachineInfo MachineManager::info(const Entry& item) const {
   result.name = item.name;
   result.needsRom = item.needsRom;
   result.supported = item.supported;
+  result.expansionSlots = item.expansionSlots;
+  result.z80CardAvailable = item.z80Card;
+  if (item.z80Card) {
+    const auto found = z80Installed_.find(item.id);
+    result.z80Card = found != z80Installed_.end() && found->second;
+  } else {
+    result.z80Card = false;
+  }
+  result.hanziCardAvailable = item.hanziCard;
+  if (item.hanziCard) {
+    const auto found = hanziInstalled_.find(item.id);
+    result.hanziCard = found != hanziInstalled_.end() && found->second;
+  } else {
+    result.hanziCard = false;
+  }
   if (item.needsRom) {
     if (const auto stored = storage_->find(item.id)) result.rom = api::RomFile{stored->fileName, stored->size, labelOf(item, *stored)};
   }
@@ -184,8 +206,26 @@ api::MachinesBootResult MachineManager::boot(const api::MachinesBootParams& para
   request.romLabel = romLabel(shared::crc32(request.rom), storage_->find(target.id)->fileName);
   request.powerOn = params.powerOn.value_or(true);
   request.resume = params.resume.value_or(true);
+  if (target.z80Card) {
+    const auto found = z80Installed_.find(target.id);
+    request.options.z80Card = found != z80Installed_.end() && found->second;
+  }
+  if (target.hanziCard) {
+    const auto found = hanziInstalled_.find(target.id);
+    request.options.hanziCard = found != hanziInstalled_.end() && found->second;
+  }
   const contracts::runtime::RuntimeState state = runtime_->bootMachine(std::move(request));
   return api::MachinesBootResult{info(target), state};
+}
+
+api::MachinesSetCardResult MachineManager::setCard(const api::MachinesSetCardParams& params) {
+  const Entry& target = entry(params.machine);
+  const bool isZ80 = params.card == "z80" && target.z80Card;
+  const bool isHanzi = params.card == "hanzi" && target.hanziCard;
+  if (!isZ80 && !isHanzi) throw shared::CoreError(api::ERROR_CARD_UNSUPPORTED, target.name + " 没有这种扩展卡");
+  (isZ80 ? z80Installed_ : hanziInstalled_)[target.id] = params.installed;
+  events_->publish(api::MACHINES_CHANGED_EVENT, nlohmann::json(api::MachinesChangedData{target.id}));
+  return api::MachinesSetCardResult{info(target)};
 }
 
 }  // namespace ember::logic::machines

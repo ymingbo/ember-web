@@ -27,6 +27,7 @@
 #include "contracts/mappers/mapper-factory.hpp"
 #include "contracts/runtime/generated/runtime.hpp"
 #include "contracts/runtime/input-hook.hpp"
+#include "contracts/runtime/machine-factory.hpp"
 
 namespace ember::contracts::runtime {
 
@@ -70,6 +71,8 @@ struct MachineBoot {
   bool powerOn{true};
   /** 上电后是否直接运行；powerOn 为 false 时无效。 */
   bool resume{true};
+  /** 可选扩展卡配置（哪些卡装上）。 */
+  MachineOptions options;
 };
 
 /** 整机机型当前设置的 ROM。 */

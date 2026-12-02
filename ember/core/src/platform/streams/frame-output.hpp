@@ -24,6 +24,8 @@ struct FrameView {
   std::uint64_t number{0};
   /** 按行从上到下存放的像素，共 width × height 个。 */
   std::span<const std::uint32_t> pixels;
+  /** 已确认画面上没有跟着鼠标走的机器光标：界面据此在捕获期间自动释放鼠标。 */
+  bool mouseCursorLost{false};
 };
 
 /** 帧输出。 */

@@ -5,7 +5,8 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-15
- * 备注：清单里的机型顺序固定；机型的“已支持”以程序里实际有这个主机型号为准（目前 fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxing 与 cec1）；
+ * 备注：清单里的机型顺序固定；机型的“已支持”以程序里实际有这个主机型号为准（目前 fc、
+ *       sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxing、bung、cec1、apple2 与 apple2plus）；
  *       ROM 是只含程序的纯二进制文件（.rom），大小等于机型的 ROM 容量，不接受带 iNES 文件头的文件；保存时保持文件原样，开机时原样交给主机。
  *       ROM 的版本按内容的 CRC-32 对照已知 ROM 表（known-roms）认出，从目录添加也靠它认出机型。
  * ------------------------------------------------------------------------
@@ -13,6 +14,7 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -35,6 +37,7 @@ class MachineManager final : public contracts::machines::MachineService {
   contracts::machines::MachinesSetRomsResult setRoms(const contracts::machines::MachinesSetRomsParams& params) override;
   contracts::machines::MachinesRemoveRomResult removeRom(const contracts::machines::MachinesRemoveRomParams& params) override;
   contracts::machines::MachinesBootResult boot(const contracts::machines::MachinesBootParams& params) override;
+  contracts::machines::MachinesSetCardResult setCard(const contracts::machines::MachinesSetCardParams& params) override;
 
   /** 机型当前设置的 ROM（供运行服务在通电与硬复位时换用新 ROM）；机型不需要 ROM 或还没有设置时为空。@throws shared::CoreError machines.romInvalid。 */
   [[nodiscard]] std::optional<contracts::runtime::MachineRom> currentRom(const std::string& machine) const;
@@ -50,6 +53,12 @@ class MachineManager final : public contracts::machines::MachineService {
     std::size_t prgSize;
     /** 可以接在 PRG 后面的可选部分的字节数（中华学习机的汉字字库）；没有时为 0。 */
     std::size_t optionalSize{0};
+    /** 扩展槽数量。 */
+    unsigned expansionSlots{0};
+    /** 是否有可装的 Z80 卡。 */
+    bool z80Card{false};
+    /** 是否有可装的汉卡（槽 4，128K 字库卡）。 */
+    bool hanziCard{false};
   };
 
   [[nodiscard]] const Entry& entry(const std::string& id) const;
@@ -63,6 +72,10 @@ class MachineManager final : public contracts::machines::MachineService {
   std::shared_ptr<contracts::runtime::RuntimeService> runtime_;
   std::shared_ptr<platform::EventSink> events_;
   std::vector<Entry> entries_;
+  /** 每个机型是否已装 Z80 卡（默认不装）。 */
+  std::map<std::string, bool> z80Installed_;
+  /** 每个机型是否已装汉卡（默认不装）。 */
+  std::map<std::string, bool> hanziInstalled_;
 };
 
 }  // namespace ember::logic::machines

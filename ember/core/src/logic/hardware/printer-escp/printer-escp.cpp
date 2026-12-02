@@ -133,6 +133,8 @@ void PrinterEscp::process(std::uint8_t value) {
         case CHAR_LF:
           // 行距的单位：24 针是 1/180 英寸，9 针是 1/216 英寸。
           advance(pen_.lineSpace * pen_.dpiY / (pen_.mode24 ? 180 : 216));
+          // 针式打印机打完一行换行后，打印头回到左端。
+          pen_.x = 0;
           break;
         case CHAR_FF:
           closePage();

@@ -33,5 +33,7 @@ inline constexpr std::string_view ERROR_ROM_ACCESS_FAILED = "machines.romAccessF
 inline constexpr std::string_view ERROR_CARTRIDGE_REQUIRED = "machines.cartridgeRequired";
 /** 这个机型还没有添加 ROM。 */
 inline constexpr std::string_view ERROR_NO_ROM = "machines.noRom";
+/** 这个机型没有这种扩展卡。 */
+inline constexpr std::string_view ERROR_CARD_UNSUPPORTED = "machines.cardUnsupported";
 
 }  // namespace ember::contracts::machines

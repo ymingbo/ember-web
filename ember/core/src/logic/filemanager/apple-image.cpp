@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：apple-image.cpp
- * 说明：苹果软盘镜像的扇区顺序换算与文件系统识别的实现。
+ * 说明：苹果软盘镜像的扇区顺序换算与文件系统识别（DOS 3.3、DOS 3.2、ProDOS、Apple Pascal）的实现。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
@@ -24,7 +24,9 @@ namespace {
 
 constexpr std::size_t IMAGE_SIZE_35 = 35 * APPLE_SECTORS * APPLE_SECTOR_SIZE;
 constexpr std::size_t IMAGE_SIZE_40 = 40 * APPLE_SECTORS * APPLE_SECTOR_SIZE;
-/** DOS 3.3 卷目录表在第 17 道第 0 扇区。 */
+/** DOS 3.2 的镜像：35 道、每道 13 个扇区。 */
+constexpr std::size_t IMAGE_SIZE_DOS32 = 35 * APPLE_SECTORS_13 * APPLE_SECTOR_SIZE;
+/** DOS 卷目录表在第 17 道第 0 扇区。 */
 constexpr unsigned VTOC_TRACK = 17;
 /** ProDOS 的卷目录头在块 2。 */
 constexpr unsigned PRODOS_KEY_BLOCK = 2;
@@ -110,6 +112,15 @@ unsigned appleTrackCount(std::size_t imageSize) {
 }
 
 AppleIdentity identifyApple(const std::vector<std::uint8_t>& image, std::string_view extension) {
+  // DOS 3.2：镜像按物理扇区号排列，卷目录表的目录起始磁道是 17、每扇区 122 对磁道扇区、每道 13 个扇区。
+  if (image.size() == IMAGE_SIZE_DOS32) {
+    const std::uint8_t* sector = image.data() + static_cast<std::size_t>(VTOC_TRACK) * APPLE_SECTORS_13 * APPLE_SECTOR_SIZE;
+    const unsigned declared = sector[0x34];
+    if (sector[1] == VTOC_TRACK && sector[0x27] == 122 && sector[0x35] == APPLE_SECTORS_13 && declared > VTOC_TRACK && declared <= 35) {
+      return AppleIdentity{AppleKind::Dos32, AppleOrder::Dos, declared};
+    }
+    return {};
+  }
   const unsigned containerTracks = appleTrackCount(image.size());
   if (containerTracks == 0) return {};
   const AppleOrder preferred = extension == "po" ? AppleOrder::ProDos : AppleOrder::Dos;
@@ -123,8 +134,13 @@ AppleIdentity identifyApple(const std::vector<std::uint8_t>& image, std::string_
   return {};
 }
 
-std::vector<std::uint8_t> appleToLinear(const std::vector<std::uint8_t>& image, AppleOrder fileOrder, AppleOrder fsOrder, unsigned tracks) {
-  std::vector<std::uint8_t> linear(static_cast<std::size_t>(tracks) * APPLE_SECTORS * APPLE_SECTOR_SIZE);
+std::vector<std::uint8_t> appleToLinear(const std::vector<std::uint8_t>& image, AppleOrder fileOrder, AppleOrder fsOrder, unsigned tracks, std::size_t sectorsPerTrack) {
+  std::vector<std::uint8_t> linear(static_cast<std::size_t>(tracks) * sectorsPerTrack * APPLE_SECTOR_SIZE);
+  // DOS 3.2：镜像按物理扇区号排列，逻辑号与物理号相同，直接拷。
+  if (sectorsPerTrack == APPLE_SECTORS_13) {
+    std::copy_n(image.begin(), static_cast<std::ptrdiff_t>(linear.size()), linear.begin());
+    return linear;
+  }
   for (unsigned track = 0; track < tracks; ++track) {
     for (unsigned k = 0; k < APPLE_SECTORS; ++k) {
       const auto begin = image.begin() + static_cast<std::ptrdiff_t>(imageOffset(track, k, fileOrder, fsOrder));
@@ -134,7 +150,11 @@ std::vector<std::uint8_t> appleToLinear(const std::vector<std::uint8_t>& image, 
   return linear;
 }
 
-void appleFromLinear(std::vector<std::uint8_t>& image, const std::vector<std::uint8_t>& linear, AppleOrder fileOrder, AppleOrder fsOrder, unsigned tracks) {
+void appleFromLinear(std::vector<std::uint8_t>& image, const std::vector<std::uint8_t>& linear, AppleOrder fileOrder, AppleOrder fsOrder, unsigned tracks, std::size_t sectorsPerTrack) {
+  if (sectorsPerTrack == APPLE_SECTORS_13) {
+    std::copy_n(linear.begin(), static_cast<std::ptrdiff_t>(std::min(linear.size(), image.size())), image.begin());
+    return;
+  }
   for (unsigned track = 0; track < tracks; ++track) {
     for (unsigned k = 0; k < APPLE_SECTORS; ++k) {
       const auto begin = linear.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(track) * APPLE_SECTORS + k) * APPLE_SECTOR_SIZE);

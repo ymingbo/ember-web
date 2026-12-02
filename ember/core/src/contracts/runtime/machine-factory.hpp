@@ -20,6 +20,14 @@
 
 namespace ember::contracts::runtime {
 
+/** 整机机型的可选扩展卡配置：哪些卡装上。 */
+struct MachineOptions {
+  /** 是否装 Z80 协处理卡（只有苹果类机型有这种卡）。 */
+  bool z80Card{false};
+  /** 是否装汉卡（槽 4，128K 字库卡，只有苹果类机型有这种卡）。 */
+  bool hanziCard{false};
+};
+
 /** 主机型号目录。 */
 class MachineFactory {
  public:
@@ -38,7 +46,7 @@ class MachineFactory {
    * @param rom ROM ROM 的内容（不含文件头）。
    * @throws shared::CoreError runtime.hostUnsupported：程序里没有这个机型；hardware.invalidArgument：ROM 的大小不对。
    */
-  [[nodiscard]] virtual std::unique_ptr<hardware::Machine> createWithRom(const std::string& machine, std::vector<std::uint8_t> rom) const = 0;
+  [[nodiscard]] virtual std::unique_ptr<hardware::Machine> createWithRom(const std::string& machine, std::vector<std::uint8_t> rom, const MachineOptions& options = {}) const = 0;
 };
 
 }  // namespace ember::contracts::runtime

@@ -29,8 +29,12 @@ constexpr std::uint8_t COMMAND_PE = 0x0B;
 constexpr std::uint8_t COMMAND_BBG = 0xD6;
 /** 播放结束后，收到这个字节表示确认，重新开始。 */
 constexpr std::uint8_t ACKNOWLEDGE = 0x0F;
+/** 调度器事件的标记：采样的节拍是 0，复位之后的等待结束是 1。 */
+constexpr std::uint32_t TAG_STARTUP = 1;
 /** 状态位：缓冲未满。 */
 constexpr std::uint8_t STATUS_READY = 0x80;
+/** 邦谷变体的状态位：缓冲还有空位。 */
+constexpr std::uint8_t STATUS_BUNG_READY = 0x40;
 /** 状态低 4 位：播放结束。 */
 constexpr std::uint8_t STATUS_ENDED = 0x0F;
 /** 能量索引：0 是静音帧，15 是结束帧。 */
@@ -70,13 +74,18 @@ auto& component(FrameType& frame, std::size_t index) {
 
 }  // namespace
 
-SpeechLpc::SpeechLpc(hw::Scheduler& scheduler, double masterHz, Variant variant) : scheduler_(scheduler), variant_(variant), ticksPerSample_(masterHz / SAMPLE_RATE) {
+SpeechLpc::SpeechLpc(hw::Scheduler& scheduler, double masterHz, Variant variant)
+    : scheduler_(scheduler), variant_(variant), ticksPerSample_(masterHz / SAMPLE_RATE), startupTicks_(static_cast<hw::MasterTime>(std::llround(masterHz * BUNG_STARTUP_CLOCKS / BUNG_CHIP_HZ))) {
   if (masterHz <= 0) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "语音芯片的主时钟频率必须大于 0");
   reset(true);
 }
 
 hw::BusRead SpeechLpc::read(std::uint16_t /*address*/) {
   if (variant_ == Variant::Yuxing) return hw::driveBus(count_ < YUXING_BUSY_BYTES ? std::uint8_t{0x00} : STATUS_READY);
+  if (variant_ == Variant::Bung) {
+    const std::size_t bits = count_ * 8 + (nibblePending_ ? 4 : 0);
+    return hw::driveBus(!starting_ && bits < BUNG_BUSY_BITS ? STATUS_BUNG_READY : std::uint8_t{0x00});
+  }
   std::uint8_t status = 0;
   if (count_ < FIFO_CAPACITY) status = static_cast<std::uint8_t>(status | STATUS_READY);
   if (ended_ || variant_ == Variant::Bbg) status = static_cast<std::uint8_t>(status | STATUS_ENDED);
@@ -91,17 +100,34 @@ void SpeechLpc::write(std::uint16_t /*address*/, std::uint8_t value) {
   if (state_ == State::Run) scheduleTick();
 }
 
+void SpeechLpc::writeNibble(std::uint8_t nibble) {
+  nibble &= 0x0F;
+  if (!nibblePending_) {
+    pendingNibble_ = nibble;
+    nibblePending_ = true;
+    return;
+  }
+  nibblePending_ = false;
+  write(0, static_cast<std::uint8_t>(pendingNibble_ | (nibble << 4)));
+}
+
 void SpeechLpc::reset(bool /*power*/) {
   if (eventId_ != hw::NO_EVENT) scheduler_.cancel(eventId_);
   eventId_ = hw::NO_EVENT;
+  if (startupEvent_ != hw::NO_EVENT) scheduler_.cancel(startupEvent_);
+  startupEvent_ = hw::NO_EVENT;
   head_ = 0;
   count_ = 0;
+  nibblePending_ = false;
   state_ = State::Startup;
   ended_ = false;
   useD6Tables_ = true;
   framesSynthesized_ = 0;
   restartSynth();
   emitLevel(0);
+  // 邦谷变体：复位之后先等一段时间才开始读码流。
+  starting_ = variant_ == Variant::Bung;
+  if (starting_) startupEvent_ = scheduler_.scheduleAt(scheduler_.now() + startupTicks_, *this, TAG_STARTUP);
 }
 
 void SpeechLpc::restartSynth() {
@@ -137,7 +163,14 @@ void SpeechLpc::scheduleTick() {
   eventId_ = scheduler_.scheduleAt(static_cast<hw::MasterTime>(std::llround(nextTickAt_)), *this, 0);
 }
 
-void SpeechLpc::onEvent(hw::MasterTime /*when*/, std::uint32_t /*tag*/) {
+void SpeechLpc::onEvent(hw::MasterTime /*when*/, std::uint32_t tag) {
+  if (tag == TAG_STARTUP) {
+    startupEvent_ = hw::NO_EVENT;
+    starting_ = false;
+    settle();
+    if (state_ == State::Run) scheduleTick();
+    return;
+  }
   eventId_ = hw::NO_EVENT;
   if (state_ != State::Run) return;
   if (!waitingNextFrame_) {
@@ -163,7 +196,7 @@ void SpeechLpc::finishStream() {
   bitsLeft_ = 0;
   waitingNextFrame_ = false;
   emitLevel(0);
-  if (variant_ == Variant::Yuxing) {
+  if (plainStream()) {
     // 没有确认字节：丢掉当前字节的剩余位，下一段紧接着开始。
     preloaded_ = 0;
     state_ = State::Preload;
@@ -174,10 +207,11 @@ void SpeechLpc::finishStream() {
 }
 
 void SpeechLpc::settle() {
+  if (starting_) return;
   for (;;) {
     switch (state_) {
       case State::Startup: {
-        if (variant_ == Variant::Yuxing) {
+        if (plainStream()) {
           // 没有命令字节：直接按 PE 码表读帧。
           useD6Tables_ = false;
           preloaded_ = 0;
