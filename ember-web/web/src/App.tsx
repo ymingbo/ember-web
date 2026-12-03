@@ -96,7 +96,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.0.9';
+const RELEASE_VERSION: string = '1.0.10';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -104,7 +104,7 @@ const RELEASE_VERSION: string = '1.0.9';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.65.9';
+export const WORK_VERSION: string = '2.70.1';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -160,9 +160,11 @@ export interface MachineEntry {
  * 再往 machines.json 里加一行就行，不用改这里、也不用重新构建前端。
  */
 const FALLBACK_ROMS: MachineEntry[] = [
-  { file: 'yuxing_v9.2-98.rom', label: '裕兴 V9.2 · 98型卡', group: '学习机', desc: '裕兴学习机' },
+  { file: 'yuxing_new1.nes', label: '裕兴 超级学习机 1 号', group: '学习机', desc: '裕兴 超级学习机 1 号' },
+  { file: 'yuxing_v9.2-f.rom', label: '裕兴 V9.2 · F型卡', group: '学习机', desc: '裕兴学习机' },
   { file: 'bbg98_bios.rom', label: '步步高 98 型', group: '学习机', desc: '步步高 98 型' },
   { file: 'bbg1_bios.rom', label: '步步高 软驱一号', group: '学习机', desc: '步步高 软驱一号（128K 版）' },
+  { file: 'suporv40.nes', label: '小霸王 电脑学习卡 V4.0', group: '学习机', desc: '小霸王 电脑学习卡 V4.0' },
   { file: 'sb97.rom', label: '小霸王 SB-97', group: '学习机', desc: '小霸王 SB-97' },
   { file: 'sb2000_bios.rom', label: '小霸王 SB-2000', group: '学习机', desc: '小霸王 SB-2000（512K 版）' },
   { file: 'pec9588.rom', label: '金字塔 PEC-9588', group: '学习机', desc: '金字塔 PEC-9588（PEC-586 / 686F 同机型）' },
@@ -278,7 +280,61 @@ export default function App() {
   /* 虚拟键盘开关：学习机从启动起随时可能要打字，等系统自动弹键盘
      不可能（画布不是可输入元素），所以做成和手柄一样的显式开关。 */
   const [showVirtualKeyboard, setShowVirtualKeyboard] = useState(false);
+
+  /* 系统输入法（软键盘）当前是否唤起。
+     为什么要和 showVirtualKeyboard 分开：后者管的是**这条按键栏要不要显示**，
+     前者管的是**系统输入法弹没弹**。两者本该独立 ——
+     用户嫌系统键盘挡住按键栏时会手动把它收起来，但按键栏还要留着用
+     （Esc、方向键、Ctrl 都在上面）。若合成一个状态，收起系统键盘就等于收起整条栏。
+     现在的规则：
+       · 开栏（顶栏 ⌨ 或侧栏复选框）→ 同时唤起系统输入法，用户此刻多半要打字
+       · 点栏上的功能键 → 收起系统输入法，但栏留着（用户在用功能键，不想被挡）
+       · 栏最右边那个 ⌨ 键 → 专门切换系统输入法，栏不动
+     分工的理由：顶栏/侧栏管「整条栏的开关」，栏内那个键管「系统键盘的弹出」。
+     两者混在一起会出「关不掉」—— 详见顶栏按钮 onClick 的注释。 */
+  const [imeOpen, setImeOpen] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+
+  /* 功能键（Esc/Tab/Ctrl/Alt）的发送节奏 —— 和 VirtualKeyboard 里 tapCode 一致：
+     按下 → 120ms → 松开。系统输入法根本不会派发这几个键，只能靠可点的按钮
+     直接调 sendKey，所以必须自己补「按下 + 松开」这一对。
+     按住不放的连发这里不做：学习机系统的这几个键没有连发语义，
+     真需要长按（如 Ctrl 配合别的键）后续再单独加。 */
+  const tapFuncKey = useCallback(
+    (code: string) => {
+      sendKey(code, true);
+      window.setTimeout(() => sendKey(code, false), 120);
+    },
+    [sendKey],
+  );
+
+  /* 修饰键（Ctrl/Alt）的「按住」状态。
+     为什么要单独处理：Ctrl+C 中断程序、Alt+键 输入特殊字符，这类组合键
+     必须**先按住修饰键、再按普通键**，点一下 Ctrl 就立刻松开的话组合永远
+     凑不成。手机上又没有「按住不放」的手感（软键盘的修饰键通常也不发），
+     所以做成开关：点一下锁定按住，再点一下松开，按钮高亮表示当前按住。
+
+     状态用 ref 而不是 state 也够，但界面要高亮反馈，还是走 state。
+     Esc/Tab/方向键不适用 —— 它们是瞬时动作键，保持按住只会让系统连续收键。 */
+  const [heldModifiers, setHeldModifiers] = useState<Record<string, boolean>>({});
+
+
+  const toggleModifier = useCallback(
+    (code: string) => {
+      setHeldModifiers((prev) => {
+        const next = { ...prev };
+        if (next[code]) {
+          sendKey(code, false);
+          delete next[code];
+        } else {
+          sendKey(code, true);
+          next[code] = true;
+        }
+        return next;
+      });
+    },
+    [sendKey],
+  );
 
   /* 是否需要虚拟键盘 —— 只看**真实的触屏能力**。
      桌面浏览器有实体键盘，顶栏那个「键盘」按钮纯属多余；
@@ -323,8 +379,8 @@ export default function App() {
     };
   }, []);
 
-  /* 虚拟键盘锚点的引用。打开开关时组件自己会 focus，
-     这里留着是为了将来需要外部唤起时可以直接调。 */
+  /* 虚拟键盘锚点的引用。目前用于栏内 ⌨ 键之外的外部调用
+     （如将来需要从别处唤起/收起系统键盘）。 */
   const vkbRef = useRef<VirtualKeyboardHandle | null>(null);
 
   /* 把底部栏栈的实测高度写进根节点 --stack-h。
@@ -570,6 +626,25 @@ export default function App() {
 
   const running = state.status === 'running' || state.status === 'paused';
 
+  /* 键盘栏一收起来（或关机），把还按着的修饰键全部松开。
+     否则 Ctrl/Alt 锁住的状态会留在核心那边：之后用触屏手柄、实体键盘
+     或方向键操作时，核心仍认为修饰键是按着的，所有输入都被当成组合键 ——
+     表现就是「突然所有键都不灵」或「按 A 出来别的字符」。
+     同理适用于切机型、复位、断电等任何让键盘栏消失的路径，
+     所以判据用「键盘栏是否还在」，而不是只在开关的 onClick 里补一次。 */
+  useEffect(() => {
+    if (showVirtualKeyboard && running) return;
+    setHeldModifiers((prev) => {
+      const held = Object.keys(prev);
+      if (held.length === 0) return prev;
+      held.forEach((code) => sendKey(code, false));
+      return {};
+    });
+    /* 顺带把系统输入法状态归零：关机/切机型之后，下次开栏必须重新唤起，
+       不能因为残留 true 而以为键盘已经弹着（实际系统早就收掉了）。 */
+    setImeOpen(false);
+  }, [showVirtualKeyboard, running, sendKey]);
+
   /* 开机按钮的颜色类，对应整台机器的四态：
        is-off     没加载 ROM / 加载中 —— 灰蓝，按不了
        is-ready   已加载未开机         —— 蓝，可以开机
@@ -649,9 +724,23 @@ export default function App() {
               type="button"
               className={`topbar-kb ${showVirtualKeyboard ? 'on' : ''}`}
               title={showVirtualKeyboard ? '收起键盘' : '展开键盘'}
-              onClick={() => setShowVirtualKeyboard((v) => !v)}
+              onClick={() => {
+                /* 顶栏这个按钮只管**整条按键栏的开关**，纯取反。
+                   不要在这里兼职切换系统输入法 —— 那样会出现「关不掉」：
+                   栏开着且输入法弹着时点一下只收了输入法，栏还在；再点又把输入法叫回来，
+                   用户就永远关不掉这条栏。
+                   系统输入法的调出/收起交给按键栏最右边那个 ⌨ 键，
+                   那里离手指近、且不承担「整栏开关」的职责，两者各管一件事。 */
+                const next = !showVirtualKeyboard;
+                setShowVirtualKeyboard(next);
+                /* 开栏时顺手唤起输入法（用户此刻多半要打字）；
+                   关栏时一并归零，避免下次开栏残留「以为已经唤起」的错状态。 */
+                setImeOpen(next);
+              }}
             >
-              <span className="lbl-full">{showVirtualKeyboard ? '⌨ 收起' : '⌨ 键盘'}</span>
+              <span className="lbl-full">
+                {showVirtualKeyboard ? '⌨ 收起' : '⌨ 键盘'}
+              </span>
               <span className="lbl-icon" aria-hidden="true">
                 ⌨
               </span>
@@ -980,6 +1069,9 @@ export default function App() {
                   checked={showVirtualKeyboard}
                   onChange={(e) => {
                     setShowVirtualKeyboard(e.target.checked);
+                    /* 勾上就唤起系统输入法（用户此刻是要打字）；取消勾选时栏都没了，
+                       输入法状态一并归零，避免下次开栏时残留「以为已经唤起」的错状态。 */
+                    setImeOpen(e.target.checked);
                     /* 和手柄一致：打开时收起面板，否则键盘被抽屉挡住 */
                     if (e.target.checked) setDrawerOpen(false);
                   }}
@@ -1030,6 +1122,99 @@ export default function App() {
         </div>
 
 
+        {/* 功能键栏：Esc / Tab / Ctrl / Alt。
+            为什么必须单独做一排按钮：虚拟键盘是「隐藏 textarea + 系统输入法」，
+            系统输入法只派发它认识的键（Enter/Backspace/方向键），
+            Escape、Tab、Ctrl、Alt 这些**根本不发 keydown**，所以软键盘里
+            永远按不到 —— 学习机系统里退出、取消、Ctrl+C 中断程序全要用。
+            这里直接调 sendKey 走核心的真实键位表，绕开输入法。
+
+            只在虚拟键盘开关打开时出现：Esc 主要服务于打字场景，
+            那时开关本来就是开的；关着的时候不占画面高度。 */}
+        {showVirtualKeyboard && running && (
+          <div className="func-keybar">
+            {[
+              ['Escape', 'Esc', false],
+              ['Tab', 'Tab', false],
+              ['ControlLeft', 'Ctrl', true],
+              ['AltLeft', 'Alt', true],
+              ['ArrowLeft', '←', false],
+              ['ArrowUp', '↑', false],
+              ['ArrowDown', '↓', false],
+              ['ArrowRight', '→', false],
+              ['Enter', '⏎', false],
+            ].map(([code, label, isModifier]) => {
+              /* 修饰键走「按住/松开」开关，其余是瞬时按键 */
+              const held = isModifier && heldModifiers[code as string];
+              return (
+                <button
+                  key={code as string}
+                  type="button"
+                  aria-pressed={isModifier ? !!held : undefined}
+                  className={
+                    'func-key' +
+                    /* 方向键和回车都是符号型标签（←⏎），字号要放大一档才看得清 */
+                    (/^(Arrow|Enter)/.test(String(code)) ? ' func-key-arrow' : '') +
+                    (held ? ' func-key-held' : '')
+                  }
+                  /* 阻止按下时页面被拖动/选中，真机上 pointer 事件更可靠 */
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    /* 点功能键 = 「我现在要用功能键，别让系统键盘挡着」。
+                       所以先收起系统输入法（imeOpen=false 触发 VirtualKeyboard 里的 blur），
+                       按键栏本身留着不动。
+                       不这么做的话：用户手动收起系统键盘后 textarea 仍是 activeElement，
+                       点这里浏览器会把点击算成对输入框的继续交互，系统键盘又弹回来盖住这排键。 */
+                    setImeOpen(false);
+                    isModifier ? toggleModifier(code as string) : tapFuncKey(code as string);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+            {/* 键盘展开开关：放在方向键之后，作为这一排的最后一个键。
+                为什么在这一排而不只在顶栏：用户手指已经在这一排上了，
+                要打字时往上跑到顶栏找 ⌨ 不顺；就地放一个能直接调出/收起系统键盘。
+                它不发送任何按键，只切换 imeOpen —— 所以不放进上面的键位表里，
+                免得那张表混进「不是按键」的项。 */}
+            <button
+              type="button"
+              aria-label={imeOpen ? '收起系统键盘' : '调出系统键盘'}
+              title={imeOpen ? '收起系统键盘' : '调出系统键盘'}
+              /* 不随状态换色：系统键盘一弹出来就把它自己盖住了，
+                 变色用户根本看不到，还平白多一种视觉状态。
+                 开/关只体现在 aria 与 title 上。 */
+              className="func-key func-key-ime"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => setImeOpen((v) => !v)}
+            >
+              {/* 键盘 + 向上的箭头 = 「把键盘顶上来」。
+                  箭头用 SVG 而不是文字符号：⌨ 之类的 emoji 在各家系统上
+                  渲染差异极大（有的彩色有的单色、大小不一），
+                  叠一个箭头更没法保证对齐。 */}
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M8 1.2 L11.4 4.6 M8 1.2 L4.6 4.6 M8 1.2 V7.4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect
+                  x="1.4" y="8.6" width="13.2" height="6.2" rx="1.3"
+                  fill="none" stroke="currentColor" strokeWidth="1.4"
+                />
+                <path
+                  d="M4 11.2 H5.2 M7.4 11.2 H8.6 M10.8 11.2 H12"
+                  stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          </div>
+        )}
+
         <footer className="bottombar">
           {state.isLearningMachine ? (
             <span>学习机键盘直通 · 方向键/Z/X/Enter 同时映射手柄</span>
@@ -1059,7 +1244,7 @@ export default function App() {
           打出来的字符翻译成 KeyboardEvent.code 送进模拟器。 */}
       <VirtualKeyboard
         ref={vkbRef}
-        enabled={showVirtualKeyboard && running}
+        enabled={imeOpen && showVirtualKeyboard && running}
         onSendKey={sendKey}
         hasKeyboard={state.isLearningMachine}
       />

@@ -1340,6 +1340,97 @@ input[type='range'] {
   flex-direction: column;
 }
 
+/* ---- 功能键栏（Esc / Tab / Ctrl / Alt）----
+   虚拟键盘开关打开时才渲染。系统输入法不派发这几个键，
+   所以单独给一排实体按钮直接走 sendKey。
+
+   放在 .touch-bar 和 .bottombar 之间：手柄收起来时它仍在原位，
+   不跟着手柄的开合动画跑；又在底栏之上，拇指够得着。 */
+.func-keybar {
+  flex: 0 0 auto;
+  display: flex;
+  /* 9 个键排一行（功能键 4 + 方向键 4 + 键盘开关 1）：
+     gap 收到 4px、左右 padding 8px，390px 视口下每个约 38px 宽、36px 高，够点。
+     用户明确要求「8个键不挤，刚好合适，不要两行」，加键盘开关后仍保持单行。 */
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+  /* 和 .touch-bar(25) / .bottombar(30) 同一套处理：
+     压在抽屉（z-index:20）之上。面板收起时向下滑，必然经过这一行，
+     面板是半透明毛玻璃，滑过去会把按钮糊成一片 —— 用户看到的就是
+     「面板从这排按钮中间穿过去」。
+     抬高这一栏的层级后，面板从它**后面**滑过，按钮始终清晰。
+     这是本项目已有的既定做法，跟着这两条栏保持一致即可。
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。 */
+  position: relative;
+  z-index: 28;
+}
+
+.func-key {
+  flex: 1 1 0;
+  /* 36px 高：低于这个数在手机上点不准，高于会明显压缩画面区 */
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-bright);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  /* 去掉移动端点击高亮和长按菜单，连按时不闪白块 */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.func-key:active {
+  background: var(--bg-surface-acc);
+  transform: scale(0.97);
+}
+
+/* 方向键与回车：符号本身比字母小，放大一档才看得清 */
+.func-key-arrow {
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* 修饰键按住态（Ctrl/Alt）：用主题强调色填充，一眼看出当前是锁住状态，
+   再点一下就松开。不加过渡 —— 状态切换要即时，慢了会怀疑没点上。
+   末尾那个键盘开关（⌨）亮起时也复用这个类，表示系统键盘当前是弹着的。 */
+.func-key-held {
+  background: var(--accent);
+  border-color: var(--accent-strong);
+  color: var(--white);
+  /* 虚线/透明是「未开」的形态，亮起时必须回到实线实心，
+     否则边框样式仍是 dashed，开着也像没开。 */
+  border-style: solid;
+}
+
+/* 键盘开关键（最后一个）：**比其余按键窄**，且不随状态变色。
+   为什么窄：它是开关不是按键，占同样的宽度会让人误以为按了会输入字符；
+   窄一档 + 描边式图标，一眼看出是「把键盘顶上来」的动作。
+   为什么不变色：系统键盘一弹出来就把它自己盖住了，变色用户根本看不见，
+   只是平白多一种视觉状态。开/关只体现在 title 与 aria 上。 */
+.func-key-ime {
+  /* 其余按键是 flex: 1 1 0 均分，这里给固定窄宽、不参与均分 */
+  flex: 0 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+}
+
 /* ---- 顶栏虚拟键盘开关 ----
    和「关于」按钮同一套外观；打开时高亮，一眼看出当前状态。 */
 .topbar-kb {
@@ -1775,6 +1866,10 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     /* --touchbar-h 由 :root:has(.touch-bar) 一处统一设，见文件末尾。 */
     z-index: 20;
     pointer-events: none;
+    /* **不要在这里加 overflow: hidden**。
+       抽屉只设了 bottom、高度由内容撑开，而 .sidebar 是 position:absolute、
+       不参与抽屉的尺寸计算 —— 抽屉实际只有把手那 24px 高。
+       裁一次等于把展开的面板整块裁掉，表现就是「点把手面板不弹出来」。 */
   }
 
   /* 面板是绝对定位层，叠在把手之上，收起时整体滑到容器下方之外。

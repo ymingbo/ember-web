@@ -1,7 +1,13 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 
 interface VirtualKeyboardProps {
-  /** 键盘是否启用（由侧栏开关控制） */
+  /**
+   * 是否**唤起系统输入法**。
+   *
+   * 注意它不等于「按键栏是否显示」—— 按键栏要不要显示由外层的
+   * showVirtualKeyboard 决定。两者分开是为了支持「栏留着、系统键盘收起」：
+   * 用户手动收起系统键盘后仍要用 Esc/方向键，此时不能连带把栏关掉。
+   */
   enabled: boolean;
   /** 发给模拟器的按键回调，参数为 KeyboardEvent.code */
   onSendKey: (code: string, down: boolean) => boolean;
@@ -13,6 +19,16 @@ interface VirtualKeyboardProps {
 export interface VirtualKeyboardHandle {
   /** 聚焦隐藏输入框，唤起系统输入法 */
   focus: () => void;
+  /**
+   * 让隐藏输入框失焦 —— 系统键盘随之收起，并且**保持收起**。
+   *
+   * 为什么需要：用户嫌系统键盘挡住功能键栏、手动把它收起来之后，
+   * textarea 仍然是 document.activeElement（系统键盘收起**不会**让元素失焦）。
+   * 此时去点功能键栏的任何按钮，浏览器把这算成「对当前聚焦输入框的继续交互」，
+   * 系统键盘就又弹回来 —— 表现就是「一点这排键，键盘就弹出来挡着」。
+   * 点之前先 blur，焦点彻底离开输入框，键盘才不会反复弹出。
+   */
+  blur: () => void;
 }
 
 /**
@@ -79,6 +95,11 @@ export const VirtualKeyboard = forwardRef<VirtualKeyboardHandle, VirtualKeyboard
             el.focus();
           }
           resetScroll();
+        },
+        blur: () => {
+          const el = inputRef.current;
+          if (!el) return;
+          el.blur();
         },
       }),
       [resetScroll],
@@ -346,8 +367,14 @@ export const VirtualKeyboard = forwardRef<VirtualKeyboardHandle, VirtualKeyboard
        触发渲染，紧接着的 effect 仍算在手势链上；个别浏览器（iOS Safari）
        会拒绝，所以按键条上保留「调出键盘」按钮手动点一次。 */
     useEffect(() => {
-      if (!enabled) return;
       const el = inputRef.current;
+      if (!enabled) {
+        /* 关掉唤起时把焦点让出去 —— 只靠调用方 blur 不够可靠：
+           切机型、复位、关机等路径都会走到这里，焦点必须彻底离开输入框，
+           否则用户下次点画面任何地方，系统键盘都可能被浏览器"续上"重新弹出。 */
+        el?.blur();
+        return;
+      }
       if (!el) return;
       el.value = '\u200b'.repeat(20);
       el.setSelectionRange(10, 10);
