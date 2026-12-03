@@ -1,14 +1,13 @@
 [
   {
-    "file": "yuxing_v9.2-98.rom",
-    "machine": "yuxing",
-    "label": "裕兴 V9.2 · 98型卡",
+    "file": "yuxing_new1.nes",
+    "label": "裕兴 超级学习机 1 号",
     "group": "裕兴"
   },
   {
     "file": "yuxing_v9.2-f.rom",
     "machine": "yuxing",
-    "label": "裕兴 V9.2 · F 型卡",
+    "label": "裕兴 V9.2 · F型卡",
     "group": "裕兴"
   },
   {
@@ -21,12 +20,6 @@
     "file": "yuxing_v8.3-d.rom",
     "machine": "yuxing",
     "label": "裕兴 V8.3 · D 型卡",
-    "group": "裕兴"
-  },
-  {
-    "file": "yuxing_v8.2-d.rom",
-    "machine": "yuxing",
-    "label": "裕兴 V8.2 · D 型卡",
     "group": "裕兴"
   },
   {
@@ -46,6 +39,11 @@
     "machine": "bbg1",
     "label": "步步高 软驱一号",
     "group": "步步高"
+  },
+  {
+    "file": "suporv40.nes",
+    "label": "小霸王 电脑学习卡 V4.0",
+    "group": "小霸王"
   },
   {
     "file": "sb97.rom",
