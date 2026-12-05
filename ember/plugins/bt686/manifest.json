@@ -1,0 +1,76 @@
+{
+  "id": "bt686",
+  "name": "八通 BT-686 学习机",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "八通 BT-686 学习机（mapper 169，新旧主板的三个 BIOS）：前 512K 是内置 ROM，其后是系统卡；$4100-$41FF 设锁存器，选内置 ROM、系统卡或 128K RAM 卡并管镜像与分带；$4500 选 32K 页；$4200-$43FF 软驱，$4600 语音，$4700 逐位送打印字节。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 169, "crc32Prg": "B4300B49" },
+    { "mapper": 169, "crc32Prg": "09F6C5CD" },
+    { "mapper": 169, "crc32Prg": "E451E5A7" }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy", "frameLines": 313 },
+    "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "bt686" } }, { "id": "printer-ready", "device": "printer-status-line", "options": { "port": 2, "bit": 0, "signal": "busyN" } }],
+    "bus": [
+      {
+        "id": "fdc",
+        "device": "fdc-upd765",
+        "range": "$4200-$43FF",
+        "map": [
+          { "address": "$4200", "write": "r7" },
+          { "address": "$4201", "write": "r2" },
+          { "address": "$4205", "write": "r5" },
+          { "address": "$4300", "read": "r0" },
+          { "address": "$4301", "read": "r1" },
+          { "address": "$4302", "read": "r2" },
+          { "address": "$4303", "read": "r3" },
+          { "address": "$4304", "read": "r4" },
+          { "address": "$4305", "read": "r5" },
+          { "address": "$4306", "read": "r6" },
+          { "address": "$4307", "read": "r7" }
+        ]
+      },
+      { "id": "speech", "device": "speech-lpc", "options": { "variant": "yuxing" } },
+      { "id": "printer", "device": "printer-parallel" }
+    ]
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "ram", "kind": "ram", "size": 131072 },
+    { "id": "chr-ram", "kind": "ram", "size": 32768 },
+    { "id": "prg-ram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "prg-8000", "bus": "cpu", "range": "$8000-$BFFF", "storage": ["prg", "ram"], "size": 16384, "initial": 0, "access": "r" },
+    { "id": "prg-c000", "bus": "cpu", "range": "$C000-$FFFF", "storage": ["prg", "ram"], "size": 16384, "initial": 1, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$0FFF", "storage": "chr-ram", "size": 4096, "initial": 0, "access": "rw" },
+    { "id": "chr-1000", "bus": "ppu", "range": "$1000-$1FFF", "storage": "chr-ram", "size": 4096, "initial": 1, "access": "rw" },
+    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$4100-$41FF", "read": true, "write": true },
+    { "bus": "cpu", "range": "$4500", "write": true },
+    { "bus": "cpu", "range": "$4600", "read": true, "write": true },
+    { "bus": "cpu", "range": "$8000-$FFFF", "write": true },
+    { "bus": "cpu", "range": "$4700", "write": true }
+  ],
+  "state": [
+    { "name": "latches", "bits": 8, "description": "锁存器 0-7（$4100-$410F 与其重复处）" },
+    { "name": "latches2", "bits": 8, "description": "锁存器 8-15（$4110-$411F 与其重复处）" },
+    { "name": "page", "bits": 8, "description": "$4500：32K 页号" },
+    { "name": "ramActive", "bits": 1, "description": "$8000-$FFFF 现在是不是 RAM 卡" },
+    { "name": "ramLow", "bits": 17, "description": "RAM 卡里 $8000-$BFFF 对应的字节偏移" },
+    { "name": "ramHigh", "bits": 17, "description": "RAM 卡里 $C000-$FFFF 对应的字节偏移" },
+    { "name": "printShift", "bits": 8, "description": "$4700：逐位移进来的打印字节（每次写入值的位 7 移进最低位）" },
+    { "name": "speechFormat", "bits": 2, "description": "语音送法：0 还没决定，1 半字节，2 整字节" },
+    { "name": "speechInHeader", "bits": 1, "description": "整字节送法：还在跳过文件头（没有见到 $FC）" },
+    { "name": "speechStops", "bits": 3, "description": "整字节送法：连续收到的 $FF 个数" }
+  ],
+  "circuits": [
+    { "id": "band", "type": "nametable-band", "wire": { "chr": ["chr-1000"] } }
+  ],
+  "nametable": "vertical"
+}

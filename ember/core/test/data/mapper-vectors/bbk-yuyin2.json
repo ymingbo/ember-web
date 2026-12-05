@@ -1,0 +1,49 @@
+{
+  "plugin": "bbk-yuyin2",
+  "image": {
+    "mapper": 171,
+    "variant": 2,
+    "prgKiB": 1536
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$E000", "storage": "prg", "offset": 1040384 }
+      ]
+    },
+    {
+      "write": "$5000",
+      "value": 5
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 40960 }
+      ]
+    },
+    {
+      "write": "$5002",
+      "value": "0xC1"
+    },
+    {
+      "expectMap": [
+        { "address": "$C000", "storage": "prg", "offset": 1056768 }
+      ]
+    },
+    {
+      "write": "$5027",
+      "value": 2,
+      "expectNametable": [
+        { "address": "$2800", "a10": true },
+        { "address": "$2400", "a10": false }
+      ]
+    },
+    {
+      "write": "$5027",
+      "value": 0,
+      "expectNametable": [
+        { "address": "$2400", "a10": true },
+        { "address": "$2800", "a10": false }
+      ]
+    }
+  ]
+}

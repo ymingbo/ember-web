@@ -28,10 +28,12 @@
 #include <utility>
 #include <vector>
 
+#include "bootstrap/hardware/fdc-unit.hpp"
+#include "bootstrap/hardware/mouse-motion.hpp"
 #include "bootstrap/machines/bung/bung-board.hpp"
-#include "bootstrap/machines/common/cpu-debug-kit.hpp"
+#include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "bootstrap/machines/common/pad-apu-port.hpp"
-#include "bootstrap/machines/common/voice-mixer.hpp"
+#include "bootstrap/hardware/speech-unit.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/machine.hpp"
@@ -40,7 +42,6 @@
 #include "logic/hardware/cartridge-slot/standard-cartridge-slot.hpp"
 #include "logic/hardware/cpu-6502/cpu-6502.hpp"
 #include "logic/hardware/dma-2a03/dma-2a03.hpp"
-#include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
 #include "logic/hardware/floppy-drive/standard-floppy-drive.hpp"
 #include "logic/hardware/joypad/joypad.hpp"
 #include "logic/hardware/keyboard-bung/keyboard-bung.hpp"
@@ -52,6 +53,7 @@
 #include "logic/hardware/mouse-bung/mouse-bung.hpp"
 #include "logic/hardware/pad-2a03/pad-2a03.hpp"
 #include "logic/hardware/ppu-2c02/ppu-2c02.hpp"
+#include "logic/hardware/printer-escp/printer-escp.hpp"
 #include "logic/hardware/ram/ram-block.hpp"
 #include "logic/hardware/scheduler/master-scheduler.hpp"
 #include "logic/hardware/speech-lpc/speech-lpc.hpp"
@@ -73,20 +75,17 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   static constexpr int VBLANK_LINE = 291;
   static constexpr int NTSC_SCANLINES_PER_FRAME = 262;
   static constexpr int NTSC_VBLANK_LINE = 241;
-  /** 软驱控制器状态机每一步的主时钟周期数（约 2.4 微秒）。 */
-  static constexpr contracts::hardware::MasterTime FDC_STEP_TICKS = 64;
-  /** 软驱控制器轮询一个驱动器占的步数（约 220 微秒）。 */
-  static constexpr unsigned FDC_POLL_STEPS = 91;
 
   /**
-   * @param bios BIOS ROM 的内容，大小必须是 32KB（不含 iNES 文件头）。
+   * @param bios BIOS ROM 的内容，大小必须是 32KB（邦谷博士 PC Jr.）或 128KB（KW2000、KW3000），不含 iNES 文件头。
    * @param floppyActivity 软驱马达开关变化时通知它，必须活到主机销毁；为空时不通知。
    * @param floppyDrive 软驱 A：独立于主机的设备，由外面创建并在多台主机之间共用，
    *   主机创建时接入、销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
+   * @param printerOutput 打印机输出的页交给它，必须活到主机销毁；为空时并口不接打印机。
    * @throws shared::CoreError hardware.invalidArgument：BIOS 大小不对。
    */
   explicit BungMachine(std::vector<std::uint8_t> bios, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr);
+                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr);
   ~BungMachine() override;
 
   BungMachine(const BungMachine&) = delete;
@@ -100,7 +99,7 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return ppu_.frame(); }
   [[nodiscard]] double framesPerSecond() const override {
-    return (ntsc_ ? NTSC_MASTER_CLOCK_HZ : MASTER_CLOCK_HZ) / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * (ntsc_ ? NTSC_SCANLINES_PER_FRAME : SCANLINES_PER_FRAME));
+    return (ntsc_ ? NTSC_MASTER_CLOCK_HZ : MASTER_CLOCK_HZ) / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * (ntsc_ ? NTSC_SCANLINES_PER_FRAME : dendyScanlines()));
   }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
@@ -118,8 +117,9 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   contracts::hardware::MachineDebugger* debugger() override { return this; }
   [[nodiscard]] unsigned floppyDriveCount() const override { return 1; }
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
+  contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
 
-  // 测试与调试用
+  /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
   [[nodiscard]] const logic::hardware::Ppu2c02& ppu() const { return ppu_; }
   [[nodiscard]] logic::hardware::Apu2a03& apu() { return apu_; }
@@ -127,10 +127,10 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   [[nodiscard]] const BungBoard& board() const { return board_; }
   [[nodiscard]] logic::hardware::KeyboardBung& keyboard() { return keyboard_; }
   [[nodiscard]] logic::hardware::MouseBung& mouse() { return mouse_; }
-  [[nodiscard]] logic::hardware::SpeechLpc& speech() { return speech_; }
+  [[nodiscard]] logic::hardware::SpeechLpc& speech() { return speech_.chip(); }
   /** 现在是不是 NTSC 制式。 */
   [[nodiscard]] bool ntsc() const { return ntsc_; }
-  [[nodiscard]] logic::hardware::FdcUpd765& fdc() { return fdc_; }
+  [[nodiscard]] logic::hardware::FdcUpd765& fdc() { return fdc_.controller(); }
   /** 2K 内部 RAM。 */
   [[nodiscard]] const contracts::hardware::StorageRegion& internalRam() const { return ram_; }
   /** 不经 CPU 读 CPU 总线，读不改变状态。 */
@@ -143,7 +143,7 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
     void raise(std::uint8_t /*sourceMask*/) override {}
   };
 
-  // MachineDebugger
+  /* MachineDebugger */
   [[nodiscard]] std::vector<contracts::hardware::MemorySpace> memorySpaces() const override;
   void readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) override;
   void writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) override;
@@ -181,6 +181,9 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   void applyMouse(const contracts::hardware::MouseInput& mouse);
   /** 把制式换成 NTSC（true）或 Dendy（false）：PPU 的帧长下一帧生效，APU 的 CPU 频率马上改。 */
   void setVideoMode(bool ntsc);
+  /** Dendy 制式每帧的行数与 vblank 起始行：KW2000、KW3000 是 310 行、第 289 行。 */
+  [[nodiscard]] int dendyScanlines() const { return board_.bios() == BungBoard::Bios::Standard ? SCANLINES_PER_FRAME : BungBoard::KW_LINES_PER_FRAME; }
+  [[nodiscard]] int dendyVblankLine() const { return board_.bios() == BungBoard::Bios::Standard ? VBLANK_LINE : BungBoard::KW_VBLANK_LINE; }
 
   logic::hardware::MasterScheduler scheduler_;
   logic::hardware::WiredOrIrqLine irq_;
@@ -205,24 +208,24 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   logic::hardware::MouseBung mouse_;
   IgnoredInterrupts ignoredInterrupts_;
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppy_;
-  logic::hardware::FdcUpd765 fdc_;
-  logic::hardware::SpeechLpc speech_;
-  VoiceMixer voiceMixer_;
+  hardware::FdcUnit fdc_;
+  hardware::SpeechUnit speech_;
   /** 软盘游戏里模拟的三个 mapper 芯片。 */
   logic::hardware::mapper_chips::Mmc1 mmc1_;
   logic::hardware::mapper_chips::Mmc2 mmc2_;
   logic::hardware::mapper_chips::Mmc3 mmc3_;
+  /** 并口打印机（有输出口时才有），必须在主板之前创建。 */
+  std::unique_ptr<logic::hardware::PrinterEscp> printer_;
   BungBoard board_;
   logic::hardware::Cpu6502 cpu_;
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
-  /** 鼠标位移里还没有凑够 1 个单位的小数部分。 */
-  double mouseRemainderX_{0};
-  double mouseRemainderY_{0};
+  /** 鼠标事件到整数位移的换算（留着凑不够 1 个单位的小数）。 */
+  hardware::MouseMotion mouseMotion_;
   /** 现在是不是 NTSC 制式（软盘游戏开始运行后；复位回到 Dendy）。 */
   bool ntsc_{false};
   bool poweredOn_{false};
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

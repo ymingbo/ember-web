@@ -52,6 +52,9 @@ class MouseYuxing final {
    *
    * 与 move() 二选一：绝对坐标模式下每帧由 syncFrame() 自己算位移，
    * 快速甩动不会因单帧位移超限而丢掉未走完的部分。
+   *
+   * 【Web 移植补丁】上游只有纯位移的 move()，桌面版没有绝对坐标模式；
+   * Web 版的普通（未捕获）鼠标只能给页面坐标，必须自己换算成位移流。
    */
   void setPointer(int absX, int absY, std::uint8_t buttons);
 
@@ -92,7 +95,7 @@ class MouseYuxing final {
   /** 最近一次事件里按住的按键。 */
   std::uint8_t buttons_{0};
 
-  /* ---- 绝对坐标模式：虚拟指针向目标逼近 ---- */
+  /* ---- 绝对坐标模式：虚拟指针向目标逼近（Web 移植补丁） ---- */
   /** 页面送来的目标位置（ROM 坐标系）。 */
   int targetX_{0};
   int targetY_{0};

@@ -5,7 +5,8 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-15
- * 备注：文件先写成临时文件再改名；同名文件已存在时在文件名后加 -2、-3……（同一秒输出多页）。
+ * 备注：文件先写成临时文件再改名；新的一页遇到同名文件时在文件名后加 -2、
+ *       -3……（同一秒输出多页），同一页再次输出时替换原文件。
  * ------------------------------------------------------------------------
  */
 
@@ -22,6 +23,7 @@ namespace ember::infra::media {
 class PngPrinterPageStore final : public contracts::media::PrinterPageStore {
  public:
   std::string save(const std::string& directory, const std::string& baseName, const contracts::hardware::PrintedPage& page) override;
+  void replace(const std::string& directory, const std::string& fileName, const contracts::hardware::PrintedPage& page) override;
 
   /** 把一页编码成 PNG（1 位灰度，0 为黑）；页上的 1 表示黑点。 */
   [[nodiscard]] static std::vector<std::uint8_t> encode(const contracts::hardware::PrintedPage& page);

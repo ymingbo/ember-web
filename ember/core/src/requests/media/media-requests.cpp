@@ -5,6 +5,7 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-15
+ * 备注：无
  * ------------------------------------------------------------------------
  */
 
@@ -42,6 +43,12 @@ void addMediaRequests(platform::RequestRouter& router, std::shared_ptr<contract:
     static_cast<void>(contract::parseMediaPrinterFlushParams(params, "params"));
     return nlohmann::json(service->printerFlush());
   });
+  router.add("media", contract::MEDIA_PRINTER_SET_MODEL_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->printerSetModel(contract::parseMediaPrinterSetModelParams(params, "params")));
+  });
+  router.add("media", contract::MEDIA_PRINTER_SET_PAPER_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->printerSetPaper(contract::parseMediaPrinterSetPaperParams(params, "params")));
+  });
   router.add("media", contract::MEDIA_TAPE_LOAD_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->tapeLoad(contract::parseMediaTapeLoadParams(params, "params")));
   });
@@ -73,4 +80,4 @@ void addMediaRequests(platform::RequestRouter& router, std::shared_ptr<contract:
   });
 }
 
-}  // namespace ember::requests::media
+}  /* namespace ember::requests::media */

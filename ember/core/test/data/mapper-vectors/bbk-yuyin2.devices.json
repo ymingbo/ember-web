@@ -1,0 +1,17 @@
+{
+  "plugin": "bbk-yuyin2",
+  "image": {
+    "mapper": 171,
+    "variant": 2,
+    "crc32Prg": "0C17E09F",
+    "prgKiB": 1536
+  },
+  "steps": [
+    { "write": "$480F", "value": "$41", "expectDeviceWrites": { "printer": [["data", "$41"]] } },
+    { "write": "$5007", "value": "$12", "expectDeviceWrites": { "speech": [["data", "$12"]] } },
+    { "write": "$5027", "value": 1, "expectDeviceWrites": { "speech": [["reset", 0]] } },
+    { "write": "$5027", "value": 1, "expectDeviceWrites": { "speech": [] } },
+    { "write": "$5027", "value": 0 },
+    { "write": "$5027", "value": 1, "expectDeviceWrites": { "speech": [["reset", 0]] } }
+  ]
+}

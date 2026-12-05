@@ -1,0 +1,66 @@
+{
+  "plugin": "bt686",
+  "image": {
+    "mapper": 169,
+    "crc32Prg": "09F6C5CD",
+    "prgKiB": 1024
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 0 },
+        { "address": "$C000", "storage": "prg", "offset": 16384 }
+      ]
+    },
+    {
+      "write": "$4103",
+      "value": 0
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 524288 },
+        { "address": "$C000", "storage": "prg", "offset": 540672 }
+      ]
+    },
+    {
+      "write": "$4500",
+      "value": 1
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 557056 }
+      ]
+    },
+    {
+      "write": "$4102",
+      "value": 0
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 32768 }
+      ]
+    },
+    {
+      "write": "$4107",
+      "value": 0,
+      "expectNametable": [
+        { "address": "$2800", "a10": true },
+        { "address": "$2400", "a10": false }
+      ]
+    },
+    { "write": "$4600", "value": "$C5" },
+    { "write": "$4600", "value": "$C3", "expectDeviceWrites": { "speech": [["nibble", 5], ["nibble", 3]] } },
+    { "write": "$4600", "value": 0, "expectDeviceWrites": { "speech": [["reset", 0]] } },
+    { "deviceValues": { "speech": { "ready": 1 } }, "read": "$4600", "expect": "$80" },
+    { "write": "$4700", "value": "$80" },
+    { "write": "$4700", "value": 0 },
+    { "write": "$4700", "value": "$80" },
+    { "write": "$4700", "value": 0 },
+    { "write": "$4700", "value": 0 },
+    { "write": "$4700", "value": "$80" },
+    { "write": "$4700", "value": 0 },
+    { "write": "$4700", "value": "$80" },
+    { "write": "$410F", "value": 0, "expectDeviceWrites": { "printer": [] } },
+    { "write": "$410E", "value": 0, "expectDeviceWrites": { "printer": [["data", "$A5"]] } }
+  ]
+}

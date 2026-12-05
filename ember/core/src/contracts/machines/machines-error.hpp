@@ -27,8 +27,10 @@ inline constexpr std::string_view ERROR_FILE_NOT_FOUND = "machines.fileNotFound"
 inline constexpr std::string_view ERROR_FILE_UNREADABLE = "machines.fileUnreadable";
 /** ROM 文件的格式或大小不符合这个机型。 */
 inline constexpr std::string_view ERROR_ROM_INVALID = "machines.romInvalid";
-/** 无法读写、删除 ROM 目录里的文件。 */
+/** 无法读写 ROM 目录里的文件与选择记录。 */
 inline constexpr std::string_view ERROR_ROM_ACCESS_FAILED = "machines.romAccessFailed";
+/** 这个机型的 ROM 目录里没有这个文件。 */
+inline constexpr std::string_view ERROR_ROM_FILE_NOT_FOUND = "machines.romFileNotFound";
 /** 这个机型开机必须有卡带（fc），改用 cartridges.load。 */
 inline constexpr std::string_view ERROR_CARTRIDGE_REQUIRED = "machines.cartridgeRequired";
 /** 这个机型还没有添加 ROM。 */

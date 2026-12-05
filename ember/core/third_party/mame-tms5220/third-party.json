@@ -1,0 +1,16 @@
+{
+  "name": "MAME TMS5220",
+  "version": "master（2026-12）",
+  "authors": [
+    "Frank Palazzolo",
+    "Aaron Giles",
+    "Jonathan Gevaryahu",
+    "Raphael Nabet",
+    "Couriersud",
+    "Michael Zapf"
+  ],
+  "license": "BSD-3-Clause",
+  "licenseFile": "LICENSE",
+  "homepage": "https://github.com/mamedev/mame/blob/master/src/devices/sound/tms5220.cpp",
+  "usage": "语音芯片灵童变体的合成器（core/src/logic/hardware/speech-lpc/tms-synth.*）依照该文件的 TMS5220 模型重新编写：插值周期与右移量、插值抑制条件、啁啾表、13 位伪随机数、格型滤波器的乘法与回绕、输出限幅；本目录只放许可全文，不含该项目的源码"
+}

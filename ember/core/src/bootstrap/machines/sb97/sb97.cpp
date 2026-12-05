@@ -5,7 +5,8 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-17
- * 备注：CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、$2000-$3FFF PPU、$4000-$4013 与 $4015 APU、$4014 精灵 DMA、$4016-$4017 手柄 1 与键盘（写 $4017 转给 APU 的帧计数器）、
+ * 备注：CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、$2000-$3FFF PPU、$4000-$4013 与 $4015 APU、
+ *       $4014 精灵 DMA、$4016-$4017 手柄 1 与键盘（写 $4017 转给 APU 的帧计数器）、
  *       $4020-$FFFF 主板（存储与整机寄存器，见 sb97-board.hpp）；$4018-$401F 无设备（开放总线）；
  *       PPU 总线：$0000-$3EFF 由主板译码（字符 RAM 与名称表显存），调色板在 PPU 内。
  * ------------------------------------------------------------------------
@@ -35,12 +36,14 @@ constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 constexpr std::size_t PPU_SPACE_SIZE = 0x4000;
 constexpr std::size_t OAM_SIZE = 256;
 constexpr std::size_t PALETTE_SIZE = 32;
-/** 软驱控制器请求中断时用的来源位（汇集器只用它触发 IRQ 线的刷新，不区分来源）。 */
-constexpr std::uint8_t FDC_INTERRUPT_SOURCE = 0x08;
-/** $4016 读出的位：手柄口 1 的数据线在位 0。 */
+/**
+ * 输入口的接线：$4016 只接手柄口 1 的数据线（位 0），其余位是开放总线；
+ * $4017 不接手柄，整个字节都驱动，不由键盘驱动的位（位 0 与位 5-7）总是 1。
+ */
 constexpr std::uint8_t PAD_DATA_BIT = 0x01;
-/** $4017 读出时不由键盘驱动的位（位 0 与位 5-7）总是 1。 */
 constexpr std::uint8_t KEYBOARD_IDLE_BITS = 0xE1;
+constexpr std::uint8_t ALL_BITS = 0xFF;
+constexpr std::array<hardware::InputPortWiring, 2> INPUT_WIRING{{{PAD_DATA_BIT, 0x00, 0x00}, {0x00, ALL_BITS, KEYBOARD_IDLE_BITS}}};
 
 /** 调色板的存储下标：$3F10、$3F14、$3F18、$3F1C 镜像 $3F00、$3F04、$3F08、$3F0C。 */
 std::size_t paletteSlot(std::uint32_t address) {
@@ -49,28 +52,9 @@ std::size_t paletteSlot(std::uint32_t address) {
   return index;
 }
 
-}  // namespace
+}  /* namespace */
 
-// ---------------------------------------------------------------- 手柄与键盘口
-
-hw::BusRead Sb97Machine::InputPort::read(std::uint16_t address) {
-  if (address == 0x4016U) {
-    // 只驱动位 0，其余位是开放总线。
-    return hw::driveBus(static_cast<std::uint8_t>(pad_.clockData() & PAD_DATA_BIT), PAD_DATA_BIT);
-  }
-  return hw::driveBus(static_cast<std::uint8_t>(KEYBOARD_IDLE_BITS | keyboard_.read()));
-}
-
-void Sb97Machine::InputPort::write(std::uint16_t address, std::uint8_t value) {
-  if (address == 0x4016U) {
-    pad_.setLatch((value & 1U) != 0);
-    keyboard_.write(value);
-  } else {
-    apu_.write(address, value);
-  }
-}
-
-// ---------------------------------------------------------------- 装配
+/* ---------------------------------------------------------------- 装配 */
 
 Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
                          std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
@@ -78,20 +62,16 @@ Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
       apu_(cpuBus_, scheduler_, irq_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, MASTER_CLOCK_HZ / static_cast<double>(CPU_TICKS_PER_CYCLE), false),
-      // 背景图案表的选择由主板决定；回调只在渲染时调用，那时主板已经建好。
-      ppu_(scheduler_, ppuBus_, nmi_, hw::ClockDomain{PPU_TICKS_PER_DOT}, 0,
-           [this] {
-             logic::hardware::Ppu2c02::Options options{SCANLINES_PER_FRAME, false, VBLANK_LINE};
-             options.backgroundTableOverride = [this](unsigned nametable) { return board_.backgroundUsesTableOne(nametable); };
-             return options;
-           }()),
+      ppu_(scheduler_, ppuBus_, nmi_, hw::ClockDomain{PPU_TICKS_PER_DOT}, 0, logic::hardware::Ppu2c02::Options{SCANLINES_PER_FRAME, false, VBLANK_LINE}),
       dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}),
-      inputPort_(pad_.port(0), apu_, keyboard_),
+      padApuPort_(pad_, apu_),
+      keyboardLines_(keyboard_),
+      inputPort_(padApuPort_, INPUT_WIRING),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
-      fdc_(scheduler_, fdcInterrupt_, FDC_INTERRUPT_SOURCE, FDC_STEP_TICKS, FDC_POLL_STEPS),
+      fdc_(scheduler_, fdcInterrupt_, MASTER_CLOCK_HZ, *floppy_),
       speech_(scheduler_, MASTER_CLOCK_HZ, logic::hardware::SpeechLpc::Variant::Subor),
-      board_(std::move(bios), irq_, fdc_, speech_),
+      board_(std::move(bios), irq_, fdc_.controller(), speech_.chip()),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
   debug_.setVideoPosition([this] { return ppu_.positionAt(scheduler_.now()); });
@@ -101,35 +81,33 @@ Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
+  inputPort_.setLayers({&keyboardLines_});
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, board_.cpuSide());
 
   ppuBus_.mount(0x0000, 0x3EFF, board_.videoSide());
 
   pad_.port(0).plug(&joypad_);
-  fdc_.attachDrive(0, floppy_.get());
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
-  speech_.onLevel = [this](double level) { voiceMixer_.note(scheduler_.now(), level); };
 }
 
 Sb97Machine::~Sb97Machine() {
-  // 软驱与磁带机在主机之外继续存在：只解除自己的接入，盘片与磁带留在里面。
+  /* 软驱与磁带机在主机之外继续存在：只解除自己的接入，盘片与磁带留在里面。 */
   floppy_->detach(this);
   try {
     tapeDeck_->unbind(scheduler_);
   } catch (...) {
-    // 析构时无法再报告，录音文件保留已写入的部分。
+    /* 析构时无法再报告，录音文件保留已写入的部分。 */
   }
 }
 
 void Sb97Machine::powerOn() {
-  // 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。
+  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
   tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
-  // 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。
+  /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
   ram_.fill(0);
-  voiceMixer_.reset();
   keyboard_.reset();
   keyboard_.releaseAll();
   fdc_.reset(true);
@@ -148,7 +126,7 @@ void Sb97Machine::powerOn() {
 
 void Sb97Machine::powerOff() {
   poweredOn_ = false;
-  // 断电时磁带机停止并断开，磁带留在里面。
+  /* 断电时磁带机停止并断开，磁带留在里面。 */
   tapeDeck_->unbind(scheduler_);
 }
 
@@ -190,7 +168,7 @@ void Sb97Machine::runFrame() {
 void Sb97Machine::takeAudio(std::vector<float>& samples) {
   if (poweredOn_) apu_.catchUp(scheduler_.now());
   apu_.takeAudio(samples);
-  voiceMixer_.mixInto(samples, scheduler_.now());
+  speech_.mixInto(samples);
   tapeDeck_->mixAudio(samples);
 }
 
@@ -199,14 +177,14 @@ void Sb97Machine::setButtons(unsigned port, std::uint8_t buttons) {
   joypad_.setButtons(buttons);
 }
 
-// ---------------------------------------------------------------- 输入
+/* ---------------------------------------------------------------- 输入 */
 
 void Sb97Machine::input(const hw::InputEvent& event) {
-  // 键位表里没有的键与鼠标事件丢弃。
+  /* 键位表里没有的键与鼠标事件丢弃。 */
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) keyboard_.setKey(key->code, key->down);
 }
 
-// ---------------------------------------------------------------- 调试接口
+/* ---------------------------------------------------------------- 调试接口 */
 
 std::vector<hw::MemorySpace> Sb97Machine::memorySpaces() const {
   return {
@@ -263,7 +241,7 @@ void Sb97Machine::readMemory(std::string_view space, std::uint32_t address, std:
 }
 
 void Sb97Machine::writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) {
-  // 调试写入不触发读写断点，也不进记录。
+  /* 调试写入不触发读写断点，也不进记录。 */
   const CpuDebugKit::Suspend suspend(debug_, true);
   const auto copyTo = [&](std::vector<std::uint8_t>& target) {
     checkRange(space, target.size(), address, bytes.size());
@@ -388,4 +366,4 @@ hw::StepResult Sb97Machine::step(hw::StepUnit unit, std::uint64_t count, bool st
   return result;
 }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

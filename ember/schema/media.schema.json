@@ -34,13 +34,15 @@
       "type": "object",
       "description": "并口打印机的状态。",
       "properties": {
-        "state": { "type": "string", "enum": ["idle", "printing", "done"], "description": "状态：idle 空闲（机器没有运行，或还没有内容），printing 打印中（当前页上有内容），done 打印完成（输出过一页且下一页还没有内容）" },
-        "hasContent": { "type": "boolean", "description": "当前页上是否已经有内容" },
+        "state": { "type": "string", "enum": ["idle", "printing", "waiting", "done"], "description": "状态：idle 空闲（机器没有运行，或还没有内容），printing 打印中（当前页上有还没输出的内容），waiting 停在撕纸位置（当前页的内容都已输出，再打印会接着写在这一页上，退纸后才结束），done 打印完成（退过纸且下一页还没有内容）" },
+        "hasContent": { "type": "boolean", "description": "当前页上是否已经有内容（有内容时可以退纸）" },
         "pages": { "type": "integer", "minimum": 0, "description": "本次运行以来已输出的页数" },
         "lastFile": { "type": "string", "description": "最近一页的文件名，不含路径；还没有输出过时没有这一项" },
-        "directory": { "type": "string", "description": "图片保存的目录（首选项“打印机”里设置的位置，留空时是用户数据目录下的 printer-output）" }
+        "directory": { "type": "string", "description": "图片保存的目录（首选项“打印机”里设置的位置，留空时是用户数据目录下的 printer-output）" },
+        "model": { "type": "string", "enum": ["none", "pins9", "pins24"], "description": "用户选的打印机：none 不接打印机（默认），pins9 9 针打印机，pins24 24 针打印机；所有机型共用" },
+        "paper": { "type": "string", "enum": ["narrow", "wide"], "description": "用户选的纸：narrow 窄行连续纸（默认，可打印 8 英寸、80 列），wide 宽行连续纸（可打印 13.6 英寸、136 列，只有 24 针打印机认，9 针打印机仍用窄行纸）" }
       },
-      "required": ["state", "hasContent", "pages", "directory"]
+      "required": ["state", "hasContent", "pages", "directory", "model", "paper"]
     },
     "TapeStatus": {
       "type": "object",
@@ -177,7 +179,7 @@
       "errors": ["media.noDrive", "media.sectorRequired"]
     },
     "printerStatus": {
-      "description": "打印机的状态：空闲、打印中、打印完成，当前页是否有内容，已输出的页数与最近一页的文件名；还没有主机或主机没有打印机时为空闲。",
+      "description": "打印机的状态：空闲、打印中、停在撕纸位置、打印完成，当前页是否有内容，已输出的页数与最近一页的文件名，用户选的打印机与纸；还没有主机或主机没有打印机时为空闲。",
       "params": { "type": "object", "properties": {}, "required": [] },
       "result": {
         "type": "object",
@@ -187,7 +189,7 @@
       "errors": []
     },
     "printerFlush": {
-      "description": "立即输出当前页，等同打印机收到换页；页上的内容画成 PNG 保存到首选项“打印机”里设置的目录，成功后发 media.printed。",
+      "description": "退纸：输出纸上的全部内容（含跨过撕纸孔、落在下一张纸上的部分），画成 PNG 保存到首选项“打印机”里设置的目录，成功后发 media.printed；之后的打印从新的一张纸开始。停在撕纸位置、内容都已输出的页只结束，不再保存。",
       "params": { "type": "object", "properties": {}, "required": [] },
       "result": {
         "type": "object",
@@ -195,6 +197,34 @@
         "required": ["status"]
       },
       "errors": ["media.noMachine", "media.noPrinter", "media.printerEmpty"]
+    },
+    "printerSetModel": {
+      "description": "选用户的打印机：不接、9 针或 24 针，所有机型共用，立即生效；不接时主机的并口上没有打印机，插在手柄插座上的打印机状态线也不占用手柄口。选择由外壳保存，启动时再送来；核心默认不接。",
+      "params": {
+        "type": "object",
+        "properties": { "model": { "type": "string", "enum": ["none", "pins9", "pins24"], "description": "none 不接，pins9 9 针，pins24 24 针" } },
+        "required": ["model"]
+      },
+      "result": {
+        "type": "object",
+        "properties": { "status": { "$ref": "#/types/PrinterStatus" } },
+        "required": ["status"]
+      },
+      "errors": []
+    },
+    "printerSetPaper": {
+      "description": "选用户的纸：窄行或宽行连续纸，所有机型共用，从下一张纸起生效；宽行纸只有 24 针打印机认。选择由外壳保存，启动时再送来；核心默认窄行纸。",
+      "params": {
+        "type": "object",
+        "properties": { "paper": { "type": "string", "enum": ["narrow", "wide"], "description": "narrow 窄行，wide 宽行" } },
+        "required": ["paper"]
+      },
+      "result": {
+        "type": "object",
+        "properties": { "status": { "$ref": "#/types/PrinterStatus" } },
+        "required": ["status"]
+      },
+      "errors": []
     },
     "tapeLoad": {
       "description": "把声音文件放进磁带机当磁带（解码由核心内置的 FFmpeg 库完成，m4a、mp3、wav 等都可以），位置回到开头，替换已有的磁带；磁带机与主机无关，没有主机、没有通电时也可以载入；磁带机播放或录音时不能载入。播放时磁带的声音（立体声取左声道，单声道取唯一的声道）经主机的声音输出播放；单声道文件整路是数据线，立体声文件右声道是数据线。",
@@ -370,14 +400,15 @@
       }
     },
     "printed": {
-      "description": "打印机输出了一页：已经保存成 PNG 文件。",
+      "description": "打印机输出了一页：已经保存成 PNG 文件；纸停在撕纸位置后又在同一页上接着打印时，再次输出替换这一页的文件。",
       "data": {
         "type": "object",
         "properties": {
           "fileName": { "type": "string", "description": "文件名，不含路径" },
-          "page": { "type": "integer", "minimum": 1, "description": "本次运行以来的页序号" }
+          "page": { "type": "integer", "minimum": 1, "description": "本次运行以来的页序号" },
+          "updated": { "type": "boolean", "description": "是否是同一页的再次输出（替换了之前保存的这一页的文件，页序号不变）" }
         },
-        "required": ["fileName", "page"]
+        "required": ["fileName", "page", "updated"]
       }
     },
     "printFailed": {

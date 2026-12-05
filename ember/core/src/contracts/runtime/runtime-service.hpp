@@ -5,8 +5,10 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：实现由一条模拟线程拥有全部硬件状态（见 docs/01-软件架构设计.md 第 8 节）；改变硬件状态的方法把命令投递给模拟线程并等它执行完，
- *       所以可以在任意线程调用（不要在模拟线程的回调里调用）；核心停止后调用抛出 core.unavailable。数据类型由 schema/runtime.schema.json 生成。
+ * 备注：实现由一条模拟线程拥有全部硬件状态（见 docs/01-软件架构设计.md 第 8 节）；
+ *       改变硬件状态的方法把命令投递给模拟线程并等它执行完，
+ *       所以可以在任意线程调用（不要在模拟线程的回调里调用）；
+ *       核心停止后调用抛出 core.unavailable。数据类型由 schema/runtime.schema.json 生成。
  * ------------------------------------------------------------------------
  */
 
@@ -73,6 +75,8 @@ struct MachineBoot {
   bool resume{true};
   /** 可选扩展卡配置（哪些卡装上）。 */
   MachineOptions options;
+  /** ROM 是否固定：为 true 时通电与硬复位不换用机型保存的 ROM，一直用这次开机给的 ROM。 */
+  bool fixedRom{false};
 };
 
 /** 整机机型当前设置的 ROM。 */
@@ -121,7 +125,10 @@ struct RunOutcome {
   std::int64_t cycles{0};
   /** 实际执行的指令条数；只有按周期、指令、扫描线授权时有。 */
   std::optional<std::int64_t> instructions;
-  /** 停止原因：completed 运行完授权的帧数；interrupted 被暂停、继续、复位、换卡带或新的授权运行打断；powerOff 断电；error 运行出错。 */
+  /**
+   * 停止原因：completed 运行完授权的帧数；interrupted 被暂停、继续、
+   * 复位、换卡带或新的授权运行打断；powerOff 断电；error 运行出错。
+   */
   std::string stopped;
 };
 
@@ -185,7 +192,8 @@ class RuntimeService {
 
   /**
    * 装配主机并插入卡槽，替换已有的卡带与主机；任何一步失败都不改变已有的主机。
-   * @throws shared::CoreError runtime.hostUnsupported，以及 mappers.notFound、mappers.invalidPackage、mappers.limitExceeded。
+   * @throws shared::CoreError runtime.hostUnsupported，
+   *   以及 mappers.notFound、mappers.invalidPackage、mappers.limitExceeded。
    */
   virtual CartridgeInsertionResult insertCartridge(CartridgeInsertion insertion) = 0;
 
@@ -194,23 +202,27 @@ class RuntimeService {
 
   /**
    * 装配整机机型的主机（没有卡带），替换已有的卡带与主机；任何一步失败都不改变已有的主机。
-   * @throws shared::CoreError runtime.hostUnsupported，以及 hardware.invalidArgument（ROM 大小不对）。
+   * @throws shared::CoreError runtime.hostUnsupported，
+   *   以及 hardware.invalidArgument（ROM 大小不对）。
    */
   virtual RuntimeState bootMachine(MachineBoot boot) = 0;
 
   /**
-   * 在模拟线程上用主机做一件事，等它执行完；不要求通电（用于盘片等与电源无关的操作），回调里的异常原样抛给调用方。
+   * 在模拟线程上用主机做一件事，等它执行完；
+   * 不要求通电（用于盘片等与电源无关的操作），回调里的异常原样抛给调用方。
    * @return 有主机并执行了回调返回 true；还没有主机时返回 false。
    */
   virtual bool useMachine(const std::function<void(hardware::Machine&)>& action) = 0;
 
   /**
-   * 在模拟线程上做一件事，等它执行完；不要求有主机（用于磁带机这类独立于主机的设备，它的状态只在模拟线程上读写），回调里的异常原样抛给调用方。
+   * 在模拟线程上做一件事，等它执行完；不要求有主机（用于磁带机这类独立于主机的设备，
+   * 它的状态只在模拟线程上读写），回调里的异常原样抛给调用方。
    */
   virtual void runOnSimulation(const std::function<void()>& action) = 0;
 
   /**
-   * 把用户输入（键盘、鼠标、游戏手柄的原始事件）经命令队列交给模拟线程，不等待执行；没有主机时丢弃。
+   * 把用户输入（键盘、鼠标、游戏手柄的原始事件）
+   * 经命令队列交给模拟线程，不等待执行；没有主机时丢弃。
    * 事件先交给输入钩子（手柄绑定），钩子没有截下的交给主机。
    */
   virtual void sendInput(hardware::InputEvent event) = 0;
@@ -222,13 +234,28 @@ class RuntimeService {
   virtual void setMachineRomSource(MachineRomSource source) = 0;
 
   /**
-   * 设置是否给经典 FC 接上 Family BASIC 键盘：对当前主机立即生效，之后装配的每台主机也按它设置；没有扩展口的主机（学习机）不受影响。
+   * 设置是否给经典 FC 接上 Family BASIC 键盘：对当前主机立即生效，
+   * 之后装配的每台主机也按它设置；没有扩展口的主机（学习机）不受影响。
    * 开关改变时输入钩子收到 machineChanged，按着的键松开。
    */
   virtual void setFamilyKeyboard(bool connected) = 0;
 
   /**
-   * 设置开机与复位后是否把最初的几帧显示为黑色：只影响交给帧输出（界面显示）的帧，机器的帧缓冲、截图与调试事件仍是真实内容；
+   * 拨动机器上的彩色/单色开关：对当前主机立即生效，之后装配的每台主机也按它设置；
+   * 没有这个开关的主机不受影响，只记住这个值。默认拨在彩色。
+   */
+  virtual void setColorSwitch(bool on) = 0;
+
+  /**
+   * 主机外接设备的接通情况变了（如换了打印机型号）：重新读取手柄口的占用，
+   * 变化时发 stateChanged（reason 为 inputChanged）。
+   * 没有主机时什么也不做。
+   */
+  virtual void inputDevicesChanged() = 0;
+
+  /**
+   * 设置开机与复位后是否把最初的几帧显示为黑色：只影响交给帧输出（界面显示）
+   * 的帧，机器的帧缓冲、截图与调试事件仍是真实内容；
    * 在下一次上电或复位时起作用。
    */
   virtual void setHideStartupFrames(bool hide) = 0;
@@ -237,11 +264,13 @@ class RuntimeService {
   virtual void setFrameEventInterval(std::uint32_t frames) = 0;
 
   /**
-   * 授权运行：不限速地按授权量（帧、CPU 周期、指令、扫描线）运行后暂停（运行中不输出声音）。已在授权运行中时旧的被打断（interrupted），由新的替代。
+   * 授权运行：不限速地按授权量（帧、CPU 周期、指令、扫描线）
+   * 运行后暂停（运行中不输出声音）。已在授权运行中时旧的被打断（interrupted），由新的替代。
    * 运行期间收到暂停、继续、硬复位、断电、换卡带会结束它；完成或结束时发 runtime.runFinished。
    * @param quota 授权量，数量为正整数。
    * @returns 结果：运行结束后就绪；调用方可以等，也可以不等。
-   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered；按周期、指令、扫描线授权而主机不支持调试时为 runtime.debugUnsupported。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered；
+   *   按周期、指令、扫描线授权而主机不支持调试时为 runtime.debugUnsupported。
    */
   virtual std::shared_future<RunOutcome> startRun(RunQuota quota) = 0;
 
@@ -260,7 +289,9 @@ class RuntimeService {
   /** 直接设置某个手柄口的按键（不经 mapper 脚本）；没有主机或没有这个口时丢弃。 */
   virtual void setPadButtons(unsigned port, std::uint8_t buttons) = 0;
 
-  /** 最近一次完成的画面的副本（暂停、断电后仍然有上一帧）；没有主机或还没有完成过一帧时宽高为 0。 */
+  /**
+   * 最近一次完成的画面的副本（暂停、断电后仍然有上一帧）；没有主机或还没有完成过一帧时宽高为 0。
+   */
   virtual FrameImage captureFrame() = 0;
 
   /**
@@ -270,16 +301,18 @@ class RuntimeService {
   virtual StepOutcome step(hardware::StepUnit unit, std::int64_t count) = 0;
 
   /**
-   * 调试访问：在模拟线程上执行回调（运行中在下一帧边界，暂停时立即），等它执行完；回调里的异常原样抛给调用方。
+   * 调试访问：在模拟线程上执行回调（运行中在下一帧边界，
+   * 暂停时立即），等它执行完；回调里的异常原样抛给调用方。
    * @throws shared::CoreError runtime.noCartridge、runtime.notPowered、runtime.debugUnsupported。
    */
   virtual void inspect(const std::function<void(DebugContext&)>& action) = 0;
 
   /**
-   * 设置模拟线程上的观察者（替换已有的，传空函数取消）。主机通电时，每帧完成后、单步后、命中断点后、每次检查请求执行完后调用；
+   * 设置模拟线程上的观察者（替换已有的，传空函数取消）。主机通电时，
+   * 每帧完成后、单步后、命中断点后、每次检查请求执行完后调用；
    * 回调里不要调用本服务的方法，不要抛出异常（抛出的异常只写日志）。
    */
   virtual void setObserver(std::function<void(DebugContext&)> observer) = 0;
 };
 
-}  // namespace ember::contracts::runtime
+}  /* namespace ember::contracts::runtime */

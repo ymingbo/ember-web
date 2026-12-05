@@ -10,7 +10,8 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：增加主机型号时在这里登记，同时在 mappers 模块的主机型号目录里登记（bootstrap/modules/mappers.cpp）。
+ * 备注：增加主机型号时在这里登记，
+ *       同时在 mappers 模块的主机型号目录里登记（bootstrap/modules/mappers.cpp）。
  * ------------------------------------------------------------------------
  */
 
@@ -24,6 +25,7 @@
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
 #include "logic/hardware/floppy-drive/standard-floppy-drive.hpp"
 #include "logic/hardware/tape-deck/tape-deck.hpp"
+#include "contracts/hardware/hardware-catalog.hpp"
 
 namespace ember::bootstrap {
 
@@ -34,15 +36,25 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
   static constexpr unsigned AUDIO_SAMPLE_RATE = logic::hardware::Apu2a03::SAMPLE_RATE;
 
   /**
+   * @param devices 设备目录：带卡槽的主机按卡带声明的硬件创建设备；不能为空。
    * @param printerOutput 整机机型的打印机把输出的页交给它；为空时主机不接打印机。
+   * @param floppyActivity 软驱的活动通知；可以为空。
    */
-  explicit MachineCatalog(std::shared_ptr<contracts::hardware::PrinterOutput> printerOutput = nullptr, std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity = nullptr)
-      : printerOutput_(std::move(printerOutput)), floppyActivity_(std::move(floppyActivity)) {}
+  explicit MachineCatalog(std::shared_ptr<const contracts::hardware::HardwareCatalog> devices,
+                          std::shared_ptr<contracts::hardware::PrinterOutput> printerOutput = nullptr,
+                          std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity = nullptr)
+      : printerOutput_(std::move(printerOutput)), floppyActivity_(std::move(floppyActivity)), devices_(std::move(devices)) {}
 
-  /** 磁带机：独立于主机的设备，目录里所有有磁带接口的主机都接到这一台；介质服务用同一台载入与播放磁带。 */
+  /**
+   * 磁带机：独立于主机的设备，目录里所有有磁带接口的主机都接到这一台；
+   * 介质服务用同一台载入与播放磁带。
+   */
   [[nodiscard]] std::shared_ptr<contracts::hardware::TapeControl> tapeControl() const { return tapeDeck_; }
 
-  /** 软驱 A：独立于主机的设备，盘片随时可以插入与取出（没有主机、没有通电也行）；学习机创建时接入它，盘片留在里面。 */
+  /**
+   * 软驱 A：独立于主机的设备，盘片随时可以插入与取出（没有主机、
+   * 没有通电也行）；学习机创建时接入它，盘片留在里面。
+   */
   [[nodiscard]] std::shared_ptr<contracts::hardware::FloppyDrive> floppyDrive() const { return floppyDrive_; }
 
   [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> create(const std::string& host) const override;
@@ -54,6 +66,8 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
   std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity_;
   std::shared_ptr<logic::hardware::TapeDeck> tapeDeck_ = std::make_shared<logic::hardware::TapeDeck>();
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive_ = std::make_shared<logic::hardware::StandardFloppyDrive>();
+  /** 设备目录：带卡槽的主机按卡带声明的硬件创建输入口设备与卡带地址范围内的设备。 */
+  std::shared_ptr<const contracts::hardware::HardwareCatalog> devices_;
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

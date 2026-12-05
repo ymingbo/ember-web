@@ -1,0 +1,68 @@
+{
+  "id": "lingtong-128b",
+  "name": "灵童 SMART-128B 学习机",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "灵童 SMART-128B（头里写 mapper 174，2M 闪存含电子盘）：$5000 起的寄存器选程序 ROM 的 16K 页或 2M 程序 RAM 的页，$5180 位 0 打开按名称表分四带的位图显示，$5388 选 32K 图案 RAM 的 4K 单元；$4016/$4017 接 PEC-586 矩阵键盘，$5200/$5100 接并口打印机。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 174, "crc32Prg": "C95226A1" }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy" },
+    "ports": [{ "id": "keyboard", "device": "keyboard-pyramid" }],
+    "bus": [
+      { "id": "printer", "device": "printer-parallel" },
+      { "id": "speech", "device": "speech-lpc", "options": { "variant": "lingtong" } },
+      { "id": "disk", "device": "disk2" }
+    ]
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "dram", "kind": "ram", "size": 2097152 },
+    { "id": "wram", "kind": "ram", "size": 8192 },
+    { "id": "chr-ram", "kind": "ram", "size": 32768 },
+    { "id": "mram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "ram-4100", "bus": "cpu", "range": "$4100-$4FFF", "storage": "mram", "size": 3840, "initial": 0, "access": "rw" },
+    { "id": "ram-5800", "bus": "cpu", "range": "$5800-$5FFF", "storage": "mram", "size": 2048, "initial": 0, "access": "rw" },
+    { "id": "wram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "wram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "w8", "bus": "cpu", "range": "$8000-$9FFF", "storage": ["prg", "dram"], "size": 8192, "initial": 0, "access": "r" },
+    { "id": "wa", "bus": "cpu", "range": "$A000-$BFFF", "storage": ["prg", "dram"], "size": 8192, "initial": 0, "access": "r" },
+    { "id": "wc", "bus": "cpu", "range": "$C000-$DFFF", "storage": ["prg", "dram"], "size": 8192, "initial": -2, "access": "r" },
+    { "id": "we", "bus": "cpu", "range": "$E000-$FFFF", "storage": ["prg", "dram"], "size": 8192, "initial": -1, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$0FFF", "storage": "chr-ram", "size": 4096, "initial": 0, "access": "rw" },
+    { "id": "chr-1000", "bus": "ppu", "range": "$1000-$1FFF", "storage": "chr-ram", "size": 4096, "initial": 1, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$5000-$57FF", "read": true, "write": true },
+    { "bus": "cpu", "range": "$8000-$FFFF", "write": true }
+  ],
+  "state": [
+    { "name": "reg5000", "bits": 8, "description": "$5000：位 6 选程序 RAM，位 5 与低 4 位是 ROM 页号的低 5 位或 RAM 的布局" },
+    { "name": "reg5080", "bits": 8, "description": "$5080：位 0-1 非 0 时接游戏卡槽（空）" },
+    { "name": "reg5100", "bits": 8, "description": "$5100：位 4 与位 2 是 ROM 页号的位 6 与位 5（复位后为 $1F）" },
+    { "name": "reg5180", "bits": 8, "description": "$5180：位 0 为位图显示" },
+    { "name": "reg5388", "bits": 8, "description": "$5388：图案 RAM 的 4K 单元号" },
+    { "name": "reg5400", "bits": 8, "description": "$5400：程序 RAM 的页号" },
+    { "name": "reg5580", "bits": 8, "description": "$5580：哪些页号位改由 $55C0-$55C3 给出" },
+    { "name": "cartBank", "bits": 8, "description": "游戏模式下写 $8000-$FFFF 给出的页号" },
+    { "name": "prg0", "bits": 8, "description": "$55C0" },
+    { "name": "prg1", "bits": 8, "description": "$55C1" },
+    { "name": "prg2", "bits": 8, "description": "$55C2" },
+    { "name": "prg3", "bits": 8, "description": "$55C3" },
+    { "name": "status5300", "bits": 8, "description": "$5300 位 4 每次读都翻转" },
+    { "name": "cartRegs", "bits": 1, "description": "写 $8000-$FFFF 是不是页寄存器" },
+    { "name": "dramWrite", "bits": 1, "description": "$8000-$FFFF 现在是不是可写的程序 RAM" },
+    { "name": "dram0", "bits": 21, "description": "$8000 窗口在程序 RAM 里的偏移" },
+    { "name": "dram1", "bits": 21, "description": "$A000 窗口在程序 RAM 里的偏移" },
+    { "name": "dram2", "bits": 21, "description": "$C000 窗口在程序 RAM 里的偏移" },
+    { "name": "dram3", "bits": 21, "description": "$E000 窗口在程序 RAM 里的偏移" }
+  ],
+  "circuits": [
+    { "id": "quarter", "type": "nametable-quarter", "wire": { "patternRam": "chr-ram" } }
+  ],
+  "nametable": "vertical"
+}

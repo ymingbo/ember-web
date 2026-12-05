@@ -1,11 +1,13 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：mappers.cpp
- * 说明：mapper 插件模块的登记：创建插件登记（预装目录、用户插件目录、主机型号目录），登记 mappers.* 请求，并把插件管理与卡带工厂提供给其他模块。
+ * 说明：mapper 插件模块的登记：创建插件登记（预装目录、用户插件目录、
+ *       主机型号目录），登记 mappers.* 请求，并把插件管理与卡带工厂提供给其他模块。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
  * 备注：主机型号目录列出程序里已有的主机型号；目前只有 fc；增加主机型号时在这里登记。
+ *       设备目录在这里创建并提供给其他模块（runtime 模块交给主机型号目录）。
  * ------------------------------------------------------------------------
  */
 
@@ -16,13 +18,14 @@
 #include <string>
 #include <variant>
 
-#include "bootstrap/machines/common/mapper-circuit-catalog.hpp"
-
+#include "bootstrap/hardware/hardware-catalog.hpp"
+#include "bootstrap/hardware/mapper-circuit-catalog.hpp"
 #include "contracts/mappers/mapper-factory.hpp"
 #include "contracts/mappers/mapper-service.hpp"
 #include "contracts/preferences/preference-service.hpp"
 #include "infra/mappers/plugin-registry.hpp"
 #include "requests/mappers/mappers-requests.hpp"
+#include "contracts/hardware/hardware-catalog.hpp"
 
 namespace ember::bootstrap {
 
@@ -49,11 +52,15 @@ void registerMappers(ModuleRegistry& registry) {
     return std::filesystem::path(std::u8string(text->begin(), text->end()));
   };
   options.hosts.hosts = {"fc"};
-  options.circuits = std::make_shared<StandardCircuitCatalog>();
+  /* 设备目录只有一份：插件安装时用它检查清单，带卡槽的主机用它创建设备（runtime 模块取用）。 */
+  auto devices = std::make_shared<hardware::StandardHardwareCatalog>();
+  registry.services.provide<contracts::hardware::HardwareCatalog>(devices);
+  options.circuits = std::make_shared<hardware::StandardCircuitCatalog>();
+  options.devices = devices;
   options.errors = registry.errors;
   options.events = registry.events;
   auto plugins = std::make_shared<infra::mappers::PluginRegistry>(std::move(options));
-  // 开发目录改了就重新读取。
+  /* 开发目录改了就重新读取。 */
   preferences->subscribe([plugins](const std::string& id, const api::SettingValue&) {
     if (id == contracts::mappers::SETTING_DEVELOPMENT_DIRECTORY) plugins->reload();
   });
@@ -62,4 +69,4 @@ void registerMappers(ModuleRegistry& registry) {
   requests::mappers::addMapperRequests(registry.requests, plugins);
 }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

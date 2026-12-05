@@ -1,0 +1,49 @@
+{
+  "id": "subor-560",
+  "name": "C/E BASIC 与小霸王 V1.0 学习卡",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "带字库的 C/E BASIC 学习卡（mapper 560）：64K 程序分两个 32K 半区，写 $8000-$FFFF 任意地址切换，上电在后半区；字库 ROM 128K，背景图块按名称表页 1 里的字节从字库取字模；变体 1 是小霸王 V1.0（另带 8K 图案 RAM）。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 560, "variant": 0, "crc32Prg": "1AA874A8", "profile": "family" },
+    { "mapper": 560, "variant": 0, "crc32Prg": "826A359B", "profile": "family" },
+    { "mapper": 560, "variant": 0, "crc32Prg": "EBE7FF9E", "profile": "family" },
+    { "mapper": 560, "variant": 0, "crc32Prg": "41675816", "profile": "family" },
+    { "mapper": 560, "variant": 0, "crc32Prg": "A76D7CFE", "profile": "keda" },
+    { "mapper": 560, "variant": 1, "crc32Prg": "C07ADC88", "profile": "subor" },
+    { "mapper": 560, "variant": 0 },
+    { "mapper": 560, "variant": 1 }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy" }
+  },
+  "profiles": {
+    "family": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-fc" }] },
+    "keda": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-pyramid", "options": { "protocol": "zecheng" } }] },
+    "subor": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor" }] }
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr-rom", "kind": "rom", "from": "file.chr" },
+    { "id": "chr-ram", "kind": "ram", "size": 8192 },
+    { "id": "ntram", "kind": "ram", "size": 2048 },
+    { "id": "wram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "prg-8000-32k", "bus": "cpu", "range": "$8000-$FFFF", "storage": "prg", "size": 32768, "initial": 0, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr-ram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "wram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "wram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$8000-$FFFF", "write": true }
+  ],
+  "state": [
+    { "name": "second", "bits": 1, "description": "当前是不是后半区" }
+  ],
+  "circuits": [
+    { "id": "font", "type": "nametable-font" }
+  ],
+  "nametable": "custom"
+}

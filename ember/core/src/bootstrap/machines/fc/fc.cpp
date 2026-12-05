@@ -1,13 +1,16 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：fc.cpp
- * 说明：主机型号 fc（经典 FC，NTSC）的装配、电源与运行。
+ * 说明：主机型号 fc（经典 FC）的装配、电源与运行，以及卡带声明的制式与设备。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、$2000-$3FFF PPU（每 8 字节镜像）、$4000-$4013 与 $4015 APU、
- *       $4014 精灵 DMA、$4016-$4017 手柄口（写 $4017 同时转给 APU 的帧计数器）、$4020-$FFFF 卡槽；$4018-$401F 无设备（开放总线）；
- *       PPU 总线：$0000-$1FFF 图案表（卡槽）、$2000-$3EFF 名称表（按显存控制线选择主板显存或卡带），调色板在 PPU 内。
+ * 备注：CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、
+ *       $2000-$3FFF PPU（每 8 字节镜像）、$4000-$4013 与 $4015 APU、
+ *       $4014 精灵 DMA、$4016-$4017 手柄口（写 $4017 同时转给 APU 的帧计数器）、
+ *       $4020-$FFFF 卡槽；$4018-$401F 无设备（开放总线）；
+ *       PPU 总线：$0000-$1FFF 图案表（卡槽）、
+ *       $2000-$3EFF 名称表（按显存控制线选择主板显存或卡带），调色板在 PPU 内。
  * ------------------------------------------------------------------------
  */
 
@@ -17,6 +20,8 @@
 #include <string>
 #include <utility>
 #include <variant>
+
+#include "bootstrap/hardware/peripheral-timing.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -29,9 +34,10 @@ namespace {
 /** 内部 RAM 的容量（字节）。 */
 constexpr std::size_t INTERNAL_RAM_SIZE = 2048;
 
-}  // namespace
+}  /* namespace */
 
-FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
+FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, std::shared_ptr<const hw::HardwareCatalog> devices, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
+                     hw::FloppyActivity* floppyActivity, hw::PrinterOutput* printerOutput)
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
@@ -41,16 +47,22 @@ FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
       dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
       padApuPort_(pad_, apu_),
-      expansionPort_(padApuPort_, *tapeDeck_, keyboard_, suborKeyboard_),
+      tapePort_(*tapeDeck_, true),
+      familyKeyboardLines_(keyboard_),
+      inputPort_(padApuPort_),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
-      debug_(cpuBus_, cpu_) {
+      debug_(cpuBus_, cpu_),
+      floppyBay_(floppyDrive != nullptr ? std::make_unique<StandardFloppyBay>(std::move(floppyDrive), floppyActivity) : nullptr),
+      deviceCatalog_(std::move(devices)),
+      printerOutput_(printerOutput) {
   debug_.setVideoPosition([this] { return ppu_.positionAt(scheduler_.now()); });
   cpuBus_.mount(0x0000, 0x1FFF, ramDevice_);
   cpuBus_.mount(0x2000, 0x3FFF, ppu_);
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
-  cpuBus_.mount(0x4016, 0x4017, expansionPort_);
+  connectInputLayers();
+  cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, slot_.cpuSide());
 
   ppuBus_.mount(0x0000, 0x1FFF, slot_.ppuSide());
@@ -60,22 +72,30 @@ FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
 }
 
 FcMachine::~FcMachine() {
-  // 磁带机在主机之外继续存在：只解除绑定的是自己的调度器，不影响已经接上新主机的磁带机。
+  /* 磁带机在主机之外继续存在：只解除绑定的是自己的调度器，不影响已经接上新主机的磁带机。 */
   try {
     tapeDeck_->unbind(scheduler_);
   } catch (...) {
-    // 析构时无法再报告，录音文件保留已写入的部分。
+    /* 析构时无法再报告，录音文件保留已写入的部分。 */
   }
 }
 
 void FcMachine::powerOn() {
-  // 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。
-  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
+  tapeDeck_->bind(scheduler_, masterClockHz_);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
   keyboard_.reset();
-  suborKeyboard_.reset();
-  // 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。
+  /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
+  for (auto& device : portDevices_) {
+    device->reset(true);
+    device->releaseAll();
+  }
+  for (auto& device : busDevices_) {
+    device->reset(true);
+    device->releaseAll();
+  }
+  if (printer_ != nullptr) printer_->reset();
   ram_.fill(0);
   nametableRam_.fill(0);
   apu_.reset(true);
@@ -91,14 +111,21 @@ void FcMachine::powerOn() {
 
 void FcMachine::powerOff() {
   poweredOn_ = false;
-  // 断电时磁带机停止并断开，磁带留在里面。
+  /* 断电时磁带机停止并断开，磁带留在里面。 */
   tapeDeck_->unbind(scheduler_);
 }
 
 void FcMachine::softReset() {
   if (!poweredOn_) return;
   keyboard_.reset();
-  suborKeyboard_.reset();
+  for (auto& device : portDevices_) {
+    device->reset(false);
+    device->releaseAll();
+  }
+  for (auto& device : busDevices_) {
+    device->reset(false);
+    device->releaseAll();
+  }
   apu_.reset(false);
   dma_.reset(false);
   ppu_.reset(false);
@@ -132,51 +159,45 @@ void FcMachine::takeAudio(std::vector<float>& samples) {
   if (poweredOn_) apu_.catchUp(scheduler_.now());
   apu_.takeAudio(samples);
   tapeDeck_->mixAudio(samples);
+  for (auto& device : busDevices_) device->mixAudio(samples);
 }
 
+/** 接上或拔下键盘时键盘的按键与行列计数器都复位。 */
 void FcMachine::connectFamilyKeyboard(bool connected) {
-  /*
-   * 只管 Family BASIC 键盘，不动小霸王键盘。
-   *
-   * 小霸王键盘由装载卡带时按 mapper 号直接接上（ember_load_rom），是独立来源。
-   * SimulationRuntime 在换主机、换卡带、开机之后都会调这里一次，传的是主机的
-   * familyKeyboard_ 开关（默认 false）。如果这里按 false 把键盘种类置成 None，
-   * 刚接上的小霸王键盘会被立刻拔掉，按键就全失效了。
-   */
   keyboard_.releaseAll();
-  if (connected) {
-    expansionPort_.connectKeyboard(FcExpansionPort::KeyboardKind::FamilyBasic);
-  } else if (expansionPort_.keyboardKind() == FcExpansionPort::KeyboardKind::FamilyBasic) {
-    expansionPort_.connectKeyboard(FcExpansionPort::KeyboardKind::None);
-  }
+  keyboard_.reset();
+  familyKeyboardConnected_ = connected;
+  connectInputLayers();
 }
 
-void FcMachine::connectSuborKeyboard(bool connected) {
-  keyboard_.releaseAll();
-  suborKeyboard_.releaseAll();
-  expansionPort_.connectKeyboard(connected ? FcExpansionPort::KeyboardKind::Subor : FcExpansionPort::KeyboardKind::None);
+/** 磁带与键盘接在单独的信号线上；卡带声明的设备接在最后，是否占用手柄插座由设备自己给出。 */
+void FcMachine::connectInputLayers() {
+  std::vector<hw::InputPortDevice*> layers{&tapePort_};
+  if (familyKeyboardConnected_) layers.push_back(&familyKeyboardLines_);
+  for (const auto& device : portDevices_) layers.push_back(device.get());
+  inputPort_.setLayers(std::move(layers));
 }
 
+/** 键盘与鼠标事件先给卡带声明的设备，再给 Family BASIC 键盘，剩下的交给卡带的脚本。 */
 void FcMachine::input(const hw::InputEvent& event) {
-  /*
-   * 键盘事件分派：
-   * - 接着 Family BASIC 键盘：只给 Family BASIC 键盘（键位表里没有的键丢弃）。
-   * - 接着小霸王矩阵键盘：只给小霸王键盘。
-   * - 都没接：键事件仍给小霸王键盘记着（按下状态留着），再交给卡带。
-   *   小霸王键盘是按卡带首次写 $4016=$05 才判定的，在那之前用户按的键
-   *   如果直接丢掉，等键盘接上时那些键等于从来没按过。
-   */
+  /* 声明了键盘时键盘事件只给设备（键位表里没有的键丢弃）；鼠标事件被设备收下时就不交给脚本。 */
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) {
-    switch (expansionPort_.keyboardKind()) {
-      case FcExpansionPort::KeyboardKind::FamilyBasic:
-        keyboard_.setKey(key->code, key->down);
-        return;
-      case FcExpansionPort::KeyboardKind::Subor:
-        suborKeyboard_.setKey(key->code, key->down);
-        return;
-      case FcExpansionPort::KeyboardKind::None:
-        suborKeyboard_.setKey(key->code, key->down);
-        break;
+    if (declaredKeyboard_) {
+      for (auto& device : portDevices_) device->setKey(key->code, key->down);
+      for (auto& device : busDevices_) device->setKey(key->code, key->down);
+      return;
+    }
+  } else if (const auto* mouse = std::get_if<hw::MouseInput>(&event)) {
+    bool taken = false;
+    for (auto& device : portDevices_) taken = device->mouse(*mouse) || taken;
+    for (auto& device : busDevices_) taken = device->mouse(*mouse) || taken;
+    if (taken) return;
+  }
+  /* 接上 Family BASIC 键盘后，键盘事件只给键盘（键位表里没有的键丢弃）。 */
+  if (familyKeyboardConnected_) {
+    if (const auto* key = std::get_if<hw::KeyInput>(&event)) {
+      keyboard_.setKey(key->code, key->down);
+      return;
     }
   }
   slot_.input(event);
@@ -187,7 +208,62 @@ void FcMachine::setButtons(unsigned port, std::uint8_t buttons) {
   joypads_[port].setButtons(buttons);
 }
 
-// ---------------------------------------------------------------- 调试接口
+/**
+ * 应用卡带声明的硬件：先改制式，再按声明创建设备（设备要用到打印机时先创建打印机），
+ * 输入口设备接到 $4016-$4017，卡带地址范围内的设备由卡带按标识取用。
+ */
+void FcMachine::applyCartridgeHardware(const hw::CartridgeHardware& hardware) {
+  /* 制式 */
+  if (hardware.region == hw::Region::Dendy) {
+    masterClockHz_ = DENDY_MASTER_CLOCK_HZ;
+    frameLines_ = hardware.frameLines != 0 ? hardware.frameLines : DENDY_SCANLINES_PER_FRAME;
+    oddFrameSkip_ = false;
+    ppu_.setTiming(frameLines_, frameLines_ - DENDY_VBLANK_LINES_BEFORE_END, false);
+    apu_.setCpuFrequency(masterClockHz_ / static_cast<double>(CPU_TICKS_PER_CYCLE));
+  }
+  if (hardware.ports.empty() && hardware.bus.empty()) return;
+  if (deviceCatalog_ == nullptr) throw shared::CoreError(hw::ERROR_DEVICE_UNKNOWN, "这台主机没有设备目录，不能创建卡带声明的设备");
+
+  /* 设备的特性：键盘、鼠标、打印机 */
+  bool needsPrinter = false;
+  const auto noteTraits = [&](hw::DeviceRole role, const hw::HardwareDevice& spec) {
+    const hw::DeviceTraits traits = deviceCatalog_->traits(role, spec.type);
+    declaredKeyboard_ = declaredKeyboard_ || traits.keyboard;
+    declaredMouse_ = declaredMouse_ || traits.mouse;
+    needsPrinter = needsPrinter || traits.printer;
+  };
+  for (const hw::HardwareDevice& spec : hardware.ports) noteTraits(hw::DeviceRole::Port, spec);
+  for (const hw::HardwareDevice& spec : hardware.bus) noteTraits(hw::DeviceRole::Bus, spec);
+
+  /* 打印机：只在声明了用到打印机的设备、又有打印输出方时创建 */
+  if (needsPrinter && printerOutput_ != nullptr && printer_ == nullptr) {
+    printer_ = std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput_, hardware::printerTimeoutTicks(masterClockHz_));
+  }
+  hw::ParallelPort& parallel = printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : noPrinter_;
+  const hw::DeviceEnvironment environment{scheduler_, masterClockHz_, framesPerSecond(), hw::ClockDomain{CPU_TICKS_PER_CYCLE}, floppyBay_.get(), parallel};
+
+  /* 输入口设备与卡带地址范围内的设备 */
+  for (const hw::HardwareDevice& spec : hardware.ports) {
+    std::unique_ptr<hw::PortDevice> device = deviceCatalog_->createPort(spec, environment);
+    deviceIds_.emplace_back(spec.id, device.get());
+    portDevices_.push_back(std::move(device));
+  }
+  connectInputLayers();
+  for (const hw::HardwareDevice& spec : hardware.bus) {
+    std::unique_ptr<hw::CartridgeDevice> device = deviceCatalog_->createBus(spec, environment);
+    deviceIds_.emplace_back(spec.id, device.get());
+    busDevices_.push_back(std::move(device));
+  }
+}
+
+hw::PrinterControl* FcMachine::printer() { return printer_.get(); }
+
+hw::CartridgeDevice* FcMachine::cartridgeDevice(std::string_view id) {
+  const auto found = std::find_if(deviceIds_.begin(), deviceIds_.end(), [&](const auto& item) { return item.first == id; });
+  return found == deviceIds_.end() ? nullptr : found->second;
+}
+
+/* ---------------------------------------------------------------- 调试接口 */
 
 namespace {
 
@@ -208,7 +284,7 @@ using debugging::checkRange;
 using debugging::field;
 using debugging::unknownSpace;
 
-}  // namespace
+}  /* namespace */
 
 std::vector<hw::MemorySpace> FcMachine::memorySpaces() const {
   return {
@@ -249,7 +325,7 @@ void FcMachine::readMemory(std::string_view space, std::uint32_t address, std::s
 }
 
 void FcMachine::writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) {
-  // 调试写入不触发读写断点，也不进记录。
+  /* 调试写入不触发读写断点，也不进记录。 */
   const CpuDebugKit::Suspend suspend(debug_, true);
   if (space == "cpu") {
     checkRange(space, CPU_SPACE_SIZE, address, bytes.size());
@@ -342,4 +418,4 @@ hw::StepResult FcMachine::step(hw::StepUnit unit, std::uint64_t count, bool stop
   return result;
 }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

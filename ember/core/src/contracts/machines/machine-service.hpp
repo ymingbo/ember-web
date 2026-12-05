@@ -27,19 +27,31 @@ class MachineService {
   [[nodiscard]] virtual MachinesListResult list() const = 0;
 
   /**
-   * 读取并检查 ROM 文件，保存为机型的 ROM，替换已有的；成功后发 machines.changed。
+   * 读取并检查 ROM 文件，保存进机型的 ROM 目录并设为机型当前使用的 ROM，目录里的其他版本保留；成功后发 machines.changed。
    * @throws shared::CoreError machines.* 的错误，见 schema/machines.schema.json。
    */
   virtual MachinesSetRomResult setRom(const MachinesSetRomParams& params) = 0;
 
   /**
-   * 读取目录里的 .rom 文件，按内容认出各是哪个机型的 ROM，给还没有 ROM 的机型添加；已有 ROM 的机型保持不变，认不出的文件跳过；每添加一个机型发一次 machines.changed。
+   * 读取目录里的 .rom 文件，按内容认出各是哪个机型的 ROM，认出的全部保存进对应机型的 ROM 目录；还没有当前 ROM 的机型选用其中文件名排在最前的一个，已有的保持不变，认不出的文件跳过；机型有文件保存时发 machines.changed。
    * @throws shared::CoreError machines.fileNotFound、machines.fileUnreadable、machines.romAccessFailed。
    */
   virtual MachinesSetRomsResult setRoms(const MachinesSetRomsParams& params) = 0;
 
   /**
-   * 删除机型的 ROM；没有 ROM 时没有效果；有 ROM 被删除时发 machines.changed。
+   * 机型的 ROM 目录里的全部 ROM 版本，按文件名排序。
+   * @throws shared::CoreError machines.notFound、machines.romNotNeeded、machines.romAccessFailed。
+   */
+  [[nodiscard]] virtual MachinesListRomsResult listRoms(const MachinesListRomsParams& params) const = 0;
+
+  /**
+   * 把机型 ROM 目录里已有的一个版本设为当前使用的 ROM；选择变化后发 machines.changed。
+   * @throws shared::CoreError machines.notFound、machines.romNotNeeded、machines.unsupported、machines.romFileNotFound、machines.romInvalid、machines.romAccessFailed。
+   */
+  virtual MachinesSelectRomResult selectRom(const MachinesSelectRomParams& params) = 0;
+
+  /**
+   * 取消机型当前使用的 ROM，目录里的文件都保留；没有当前 ROM 时没有效果；取消时发 machines.changed。
    * @throws shared::CoreError machines.notFound、machines.romNotNeeded、machines.romAccessFailed。
    */
   virtual MachinesRemoveRomResult removeRom(const MachinesRemoveRomParams& params) = 0;
@@ -49,6 +61,12 @@ class MachineService {
    * @throws shared::CoreError machines.* 的错误，以及 runtime.hostUnsupported。
    */
   virtual MachinesBootResult boot(const MachinesBootParams& params) = 0;
+
+  /**
+   * 用指定路径的 ROM 文件让整机机型开机：只读取文件，不保存、不改机型选用的 ROM；之后通电与硬复位也一直用这个文件的内容。
+   * @throws shared::CoreError machines.notFound、machines.cartridgeRequired、machines.unsupported、machines.fileNotFound、machines.fileUnreadable、machines.romInvalid，以及 runtime.hostUnsupported。
+   */
+  virtual MachinesBootWithRomResult bootWithRom(const MachinesBootWithRomParams& params) = 0;
 
   /**
    * 装上或卸下一个机型的 Z80 卡，记住状态供下次开机沿用。

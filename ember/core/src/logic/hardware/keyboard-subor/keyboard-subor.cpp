@@ -1,150 +1,239 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：keyboard-subor.cpp
- * 说明：小霸王 167 系列卡带矩阵键盘的实现：扫描组推进与键位表。
+ * 说明：小霸王式半边矩阵键盘的实现：扫描控制、两张键位表与接线换算。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
- * 日期：2026-11-26
+ * 日期：2026-11-17
+ * 备注：无
  * ------------------------------------------------------------------------
  */
 
 #include "logic/hardware/keyboard-subor/keyboard-subor.hpp"
 
-#include <string>
-#include <unordered_map>
-#include <vector>
+#include <span>
 
 namespace ember::logic::hardware {
 
 namespace {
 
-/** 写 $4016 的命令。 */
-constexpr std::uint8_t CMD_RESET = 0x05;
-constexpr std::uint8_t CMD_NEXT = 0x04;
-constexpr std::uint8_t CMD_HALF = 0x06;
+/* 写 $4016 的值：位 2 为 1 才是扫描控制。 */
+constexpr std::uint8_t BIT_SCAN = 0x04;constexpr std::uint8_t BIT_STROBE = 0x01;
+constexpr std::uint8_t BIT_HALF = 0x02;constexpr std::uint8_t SCAN_RESET = 0x05;
+constexpr std::uint8_t SCAN_NEXT_POSITION = 0x04;
+constexpr std::uint8_t SCAN_TOGGLE_HALF = 0x06;
+
+/** 半边的下标。 */
+constexpr unsigned FIRST_HALF = 0;
+constexpr unsigned SECOND_HALF = 1;
+
+/** “扩展键盘”标志：位置 10 后半边的第 1 个键。 */
+constexpr unsigned EXTENDED_FLAG_POSITION = 10;
+constexpr std::uint8_t EXTENDED_FLAG_KEYS = 0x01;
+
+/* 小霸王键位表里会随接线换位的键：都在前半边。 */
+constexpr unsigned ALT_POSITION = 11;
+constexpr unsigned ALT_BIT = 0;
+constexpr unsigned PAUSE_POSITION = 13;
+constexpr unsigned PAUSE_BIT = 2;
+constexpr unsigned SECOND_SPACE_BIT = 3;
+constexpr unsigned END_POSITION = 2;
+constexpr unsigned END_BIT = 3;
 
 /** 一个键位：PC 的键位名（KeyboardEvent.code）与它在矩阵里的位置。 */
 struct KeyPosition {
   const char* code;
-  std::uint8_t group;
-  /** 读 $4017 时的位号，1 到 4。 */
+  /** 扫描位置，1 到 13。 */
+  std::uint8_t position;
+  /** 0 前半边，1 后半边。 */
+  std::uint8_t half;
+  /** 半边里的键序号，0 到 3，对应 $4017 的位 1 到 4。 */
   std::uint8_t bit;
-  /** 属于高半还是低半。 */
-  bool high;
 };
 
-/**
- * 键位表：照 FCEUX 定制版 Simulate/KeyBoardSubor.h 的 bOut == FALSE 那一边，
- * 也就是按真机键盘排布的那一套。每组的低半与高半各 4 个键，占 $4017 的位 1-4。
- */
-const std::vector<KeyPosition>& keyTable() {
-  static const std::vector<KeyPosition> table = {
-      // 第 1 组：低半 F2 E 5 V，高半 4 G F C
-      {"F2", 1, 1, false}, {"KeyE", 1, 2, false}, {"Digit5", 1, 3, false}, {"KeyV", 1, 4, false},
-      {"Digit4", 1, 1, true}, {"KeyG", 1, 2, true}, {"KeyF", 1, 3, true}, {"KeyC", 1, 4, true},
-      // 第 2 组：低半 F1 W 3 X，高半 2 D S End
-      {"F1", 2, 1, false}, {"KeyW", 2, 2, false}, {"Digit3", 2, 3, false}, {"KeyX", 2, 4, false},
-      {"Digit2", 2, 1, true}, {"KeyD", 2, 2, true}, {"KeyS", 2, 3, true}, {"End", 2, 4, true},
-      // 第 3 组：低半 F8 PageUp Delete Home，高半 Insert Backspace PageDown ArrowRight
-      {"F8", 3, 1, false}, {"PageUp", 3, 2, false}, {"Delete", 3, 3, false}, {"Home", 3, 4, false},
-      {"Insert", 3, 1, true}, {"Backspace", 3, 2, true}, {"PageDown", 3, 3, true}, {"ArrowRight", 3, 4, true},
-      // 第 4 组：低半 F5 O 0 Period，高半 9 I L Comma
-      {"F5", 4, 1, false}, {"KeyO", 4, 2, false}, {"Digit0", 4, 3, false}, {"Period", 4, 4, false},
-      {"Digit9", 4, 1, true}, {"KeyI", 4, 2, true}, {"KeyL", 4, 3, true}, {"Comma", 4, 4, true},
-      // 第 5 组：低半 F7 BracketLeft Backslash ArrowDown，高半 BracketRight Enter ArrowUp ArrowLeft
-      {"F7", 5, 1, false}, {"BracketLeft", 5, 2, false}, {"Backslash", 5, 3, false}, {"ArrowDown", 5, 4, false},
-      {"BracketRight", 5, 1, true}, {"Enter", 5, 2, true}, {"NumpadEnter", 5, 2, true}, {"ArrowUp", 5, 3, true}, {"ArrowLeft", 5, 4, true},
-      // 第 6 组：低半 Escape A 1 ControlLeft，高半 KeyQ CapsLock Z Pause
-      {"Escape", 6, 1, false}, {"KeyA", 6, 2, false}, {"Digit1", 6, 3, false}, {"ControlLeft", 6, 4, false},
-      {"ControlRight", 6, 4, false},
-      {"KeyQ", 6, 1, true}, {"CapsLock", 6, 2, true}, {"KeyZ", 6, 3, true}, {"Pause", 6, 4, true},
-      // 第 7 组：低半 F4 U 8 J，高半 7 Y K M
-      {"F4", 7, 1, false}, {"KeyU", 7, 2, false}, {"Digit8", 7, 3, false}, {"KeyJ", 7, 4, false},
-      {"Digit7", 7, 1, true}, {"KeyY", 7, 2, true}, {"KeyK", 7, 3, true}, {"KeyM", 7, 4, true},
-      // 第 8 组：低半 F6 P Equal ShiftLeft，高半 Minus Semicolon Quote Slash
-      {"F6", 8, 1, false}, {"KeyP", 8, 2, false}, {"Equal", 8, 3, false}, {"ShiftLeft", 8, 4, false},
-      {"ShiftRight", 8, 4, false},
-      {"Minus", 8, 1, true}, {"Semicolon", 8, 2, true}, {"Quote", 8, 3, true}, {"Slash", 8, 4, true},
-      // 第 9 组：低半 F3 R 6 B，高半 T H N Space
-      {"F3", 9, 1, false}, {"KeyR", 9, 2, false}, {"Digit6", 9, 3, false}, {"KeyB", 9, 4, false},
-      {"KeyT", 9, 1, true}, {"KeyH", 9, 2, true}, {"KeyN", 9, 3, true}, {"Space", 9, 4, true},
-      // 第 11 组：低半 F12 Numpad1 Numpad2 Numpad8，高半 Numpad4 Numpad7 F11 AltLeft
-      {"F12", 11, 1, false}, {"Numpad1", 11, 2, false}, {"Numpad2", 11, 3, false}, {"Numpad8", 11, 4, false},
-      {"Numpad4", 11, 1, true}, {"Numpad7", 11, 2, true}, {"F11", 11, 3, true}, {"AltLeft", 11, 4, true},
-      // 第 12 组：低半 F10 Numpad5 Divide NumLock，高半 Subtract Add Multiply Numpad9
-      {"F10", 12, 1, false}, {"Numpad5", 12, 2, false}, {"Divide", 12, 3, false}, {"NumLock", 12, 4, false},
-      {"Subtract", 12, 1, true}, {"Add", 12, 2, true}, {"Multiply", 12, 3, true}, {"Numpad9", 12, 4, true},
-      // 第 13 组：低半 F9 Numpad3 NumpadDecimal Numpad0，高半 Backquote Numpad6 AltRight Tab
-      {"F9", 13, 1, false}, {"Numpad3", 13, 2, false}, {"NumpadDecimal", 13, 3, false}, {"Numpad0", 13, 4, false},
-      {"Backquote", 13, 1, true}, {"Numpad6", 13, 2, true}, {"AltRight", 13, 3, true}, {"Tab", 13, 4, true}};
-  return table;
+/** 小霸王键位表：位置 10 没有键位名（见“扩展键盘”标志）。 */
+constexpr KeyPosition SUBOR_KEYS[] = {
+    {"Digit4", 1, 0, 0}, {"KeyG", 1, 0, 1}, {"KeyF", 1, 0, 2}, {"KeyC", 1, 0, 3},
+    {"F2", 1, 1, 0}, {"KeyE", 1, 1, 1}, {"Digit5", 1, 1, 2}, {"KeyV", 1, 1, 3},
+    {"Digit2", 2, 0, 0}, {"KeyD", 2, 0, 1}, {"KeyS", 2, 0, 2}, {"End", 2, 0, 3},
+    {"F1", 2, 1, 0}, {"KeyW", 2, 1, 1}, {"Digit3", 2, 1, 2}, {"KeyX", 2, 1, 3},
+    {"Insert", 3, 0, 0}, {"Backspace", 3, 0, 1}, {"PageDown", 3, 0, 2}, {"ArrowRight", 3, 0, 3},
+    {"F8", 3, 1, 0}, {"PageUp", 3, 1, 1}, {"Delete", 3, 1, 2}, {"Home", 3, 1, 3},
+    {"Digit9", 4, 0, 0}, {"KeyI", 4, 0, 1}, {"KeyL", 4, 0, 2}, {"Comma", 4, 0, 3},
+    {"F5", 4, 1, 0}, {"KeyO", 4, 1, 1}, {"Digit0", 4, 1, 2}, {"Period", 4, 1, 3},
+    {"BracketRight", 5, 0, 0}, {"Enter", 5, 0, 1}, {"ArrowUp", 5, 0, 2}, {"ArrowLeft", 5, 0, 3},
+    {"F7", 5, 1, 0}, {"BracketLeft", 5, 1, 1}, {"Backslash", 5, 1, 2}, {"ArrowDown", 5, 1, 3},
+    {"KeyQ", 6, 0, 0}, {"CapsLock", 6, 0, 1}, {"KeyZ", 6, 0, 2}, {"Tab", 6, 0, 3},
+    {"Escape", 6, 1, 0}, {"KeyA", 6, 1, 1}, {"Digit1", 6, 1, 2}, {"ControlLeft", 6, 1, 3},
+    {"Digit7", 7, 0, 0}, {"KeyY", 7, 0, 1}, {"KeyK", 7, 0, 2}, {"KeyM", 7, 0, 3},
+    {"F4", 7, 1, 0}, {"KeyU", 7, 1, 1}, {"Digit8", 7, 1, 2}, {"KeyJ", 7, 1, 3},
+    {"Minus", 8, 0, 0}, {"Semicolon", 8, 0, 1}, {"Quote", 8, 0, 2}, {"Slash", 8, 0, 3},
+    {"F6", 8, 1, 0}, {"KeyP", 8, 1, 1}, {"Equal", 8, 1, 2}, {"ShiftLeft", 8, 1, 3}, {"ShiftRight", 8, 1, 3},
+    {"KeyT", 9, 0, 0}, {"KeyH", 9, 0, 1}, {"KeyN", 9, 0, 2}, {"Space", 9, 0, 3},
+    {"F3", 9, 1, 0}, {"KeyR", 9, 1, 1}, {"Digit6", 9, 1, 2}, {"KeyB", 9, 1, 3},
+    {"AltLeft", 11, 0, 0}, {"Numpad4", 11, 0, 1}, {"Numpad7", 11, 0, 2}, {"F11", 11, 0, 3},
+    {"F12", 11, 1, 0}, {"Numpad1", 11, 1, 1}, {"Numpad2", 11, 1, 2}, {"Numpad8", 11, 1, 3},
+    {"NumpadSubtract", 12, 0, 0}, {"NumpadAdd", 12, 0, 1}, {"NumpadMultiply", 12, 0, 2}, {"Numpad9", 12, 0, 3},
+    {"F10", 12, 1, 0}, {"Numpad5", 12, 1, 1}, {"NumpadDivide", 12, 1, 2}, {"NumLock", 12, 1, 3},
+    {"Backquote", 13, 0, 0}, {"Numpad6", 13, 0, 1}, {"Pause", 13, 0, 2}, {"Space", 13, 0, 3},
+    {"F9", 13, 1, 0}, {"Numpad3", 13, 1, 1}, {"NumpadDecimal", 13, 1, 2}, {"Numpad0", 13, 1, 3}};
+
+/** 步步高键位表：位置 10 没有键位名（见“扩展键盘”标志）。 */
+constexpr KeyPosition BBG_KEYS[] = {
+    {"Digit4", 1, 0, 0}, {"KeyG", 1, 0, 1}, {"KeyF", 1, 0, 2}, {"KeyC", 1, 0, 3},
+    {"F2", 1, 1, 0}, {"KeyE", 1, 1, 1}, {"Digit5", 1, 1, 2}, {"KeyV", 1, 1, 3},
+    {"Digit2", 2, 0, 0}, {"KeyD", 2, 0, 1}, {"KeyS", 2, 0, 2}, {"End", 2, 0, 3},
+    {"F1", 2, 1, 0}, {"KeyW", 2, 1, 1}, {"Digit3", 2, 1, 2}, {"KeyX", 2, 1, 3},
+    {"Insert", 3, 0, 0}, {"Backspace", 3, 0, 1}, {"PageDown", 3, 0, 2}, {"ArrowRight", 3, 0, 3},
+    {"F8", 3, 1, 0}, {"PageUp", 3, 1, 1}, {"Delete", 3, 1, 2}, {"Home", 3, 1, 3},
+    {"Digit9", 4, 0, 0}, {"KeyI", 4, 0, 1}, {"KeyL", 4, 0, 2}, {"Comma", 4, 0, 3},
+    {"F5", 4, 1, 0}, {"KeyO", 4, 1, 1}, {"Digit0", 4, 1, 2}, {"Period", 4, 1, 3},
+    {"BracketRight", 5, 0, 0}, {"Enter", 5, 0, 1}, {"NumpadEnter", 5, 0, 1}, {"ArrowUp", 5, 0, 2},
+    {"ArrowLeft", 5, 0, 3},
+    {"F7", 5, 1, 0}, {"BracketLeft", 5, 1, 1}, {"Backslash", 5, 1, 2}, {"ArrowDown", 5, 1, 3},
+    {"KeyQ", 6, 0, 0}, {"CapsLock", 6, 0, 1}, {"KeyZ", 6, 0, 2}, {"Pause", 6, 0, 3},
+    {"Escape", 6, 1, 0}, {"KeyA", 6, 1, 1}, {"Digit1", 6, 1, 2}, {"ControlLeft", 6, 1, 3},
+    {"ControlRight", 6, 1, 3},
+    {"Digit7", 7, 0, 0}, {"KeyY", 7, 0, 1}, {"KeyK", 7, 0, 2}, {"KeyM", 7, 0, 3},
+    {"F4", 7, 1, 0}, {"KeyU", 7, 1, 1}, {"Digit8", 7, 1, 2}, {"KeyJ", 7, 1, 3},
+    {"Minus", 8, 0, 0}, {"Semicolon", 8, 0, 1}, {"Quote", 8, 0, 2}, {"Slash", 8, 0, 3},
+    {"F6", 8, 1, 0}, {"KeyP", 8, 1, 1}, {"Equal", 8, 1, 2}, {"ShiftLeft", 8, 1, 3}, {"ShiftRight", 8, 1, 3},
+    {"KeyT", 9, 0, 0}, {"KeyH", 9, 0, 1}, {"KeyN", 9, 0, 2}, {"Space", 9, 0, 3},
+    {"F3", 9, 1, 0}, {"KeyR", 9, 1, 1}, {"Digit6", 9, 1, 2}, {"KeyB", 9, 1, 3},
+    {"Numpad4", 11, 0, 1}, {"Numpad7", 11, 0, 2}, {"F11", 11, 0, 3},
+    {"F12", 11, 1, 0}, {"Numpad1", 11, 1, 1}, {"Numpad2", 11, 1, 2}, {"Numpad8", 11, 1, 3},
+    {"NumpadSubtract", 12, 0, 0}, {"NumpadAdd", 12, 0, 1}, {"NumpadMultiply", 12, 0, 2}, {"Numpad9", 12, 0, 3},
+    {"F10", 12, 1, 0}, {"Numpad5", 12, 1, 1}, {"NumpadDivide", 12, 1, 2}, {"NumLock", 12, 1, 3},
+    {"Backquote", 13, 0, 0}, {"Numpad6", 13, 0, 1}, {"AltLeft", 13, 0, 2}, {"AltRight", 13, 0, 2},
+    {"Tab", 13, 0, 3},
+    {"F9", 13, 1, 0}, {"Numpad3", 13, 1, 1}, {"NumpadDecimal", 13, 1, 2}, {"Numpad0", 13, 1, 3}};
+
+/** 键位表。 */
+std::span<const KeyPosition> keyTable(KeyboardSubor::KeyTable table) {
+  if (table == KeyboardSubor::KeyTable::Bbg) return BBG_KEYS;
+  return SUBOR_KEYS;
 }
 
-/** 键位名到矩阵位置的索引（一个键位名可能不止一个位置）。 */
-const std::unordered_multimap<std::string_view, const KeyPosition*>& keyIndex() {
-  static const auto index = [] {
-    std::unordered_multimap<std::string_view, const KeyPosition*> result;
-    for (const KeyPosition& position : keyTable()) result.emplace(position.code, &position);
-    return result;
-  }();
-  return index;
+}  /* namespace */
+
+KeyboardSubor::KeyboardSubor(KeyTable table) : table_(table), pressed_(keyTable(table).size(), false) {
+  rebuildMatrix();
 }
 
-}  // namespace
-
-void KeyboardSubor::write(std::uint8_t value) {
-  if (value == CMD_RESET) {
-    group_ = 0;
-    highHalf_ = false;
-    enabled_ = true;
-    return;
-  }
-  if (value == CMD_NEXT) {
-    group_ = (group_ + 1) % (GROUPS + 1);
-    highHalf_ = !highHalf_;
-    enabled_ = true;
-    return;
-  }
-  if (value == CMD_HALF) {
-    highHalf_ = !highHalf_;
-    enabled_ = true;
-    return;
-  }
-  // 其他命令（含写 0 关掉手柄选通）不改变状态。
-}
-
-std::uint8_t KeyboardSubor::read() const {
-  /*
-   * 照 FCEUX 定制版 Simulate/KeyBoardSubor.h 的 OnRead：
-   * 读出以 0xFF 起始，只有按下的键才把对应位清 0，没按下的位保持 1。
-   * 未复位（没写过 $05）时不驱动数据线，读出 0xFF。
-   * 第 0 组是复位态，第 10 组整组无键，都读出 0xFF。
-   */
-  if (!enabled_) return 0xFF;
-  // 第 0 组是复位态，读出 0xFF。
-  if (group_ == 0) return 0xFF;
-  // 第 10 组整组无键，原版把位 1-4 全清 0（读出全 0）。
-  if (group_ == 10) return static_cast<std::uint8_t>(0xFF & ~DATA_MASK);
-  const std::uint8_t pressed = static_cast<std::uint8_t>((groups_[group_] >> (highHalf_ ? 4 : 0)) & 0x0F);
-  return static_cast<std::uint8_t>(0xFF & ~(pressed << 1));
-}
-
-bool KeyboardSubor::setKey(std::string_view code, bool down) {
-  const auto [first, last] = keyIndex().equal_range(code);
-  if (first == last) return false;
-  for (auto it = first; it != last; ++it) {
-    const KeyPosition& position = *it->second;
-    const std::uint8_t mask = static_cast<std::uint8_t>(1U << ((position.high ? 4 : 0) + position.bit - 1));
-    groups_[position.group] = down ? static_cast<std::uint8_t>(groups_[position.group] | mask)
-                                   : static_cast<std::uint8_t>(groups_[position.group] & ~mask);
-  }
-  return true;
+/** 换接线方式：扫描位置回到起点，按新接线重建矩阵。 */
+void KeyboardSubor::setLayout(Layout layout, bool altAtEnd) {
+  layout_ = layout;
+  altAtEnd_ = altAtEnd;
+  reset();
+  rebuildMatrix();
 }
 
 void KeyboardSubor::reset() {
-  group_ = 0;
-  highHalf_ = false;
-  enabled_ = false;
+  position_ = 0;
+  firstHalf_ = false;
+  strobe_ = false;
+  halfLineHigh_ = false;
+  row_ = 0;
 }
 
-}  // namespace ember::logic::hardware
+/**
+ * 完整接线按两条线的边沿扩描：位 0 从 1 变 0 回到位置 1 的前半边，位 1 从 1 变 0 位置加 1
+ * （过了位置 13 回到位置 1），位 1 为 1 时读后半边。固件先写 $04 再写 $06 与先写 $06 再写 $04
+ * 都能扩描，后一种不会先让位置加 1。
+ */
+void KeyboardSubor::writeByEdges(std::uint8_t value) {
+  const bool strobe = (value & BIT_STROBE) != 0;
+  if (strobe_ && !strobe) {
+    row_ = 0;
+    halfLineHigh_ = false;
+  }
+  strobe_ = strobe;
+  const bool wasHigh = halfLineHigh_;
+  halfLineHigh_ = (value & BIT_HALF) != 0;
+  if (wasHigh && !halfLineHigh_) row_ = (row_ + 1) % POSITIONS;
+  position_ = row_ + 1;
+  firstHalf_ = !halfLineHigh_;
+}
+
+/** 写 $4016：$05 回到起点，$04 位置加 1 并翻转半边（过了最后一个位置回到 0），$06 只翻转半边。 */
+void KeyboardSubor::write(std::uint8_t value) {
+  if ((value & BIT_SCAN) == 0) return;
+  if (layout_ == Layout::Full || layout_ == Layout::FullAltAtPause) {
+    writeByEdges(value);
+    return;
+  }
+  if (value == SCAN_RESET) {
+    firstHalf_ = false;
+    position_ = 0;
+  } else if (value == SCAN_NEXT_POSITION) {
+    if (++position_ > lastPosition()) position_ = 0;
+    firstHalf_ = !firstHalf_;
+  } else if (value == SCAN_TOGGLE_HALF) {
+    firstHalf_ = !firstHalf_;
+  }
+}
+
+/** 读 $4017：位置 1 到 13 上当前半边的 4 个键放在位 1-4（按下为 0），位置 0 读出全部松开。 */
+std::uint8_t KeyboardSubor::read() const {
+  std::uint8_t value = DATA_MASK;
+  if (position_ >= 1 && position_ <= POSITIONS) {
+    const std::uint8_t down = matrix_[position_][firstHalf_ ? FIRST_HALF : SECOND_HALF];
+    value = static_cast<std::uint8_t>(value & ~(down << 1));
+  }
+  return value;
+}
+
+/** 按键位表找到所有对应的位置（左右 Shift、两处空格等）。 */
+bool KeyboardSubor::setKey(std::string_view code, bool down) {
+  bool found = false;
+  const std::span<const KeyPosition> table = keyTable(table_);
+  for (std::size_t index = 0; index < table.size(); ++index) {
+    if (code == table[index].code) {
+      pressed_[index] = down;
+      found = true;
+    }
+  }
+  if (found) rebuildMatrix();
+  return found;
+}
+
+void KeyboardSubor::releaseAll() {
+  pressed_.assign(pressed_.size(), false);
+  rebuildMatrix();
+}
+
+unsigned KeyboardSubor::lastPosition() const {
+  return layout_ == Layout::Reduced ? REDUCED_POSITIONS : POSITIONS;
+}
+
+/** 由按下的键位算出矩阵，再按接线把 Alt、Pause 换位，最后放上“扩展键盘”标志。 */
+void KeyboardSubor::rebuildMatrix() {
+  for (auto& position : matrix_) position.fill(0);
+  if (layout_ != Layout::FullAltAtPause) matrix_[EXTENDED_FLAG_POSITION][SECOND_HALF] = EXTENDED_FLAG_KEYS;
+  const bool altSwapped = layout_ == Layout::Extended || layout_ == Layout::FullAltAtPause;
+  const std::span<const KeyPosition> table = keyTable(table_);
+  for (std::size_t index = 0; index < table.size(); ++index) {
+    if (!pressed_[index]) continue;
+    unsigned position = table[index].position;
+    const unsigned half = table[index].half;
+    unsigned bit = table[index].bit;
+    if (altSwapped && half == FIRST_HALF) {
+      if (position == ALT_POSITION && bit == ALT_BIT) {
+        position = PAUSE_POSITION;
+        bit = PAUSE_BIT;
+      } else if (position == PAUSE_POSITION && bit == PAUSE_BIT) {
+        position = ALT_POSITION;
+        bit = ALT_BIT;
+      } else if (layout_ == Layout::Extended && position == PAUSE_POSITION && bit == SECOND_SPACE_BIT) {
+        continue;
+      }
+    }
+    matrix_[position][half] = static_cast<std::uint8_t>(matrix_[position][half] | (1U << bit));
+    /* Alt 也接在 End 位置的精简键盘：Alt 按下时 End 那一位也为按下。 */
+    if (altAtEnd_ && layout_ == Layout::Reduced && position == ALT_POSITION && half == FIRST_HALF && bit == ALT_BIT) {
+      matrix_[END_POSITION][FIRST_HALF] = static_cast<std::uint8_t>(matrix_[END_POSITION][FIRST_HALF] | (1U << END_BIT));
+    }
+  }
+}
+
+}  /* namespace ember::logic::hardware */

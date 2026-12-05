@@ -1,7 +1,8 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：sb97-board.hpp
- * 说明：主机型号 sb97（小霸王 97 学习机）主板上的存储与整机寄存器：1MB 的 BIOS ROM、128K 的程序 RAM、8K 的工作 RAM、8K 的字符 RAM、2K 的名称表显存，以及 $5000 起的整机寄存器。
+ * 说明：主机型号 sb97（小霸王 97 学习机）主板上的存储与整机寄存器：1MB 的 BIOS ROM、
+ *       128K 的程序 RAM、8K 的工作 RAM、8K 的字符 RAM、2K 的名称表显存，以及 $5000 起的整机寄存器。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-17
@@ -9,15 +10,23 @@
  *       CPU 地址 $4020-$FFFF：
  *         $4020-$40FF 读出 0、写入忽略；$4100-$4FFF 没有器件；
  *         $5000 程序页（写）：位 7 为 0 选 ROM，为 1 选 128K 的程序 RAM；
- *         $5200 整机控制（写）：位 0 名称表镜像（1 水平、0 垂直），位 2 为 1 是 32K 模式，位 0、1 等于 2 时背景图案表按名称表序号选（见 backgroundUsesTableOne）；
- *         $5300 语音芯片：读状态、写码流字节；$5500-$5507 软驱控制器写（$5501 对应寄存器 2，$5500 对应寄存器 7，其余取低 3 位），$5600-$5607 读；其余 $5000-$5FFF 没有器件；
+ *         $5200 整机控制（写）：位 0 名称表镜像（1 水平、0 垂直），位 2 为 1 是 32K 模式，
+ *         位 0、1 等于 2 时背景图案表按名称表序号选（见 backgroundUsesTableOne）；
+ *         $5300 语音芯片：读状态、写码流字节；$5500-$5507 软驱控制器写（$5501 对应寄存器 2，
+ *         $5500 对应寄存器 7，其余取低 3 位），$5600-$5607 读；其余 $5000-$5FFF 没有器件；
  *         $6000-$7FFF：8K 工作 RAM；
  *         $8000-$FFFF 程序窗口：
- *           16K 模式：$8000-$BFFF 是第 $5000 页（按 64 页取模；RAM 模式下是程序 RAM 的第 $5000&7 个 16K），$C000-$FFFF 固定是 ROM 第 0 页；
- *           32K 模式：$8000-$FFFF 是 ROM 的第 $5000 个 32K（按 32 个取模；RAM 模式下是程序 RAM 的第 $5000&3 个 32K，可写）；
+ *           16K 模式：$8000-$BFFF 是第 $5000 页（按 64 页取模；
+ *           RAM 模式下是程序 RAM 的第 $5000&7 个 16K），$C000-$FFFF 固定是 ROM 第 0 页；
+ *           32K 模式：$8000-$FFFF 是 ROM 的第 $5000 个 32K（按 32 个取模；
+ *           RAM 模式下是程序 RAM 的第 $5000&3 个 32K，可写）；
  *           ROM 与第 0 页的写入忽略；
  *       PPU 地址：$0000-$1FFF 是字符 RAM，$2000-$2FFF 是名称表显存（2K，按 $5200 位 0 镜像）；
- *       软驱控制器的中断标志直接接到 CPU 的 IRQ 线：每次访问软驱寄存器之后与控制器请求中断时都按标志刷新这条线；
+ *       背景图案表的选择由“背景图案表跟随名称表”
+ *       电路（mapper-chips/nametable-pattern）在 PPU 侧改写背景的图案读取，
+ *       开关按 backgroundUsesTableOne 设置；
+ *       软驱控制器的中断标志直接接到 CPU 的 IRQ 线：
+ *       每次访问软驱寄存器之后与控制器请求中断时都按标志刷新这条线；
  *       上电后寄存器为 0，存储清零。
  * ------------------------------------------------------------------------
  */
@@ -29,11 +38,12 @@
 #include <cstdint>
 #include <vector>
 
+#include "bootstrap/machines/common/fdc-port-bridge.hpp"
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/irq-line.hpp"
-#include "bootstrap/machines/common/fdc-port-bridge.hpp"
 #include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
+#include "logic/hardware/mapper-chips/nametable-pattern/nametable-pattern.hpp"
 #include "logic/hardware/speech-lpc/speech-lpc.hpp"
 
 namespace ember::bootstrap {
@@ -100,12 +110,13 @@ class Sb97Board final {
   void refreshFdcInterrupt();
 
   /**
-   * 背景图块是否用图案表 1（交给 PPU 的背景图案表选择）：名称表 2 的图块总是用；名称表 1、3 的图块在 $5200 位 0、1 等于 2 时用。
+   * 背景图块是否用图案表 1（设置背景图案表电路的开关）：
+   * 名称表 2 的图块总是用；名称表 1、3 的图块在 $5200 位 0、1 等于 2 时用。
    * @param nametable 取图块时的名称表序号（0 到 3，镜像之前的逻辑序号）。
    */
   [[nodiscard]] bool backgroundUsesTableOne(unsigned nametable) const;
 
-  // 调试与测试用
+  /* 调试与测试用 */
   [[nodiscard]] const std::vector<std::uint8_t>& rom() const { return rom_; }
   [[nodiscard]] const std::vector<std::uint8_t>& programRam() const { return programRam_; }
   [[nodiscard]] std::vector<std::uint8_t>& programRam() { return programRam_; }
@@ -154,6 +165,8 @@ class Sb97Board final {
   [[nodiscard]] bool horizontalMirroring() const { return (control_ & 0x01U) != 0; }
   [[nodiscard]] bool tableSwitch() const { return (control_ & 0x03U) == 0x02U; }
   [[nodiscard]] std::size_t nametableOffset(std::uint16_t address) const;
+  /** 按 backgroundUsesTableOne 重新设置背景图案表电路的开关（$5200 变化时）。 */
+  void updateBackgroundTables();
 
   contracts::hardware::IrqLine& irq_;
   contracts::hardware::SignalSource irqSource_;
@@ -171,6 +184,8 @@ class Sb97Board final {
 
   std::uint8_t programPage_{0};
   std::uint8_t control_{0};
+  /** 背景图案表跟随名称表的电路：名称表 n 的开关为 1 时这张名称表的背景图块读图案表 1。 */
+  logic::hardware::mapper_chips::NametablePattern backgroundTables_;
 };
 
 /** 软驱控制器的中断汇集器：控制器请求中断时让主板刷新 IRQ 线。 */
@@ -185,4 +200,4 @@ class Sb97FdcInterrupt final : public contracts::hardware::InterruptSink {
   Sb97Board* board_{nullptr};
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

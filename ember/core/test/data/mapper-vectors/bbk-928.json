@@ -1,0 +1,33 @@
+{
+  "plugin": "bbk-928",
+  "image": {
+    "mapper": 171,
+    "variant": 3,
+    "prgKiB": 512
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$E000", "storage": "prg", "offset": 516096 }
+      ]
+    },
+    {
+      "write": "$FFE0",
+      "value": 2
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 16384 }
+      ]
+    },
+    {
+      "write": "$FFE3",
+      "value": 5
+    },
+    {
+      "expectMap": [
+        { "address": "$E000", "storage": "prg", "offset": 40960 }
+      ]
+    }
+  ]
+}

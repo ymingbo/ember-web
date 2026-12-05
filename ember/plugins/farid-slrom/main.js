@@ -1,13 +1,11 @@
-/*
- * ------------------------------------------------------------------------
- * 名称：main.js
- * 说明：Farid SLROM的寄存器逻辑。
- * 作者：sungbin
- * 邮箱：sungbin@3578.cn
- * 日期：2026-11-17
- * 备注：寄存器写入后统一重新计算各窗口，与状态保持一致。
- * ------------------------------------------------------------------------
- */
+// ------------------------------------------------------------------------
+// 名称：main.js
+// 说明：Farid SLROM的寄存器逻辑。
+// 作者：sungbin
+// 邮箱：sungbin@3578.cn
+// 日期：2026-11-17
+// 备注：寄存器写入后统一重新计算各窗口，与状态保持一致。
+// ------------------------------------------------------------------------
 
 const MIRRORING = ['single0', 'single1', 'vertical', 'horizontal'];
 let lastWriteCycle = -1000;
@@ -64,7 +62,8 @@ function update(ctx) {
     setChr(ctx.window('chr-1000'), (state.chr0 & 0x1E) + 1);
   }
 
-  // $6000-$7FFF 的 RAM：32K（SXROM）按 CHR 位 2-3 选 8K，8K+8K（SOROM）按 CHR 位 3 选存档或工作，其余 8K。
+  // $6000-$7FFF 的 RAM：32K（SXROM）按 CHR 位 2-3 选 8K，
+  // 8K+8K（SOROM）按 CHR 位 3 选存档或工作，其余 8K。
   const save = ctx.storage('save').size;
   const work = ctx.storage('work').size;
   const total = save + work;

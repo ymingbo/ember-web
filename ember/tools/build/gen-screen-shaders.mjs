@@ -26,6 +26,7 @@ const SDK_BIN = 'C:\\Program Files (x86)\\Windows Kits\\10\\bin';
 const SHADERS = [
   { entry: 'vertexMain', profile: 'vs_4_0_level_9_1', name: 'kScreenVertexShader' },
   { entry: 'pixelMain', profile: 'ps_4_0_level_9_1', name: 'kScreenPixelShader' },
+  { entry: 'greenMain', profile: 'ps_4_0_level_9_1', name: 'kScreenGreenShader' },
   { entry: 'glassMain', profile: 'ps_4_0_level_9_1', name: 'kScreenGlassShader' }
 ];
 

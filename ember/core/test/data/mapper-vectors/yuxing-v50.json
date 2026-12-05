@@ -1,0 +1,60 @@
+{
+  "plugin": "yuxing-v50",
+  "image": {
+    "mapper": 169,
+    "crc32Prg": "3B02AF09",
+    "prgKiB": 512
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 0 },
+        { "address": "$C000", "storage": "prg", "offset": 16384 }
+      ]
+    },
+    {
+      "write": "$4800",
+      "value": 3
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 98304 },
+        { "address": "$C000", "storage": "prg", "offset": 114688 }
+      ]
+    },
+    {
+      "write": "$5500",
+      "value": 4
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 0 },
+        { "address": "$C000", "storage": "prg", "offset": 114688 }
+      ]
+    },
+    {
+      "write": "$8000",
+      "value": 5
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 81920 }
+      ]
+    },
+    {
+      "write": "$5500",
+      "value": 12,
+      "expectNametable": [
+        { "address": "$2800", "a10": true },
+        { "address": "$2400", "a10": false }
+      ]
+    },
+    { "write": "$4200", "value": 1 },
+    { "write": "$4201", "value": 2 },
+    { "write": "$4205", "value": 3, "expectDeviceWrites": { "fdc": [["r7", 1], ["r2", 2], ["r5", 3]] } },
+    { "write": "$42C4", "value": 4, "expectDeviceWrites": { "fdc": [["r1", 4]] } },
+    { "deviceValues": { "fdc": { "r1": "$5A" } }, "read": "$42C4", "expect": "$5A", "expectDeviceReads": { "fdc": ["r1"] } },
+    { "write": "$4700", "value": "$FF", "expectDeviceWrites": { "speech": [["scrambled", "$FF"]] } },
+    { "deviceValues": { "speech": { "status": "$40" } }, "read": "$4701", "expect": "$40", "expectDeviceReads": { "speech": ["status"] } }
+  ]
+}

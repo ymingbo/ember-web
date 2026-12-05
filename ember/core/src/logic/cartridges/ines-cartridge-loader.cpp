@@ -5,6 +5,7 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
+ * 备注：无
  * ------------------------------------------------------------------------
  */
 
@@ -13,6 +14,7 @@
 #include <utility>
 
 #include "logic/cartridges/ines-parser.hpp"
+#include "contracts/hardware/cartridge-host.hpp"
 
 namespace ember::logic::cartridges {
 
@@ -28,8 +30,8 @@ contracts::mappers::CartridgeImage InesCartridgeLoader::parse(std::span<const st
 contracts::mappers::MapperMatch InesCartridgeLoader::match(const contracts::mappers::CartridgeDescription& description) const { return factory_->match(description); }
 
 std::unique_ptr<contracts::mappers::MapperCartridge> InesCartridgeLoader::assemble(const contracts::cartridges::CartridgePlan& plan, contracts::hardware::IrqOutput& irq,
-                                                                                    contracts::hardware::PadSink& pads) const {
+                                                                                    contracts::hardware::CartridgeHost& pads) const {
   return factory_->create(plan.match, plan.image, irq, pads);
 }
 
-}  // namespace ember::logic::cartridges
+}  /* namespace ember::logic::cartridges */

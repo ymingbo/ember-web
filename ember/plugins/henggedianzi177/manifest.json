@@ -7,8 +7,12 @@
   "description": "亨格电子（mapper 177）：$8000-$FFFF 写入值整个作为 32K 的 PRG bank 号（超过 bank 数取模），位 5 选名称表镜像（1 为水平）；CHR 固定 8K。",
   "host": ["fc"],
   "match": [
-    { "mapper": 177 }
+    { "mapper": 177 },
+    { "mapper": 177, "crc32Prg": "F58761D0", "profile": "reduced-ser24" }
   ],
+  "profiles": {
+    "reduced-ser24": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }, { "id": "mouse", "device": "mouse-subor24" }] }
+  },
   "storage": [
     { "id": "prg", "kind": "rom", "from": "file.prg" },
     { "id": "chr", "kind": "rom", "from": "file.chr", "fallback": { "kind": "ram", "size": { "header": "chrRam", "default": 8192 } } },

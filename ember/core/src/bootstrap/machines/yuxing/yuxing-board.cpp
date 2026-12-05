@@ -1,10 +1,12 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：yuxing-board.cpp
- * 说明：裕兴学习机主板的实现：CPU 与 PPU 两侧的存储译码、整机寄存器、MMC3 模式、汉字单色模式与 4 分屏。
+ * 说明：裕兴学习机主板的实现：CPU 与 PPU 两侧的存储译码、
+ *       整机寄存器、MMC3 模式、汉字单色模式与 4 分屏。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-21
+ * 备注：无
  * ------------------------------------------------------------------------
  */
 
@@ -16,6 +18,7 @@
 
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/video/background-fetch.hpp"
 
 namespace ember::bootstrap {
 
@@ -35,7 +38,10 @@ constexpr std::size_t PROGRAM_RAM_PAGES = YuxingBoard::PROGRAM_RAM_SIZE / WINDOW
 constexpr std::size_t ROM_PAGES = YuxingBoard::ROM_SIZE / WINDOW_SIZE;
 /** MMC3 模式的程序页号取低 6 位，落在程序 RAM 的前 512K。 */
 constexpr std::uint8_t MMC3_PROGRAM_BANK_MASK = 0x3F;
-/** $6000 窗口在 reg5500 位 0-1 为 0 时接程序 RAM 的这一页（8K 页号，在 480K 处）；页号还要与程序 RAM 掩码相与。 */
+/**
+ * $6000 窗口在 reg5500 位 0-1 为 0 时接程序 RAM 的这一页（8K 页号，
+ * 在 480K 处）；页号还要与程序 RAM 掩码相与。
+ */
 constexpr std::size_t DEFAULT_WORK_PAGE = 0x3C;
 /** 128K 程序 RAM、32K 字符 RAM 的型号（V7.0、V8.0-C、V8.2-D、V8.3-D）的 ROM 校验值。 */
 constexpr std::array<std::uint32_t, 4> SMALL_MEMORY_ROM_CRCS{0x3DF65263U, 0x6BA6BD80U, 0x2B1B969EU, 0xA70FD0F3U};
@@ -50,13 +56,6 @@ constexpr std::uint16_t REG5500_ADDRESS_MASK = 0xFF01;
 constexpr std::uint16_t REG5500_ADDRESS = 0x5500;
 /** $5002 的读出值。 */
 constexpr std::uint8_t READ_5002 = 0x02;
-/** 语音数据口协议的命令。 */
-constexpr std::uint8_t SPEECH_RESET = 0x00;
-constexpr std::uint8_t SPEECH_START = 0xFF;
-constexpr std::uint8_t SPEECH_NIBBLE_MASK = 0xF0;
-constexpr std::uint8_t SPEECH_NIBBLE_TAG = 0xC0;
-constexpr std::uint8_t SPEECH_SCRAMBLE = 0x41;
-
 /** CRC-32（IEEE 802.3）的查表；机型目录只能引用硬件模块，所以这里自备一份。 */
 constexpr std::array<std::uint32_t, 256> makeCrcTable() {
   std::array<std::uint32_t, 256> table{};
@@ -110,7 +109,7 @@ bool isRegisterAddress(std::uint16_t address) {
   }
 }
 
-}  // namespace
+}  /* namespace */
 
 YuxingBoard::MemoryMasks YuxingBoard::memoryMasksFor(std::uint32_t romCrc32) {
   return std::find(SMALL_MEMORY_ROM_CRCS.begin(), SMALL_MEMORY_ROM_CRCS.end(), romCrc32) != SMALL_MEMORY_ROM_CRCS.end() ? SMALL_MEMORY_MASKS : LARGE_MEMORY_MASKS;
@@ -153,16 +152,13 @@ void YuxingBoard::reset(bool power) {
   pageRegister_ = 0;
   mmc3Mode_ = false;
   horizontalMirroring_ = false;
-  speechReceiving_ = false;
-  speechNibbles_ = 0;
-  speechByte_ = 0;
   mmc3_.reset();
   text_.reset();
   applyBanks();
   updateTextMode();
 }
 
-// ---------------------------------------------------------------- 窗口
+/* ---------------------------------------------------------------- 窗口 */
 
 void YuxingBoard::setProgramRamWindows(std::size_t firstWindow, std::size_t first8kPage, std::size_t count) {
   for (std::size_t index = 0; index < count; ++index) windows_[firstWindow + index] = Window{CpuLocation::Kind::ProgramRam, ((first8kPage + index) % PROGRAM_RAM_PAGES) * WINDOW_SIZE};
@@ -173,7 +169,10 @@ void YuxingBoard::setRomWindows(std::size_t first8kPage) {
 }
 
 void YuxingBoard::applyBanks() {
-  // MMC3 模式下程序窗口与名称表镜像由 MMC3 电路管；reg5500 位 2 为 1 时 $6000 窗口是电路自己的 8K 工作 RAM。
+  /*
+   * MMC3 模式下程序窗口与名称表镜像由 MMC3 电路管；
+   * reg5500 位 2 为 1 时 $6000 窗口是电路自己的 8K 工作 RAM。
+   */
   if (programRamMode() && mmc3Mode_) {
     windows_[0] = Window{CpuLocation::Kind::Mmc3WorkRam, 0};
     return;
@@ -189,8 +188,10 @@ void YuxingBoard::applyBanks() {
     setRomWindows(static_cast<std::size_t>(reg4800_ & 0x1FU) * 4U);
   }
   horizontalMirroring_ = (reg5500_ & 0x08U) != 0;
-  // $6000 窗口：小容量型号（V8.x，程序 RAM 只有 128K）选择 1-3 接独立的静态 RAM，不占程序 RAM；
-  // 大容量型号是程序 RAM 的 8K 页：位 0-1 与 $3C 按位或。
+  /*
+   * $6000 窗口：小容量型号（V8.x，程序 RAM 只有 128K）选择 1-3 接独立的静态 RAM，不占程序 RAM；
+   * 大容量型号是程序 RAM 的 8K 页：位 0-1 与 $3C 按位或。
+   */
   const unsigned workPage = reg5500_ & 0x03U;
   if (workPage != 0 && programRamMask_ <= SMALL_MEMORY_MASKS.programRam) {
     windows_[0] = Window{CpuLocation::Kind::StaticRam, workPage * WINDOW_SIZE};
@@ -206,9 +207,9 @@ void YuxingBoard::syncMmc3Windows() {
   }
 }
 
-void YuxingBoard::updateTextMode() { text_.setTextMode(textMode()); }
+void YuxingBoard::updateTextMode() { text_.setBitmapMode(textMode()); }
 
-// ---------------------------------------------------------------- 存储译码
+/* ---------------------------------------------------------------- 存储译码 */
 
 YuxingBoard::CpuLocation YuxingBoard::locate(std::uint16_t address) const {
   using Kind = CpuLocation::Kind;
@@ -244,7 +245,7 @@ hw::BusRead YuxingBoard::readCpu(std::uint16_t address, bool sideEffects) {
         case 0x4701:
           return hw::driveBus(speech_.read(address).value);
         default:
-          // 只写的寄存器没有读通路。
+          /* 只写的寄存器没有读通路。 */
           return hw::releaseBus();
       }
     case CpuLocation::Kind::None:
@@ -253,23 +254,7 @@ hw::BusRead YuxingBoard::readCpu(std::uint16_t address, bool sideEffects) {
   return hw::releaseBus();
 }
 
-void YuxingBoard::writeSpeech(std::uint8_t value) {
-  if (value == SPEECH_RESET) {
-    speechReceiving_ = false;
-    speechNibbles_ = 0;
-    speech_.reset(false);
-  } else if (value == SPEECH_START) {
-    speechReceiving_ = true;
-  } else if ((value & SPEECH_NIBBLE_MASK) == SPEECH_NIBBLE_TAG && speechReceiving_) {
-    if (++speechNibbles_ == 1) {
-      speechByte_ = static_cast<std::uint8_t>(value & 0x0FU);
-    } else {
-      speechByte_ = static_cast<std::uint8_t>(speechByte_ | ((value & 0x0FU) << 4));
-      speech_.write(0x4700, static_cast<std::uint8_t>(speechByte_ ^ SPEECH_SCRAMBLE));
-      speechNibbles_ = 0;
-    }
-  }
-}
+void YuxingBoard::writeSpeech(std::uint8_t value) { speech_.writeScrambledCommand(value); }
 
 void YuxingBoard::writeLow(std::uint16_t address, std::uint8_t value) {
   if (isFloppyAlias(address)) {
@@ -313,7 +298,10 @@ void YuxingBoard::writeLow(std::uint16_t address, std::uint8_t value) {
     case 0x5501:
       reg5501_ = value;
       mmc3Mode_ = (value & 0x80U) != 0;
-      // $6000 窗口与 ROM 窗口要随模式重排，之后 MMC3 电路才接管 $8000-$FFFF；汉字模式与 4 分屏也随模式变化。
+      /*
+       * $6000 窗口与 ROM 窗口要随模式重排，
+       * 之后 MMC3 电路才接管 $8000-$FFFF；汉字模式与 4 分屏也随模式变化。
+       */
       applyBanks();
       if (mmc3Mode_) syncMmc3Windows();
       updateTextMode();
@@ -326,7 +314,7 @@ void YuxingBoard::writeLow(std::uint16_t address, std::uint8_t value) {
 void YuxingBoard::writeProgram(std::uint16_t address, std::uint8_t value) {
   if (mmc3Mode_) {
     mmc3_.writeRegister(address, value);
-    // 名称表镜像由 MMC3 的 $A000 写入决定：位 0 为 1 水平。
+    /* 名称表镜像由 MMC3 的 $A000 写入决定：位 0 为 1 水平。 */
     if ((address & 0xE001U) == 0xA000U) horizontalMirroring_ = (value & 1U) != 0;
     syncMmc3Windows();
     return;
@@ -352,25 +340,25 @@ void YuxingBoard::writeCpu(std::uint16_t address, std::uint8_t value) {
     writeProgram(address, value);
     return;
   }
-  // $6000-$7FFF 窗口：程序 RAM 与 MMC3 工作 RAM 可写，ROM 不可写。
+  /* $6000-$7FFF 窗口：程序 RAM 与 MMC3 工作 RAM 可写，ROM 不可写。 */
   const CpuLocation where = locate(address);
   if (where.kind == CpuLocation::Kind::ProgramRam) programRam_[where.offset] = value;
   else if (where.kind == CpuLocation::Kind::Mmc3WorkRam) mmc3WorkRam_[where.offset] = value;
   else if (where.kind == CpuLocation::Kind::StaticRam) staticRam_[where.offset] = value;
 }
 
-// ---------------------------------------------------------------- PPU 侧
+/* ---------------------------------------------------------------- PPU 侧 */
 
 std::size_t YuxingBoard::characterOffset(std::uint16_t address, bool latched) const {
   if (mmc3Mode_) {
-    // 电路给出的 1K 页号换算到字符 RAM：页号的位 7-3 里，位 4 不动，位 1-0 与位 3-2 互换。
+    /* 电路给出的 1K 页号换算到字符 RAM：页号的位 7-3 里，位 4 不动，位 1-0 与位 3-2 互换。 */
     const unsigned chip = mmc3_.bank(hw::BankSpace::Character, address);
     const unsigned fixed = (chip >> 3) & characterMask_;
     const unsigned page = ((((fixed & 0x10U) | ((fixed << 2) & 0x0CU) | ((fixed >> 2) & 3U)) << 3) | (chip & 7U)) & 0x1FFU;
     return (static_cast<std::size_t>(page) * CHARACTER_PAGE_SIZE + (address & 0x3FFU)) % CHARACTER_RAM_SIZE;
   }
   if (latched && fourWaySplit() && (address & 0x1000U) != 0) {
-    const unsigned region = (text_.tileAddress() >> 8) & 3U;
+    const unsigned region = shared::video::nametableBand(text_.tileAddress());
     const std::size_t fourKilobytePage = (static_cast<std::size_t>(region) << 3) | (static_cast<std::size_t>(reg5501_ & 3U) << 1) | 1U;
     return (fourKilobytePage * 0x1000U + (address & 0x0FFFU)) % CHARACTER_RAM_SIZE;
   }
@@ -392,8 +380,8 @@ std::size_t YuxingBoard::locateVideo(std::uint16_t address, bool& isPattern) con
 hw::BusRead YuxingBoard::VideoSide::read(std::uint16_t address) {
   const std::uint16_t masked = address & 0x3FFFU;
   if (board_.mmc3Mode_) board_.mmc3_.onVideoAddress(masked);
-  board_.text_.observe(masked);
-  if (masked < 0x2000U) return hw::driveBus(board_.characterRam_[board_.characterOffset(board_.text_.remap(masked), true)]);
+  board_.text_.onVideoAddress(masked);
+  if (masked < 0x2000U) return hw::driveBus(board_.characterRam_[board_.characterOffset(board_.text_.remapVideoRead(masked), true)]);
   return hw::driveBus(board_.nametable_[board_.nametableOffset(masked)]);
 }
 
@@ -412,7 +400,7 @@ void YuxingBoard::VideoSide::write(std::uint16_t address, std::uint8_t value) {
   else board_.nametable_[offset] = value;
 }
 
-// ---------------------------------------------------------------- CPU 侧总线设备
+/* ---------------------------------------------------------------- CPU 侧总线设备 */
 
 hw::BusRead YuxingBoard::CpuSide::read(std::uint16_t address) { return board_.readCpu(address, true); }
 
@@ -420,4 +408,4 @@ hw::BusRead YuxingBoard::CpuSide::peek(std::uint16_t address) { return board_.re
 
 void YuxingBoard::CpuSide::write(std::uint16_t address, std::uint8_t value) { board_.writeCpu(address, value); }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

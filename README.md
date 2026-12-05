@@ -34,54 +34,68 @@ Emscripten 编译成 WebAssembly，前端是 React + Vite，产物是纯静态�
 ## 关于 `ember/` 目录
 
 `ember/` 是 [sungbindev/famiclone](https://github.com/sungbindev/famiclone) 仓库里
-`ember/` 子目录的拷贝，版本 **0.4.5**，作为本项目的编译输入。
+`ember/` 子目录的拷贝，版本 **0.6.2**，作为本项目的编译输入。
 
 之所以把它放进仓库而不是让使用者自己去拉，是为了让克隆下来就能直接构建 —— 版本锁定，
 不会因为上游更新导致编译失败。上游更新后同步这个目录即可。
 
-相对上游原样代码，本目录有两处**移植必需的改动**，其余与上游 0.4.5 完全一致：
+相对上游原样代码，本目录有**四处移植必需的改动**，其余与上游 0.6.2 完全一致：
 
-**1. 裕兴鼠标指针位移（2 个文件）**
+**1. 裕兴鼠标绝对坐标（2 个文件）**
 
-`bootstrap/machines/yuxing/yuxing.cpp`、`logic/hardware/mouse-yuxing/mouse-yuxing.cpp`。
+`bootstrap/machines/yuxing/yuxing.cpp`、`logic/hardware/mouse-yuxing/mouse-yuxing.{hpp,cpp}`。
 
-在**上游原有的纯位移路径**上补两条：
+上游的 `MouseYuxing` 只有纯位移接口 `move(dx, dy, buttons)` —— 桌面版捕获鼠标后拿到的就是位移。
+Web 版未捕获 Pointer Lock 时，浏览器只能给**画面绝对坐标**，必须自己换算成位移流。
 
-- `applyMouse` 见到 `x/y` 为负（界面声明「本轮没有绝对坐标」）就走 `mouse_.move(dx, dy)`，
-  小数余数留到下一次，慢速移动不丢步 —— 这是上游 0.4.5 就有的写法
-- `syncFrame` 在位移模式下把 `pendingX_` 直接累进 `pointerX_`，**不钳位**
+补上一条绝对坐标路径：
 
-保留了一个可选的绝对坐标入口（`setPointer`），供未捕获的普通鼠标使用；
-从位移模式切回它时第一帧对齐到目标、不产生位移，避免光标倒跳。
+- `setPointer(absX, absY, buttons)` 记录目标位置，`syncFrame()` 每帧按「目标 − 当前」逼近，
+  单帧最多走 `MAX_STEP`（48，落在 7 位编码安全区内），没追完的下一帧接着追 —— 快速甩动不丢步
+- `loadPacket()` 装包时结算位移并推进 `pointerOldX_`：ROM 可能隔几帧才读一轮包，
+  `old` 只在装包时更新，两次装包之间的位移才能完整累加进这一包
+- 已捕获 Pointer Lock 时仍走上游的 `move()`，语义与桌面版一致
+- `pointerX_` 在位移模式下**不 clamp**：锁定光标不会撞边，钳在 255 会让指针滑到某处就推不动
+- 从位移模式切回绝对坐标时第一帧直接对齐目标、不产生位移，避免光标倒跳
 
-这样 ROM 收到的始终是位移流，指针位置只存在于 ROM 显存，界面不维护第二份坐标。
+**2. `PAGE_SIZE` 改名 `ROM_PAGE_SIZE`（7 个文件、17 处）**
 
-**2. `PAGE_SIZE` 改名 `ROM_PAGE_SIZE`（6 个文件）**
-
-`pitfall`：Emscripten 的 `<limits.h>` 把 `PAGE_SIZE` 定义成宏 `65536`，上游桌面构建没有这个冲突，
+`pitfall`：Emscripten 的 `<bits/limits.h>` 把 `PAGE_SIZE` 定义成宏 `65536`，上游桌面构建没有这个冲突，
 但 Web 构建里 `static constexpr ... PAGE_SIZE = ...` 会被宏展开成非法声明，直接编译失败。
 `-UPAGE_SIZE` 只对命令行预定义宏有效，挡不住头文件里的 `#define`。
 
-涉及文件：`bootstrap/machines/pyramid/pyramid-board.{hpp,cpp}`、
-`logic/hardware/paging-um6576/paging-um6576.hpp`、`bootstrap/machines/sb97/sb97-board.hpp`、
-`logic/hardware/dma-2a03/dma-2a03.cpp`、`logic/hardware/dma-um6576/dma-um6576.cpp`。
+**只改裸标识符**：`PROGRAM_PAGE_SIZE`、`CHARACTER_PAGE_SIZE`、`NAMETABLE_PAGE_SIZE` 这类复合词
+不会被宏替换，改了反而画蛇添足。判定用正则 `(?<![A-Za-z0-9_])PAGE_SIZE(?![A-Za-z0-9_])`。
 
-**3. 小霸王矩阵键盘（新增 2 个文件 + 改 3 个文件）**
+涉及文件：`logic/hardware/dma-2a03/dma-2a03.cpp`、`logic/hardware/dma-um6576/dma-um6576.cpp`、
+`logic/hardware/paging-um6576/paging-um6576.hpp`、`logic/hardware/mapper-chips/nametable-band/nametable-band.cpp`、
+`bootstrap/machines/sb97/sb97-board.hpp`、`bootstrap/machines/pyramid/pyramid-board.{hpp,cpp}`。
 
-新增 `logic/hardware/keyboard-subor/keyboard-subor.{hpp,cpp}` —— 13 组 × 2 半字节的矩阵
-键盘，状态机照 FCEUX `KeyBoardSubor` 与 VirtuaNESex `EXPAD_Subor_Keyboard`，键位表照抄
-FCEUX `KeyBoardSubor.h`。
+**3. 小霸王矩阵键盘：改用上游版本**
 
-改 `bootstrap/machines/fc/fc-expansion-port.hpp`（`KeyboardKind` 增加 `Subor`，写 `$4016`
-时转发给矩阵键盘，读 `$4017` 时只在键盘处于扫描态才覆盖位 1-4）、
-`bootstrap/machines/fc/fc.{hpp,cpp}`（新增 `connectSuborKeyboard`，与 Family BASIC 键盘互斥；
-`connectFamilyKeyboard` 只处理 Family BASIC，不动小霸王键盘）。
+0.6.2 之前，这里有一份自己写的 `logic/hardware/keyboard-subor/`（150 行，只覆盖 mapper 167 卡带、
+一套键位表）。**上游 0.6.2 自带了更完整的实现**（239 行，小霸王 + 步步高两套键位表、
+三种接线方式、边沿扫描），移植版那份已**整块弃用**。
+
+现在只改**插件清单**：`ember/plugins/subor166/manifest.json` 里声明键盘设备。
+
+```json
+"hardware": {
+  "ports": [
+    { "id": "keyboard", "device": "keyboard-subor", "options": { "keys": "subor" } }
+  ]
+}
+```
+
+上游 0.6.0 起，卡带外设由插件清单声明、核心按声明创建设备。
+**不再需要** `fc-expansion-port`（该文件已被上游删除），也不再需要移植层的
+`connectSuborKeyboard` 调用（该方法已从 `FcMachine` 移除）。
 
 **4. mapper 插件：mapper-15 去掉 CHR RAM 写保护、mapper-241 补开放总线读取**
 
 见上方 1.0.8 版本说明。两处都以 VirtuaNESex 同名 `MapperNNN.cpp` 的实现为准。
 
-以上四处改动都只影响具体卡带的兼容性，不改变机型行为。该目录使用 GPL-3.0-only 许可，
+以上改动都只影响具体卡带的兼容性与指针手感，不改变机型行为。该目录使用 GPL-3.0-only 许可，
 原始版权归 sungbin 所有。
 
 ### ROM 扩展名
@@ -147,6 +161,57 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 - `web/dist/` 是纯静态产物，可直接丢到任意子目录部署；资源引用为相对路径。
 
 ## 版本更新
+
+### 1.1.0 — 核心同步到上游 Ember 0.6.2
+
+这次同步的是上游的**架构级重构**：从 0.5.0 到 0.6.2，上游 35 个提交、300 个文件、
++10102 −2823 行，核心侧 205 个文件。Web 版把整套核心换了过来。
+
+**内核换成 0.6.2**
+
+- 核心源码从 183 个 `.cpp` 增加到 **305 个**
+- 内置 mapper 插件从 234 个增加到 **246 个**（新增 `bbk-928`、`bbk-yuyin2`、`bit-170` 等 12 个）
+- 产物：`.wasm` 2,764,365 字节（+121,856）、`.data` 416,088 字节（+32,905）
+
+**上游的新硬件设备层**
+
+原来键盘、鼠标、打印机散落在各机型目录里，每机型一套实现。0.6.2 收拢成统一的
+`bootstrap/hardware/` 设备层，新增 6 个契约（`cartridge-device`、`cartridge-hardware`、
+`cartridge-host`、`floppy-bay`、`hardware-catalog`、`input-port-device`）。
+`PadSink` 契约被删除，换成 `CartridgeHost`。
+
+**Web 版因此得到的能力**
+
+- **小霸王矩阵键盘更完整**：上游实现的 239 行版本支持小霸王 + 步步高两套键位表、
+  三种接线方式、边沿扫描，替换掉移植版原来那份 150 行的简易实现
+- **12 个新 mapper 插件**：更多卡带能跑
+- **5 个新图形芯片模块**：`bitmap-text`、`nametable-band`、`nametable-font`、
+  `nametable-pattern`、`nametable-quarter`，更多中文学习卡可显示
+- **邦谷机型大修**：支持 KW2000、KW3000 BIOS，补上行中断、语音录放器、并口打印机
+- **虚拟针式打印机**：720 点/英寸真实针距模型
+- **软驱控制器**：`disk2`（Apple II）、`fdc-upd765`（NEC）
+- **CEC-I 彩色/单色拨动开关**：核心侧支持，Web 版暂未加界面开关
+
+**移植层适配**（`ember-web/src/platform/web/`）
+
+上游接口变更导致五处必须跟着改：
+
+- `mapper-circuit-catalog.hpp` 从 `bootstrap/machines/common/` 迁到 `bootstrap/hardware/`
+- `StandardCircuitCatalog` 移入 `ember::bootstrap::hardware` 命名空间
+- `PrinterOutput` 新增 `model()` / `paper()` 两个纯虚函数（Web 版固定报 9 针窄行纸）
+- `MachineCatalog` 构造第一个参数改成设备目录（`HardwareCatalog`）
+- `PluginRegistryOptions` 新增 `devices` 字段 —— **为空时声明了设备的插件根本无法安装**
+
+还有一处关键顺序：上游装配是「创建主机 → `applyCartridgeHardware` 建声明的设备 →
+创建 mapper 芯片」，移植层原来直接 `new FcMachine()` 跳过了中间一步，导致卡带声明的键盘
+永远装不上（`hasKeyboard()` 恒为 false）。现在改用 `machineCatalog->create("fc")` 并补上
+`applyCartridgeHardware`，与上游 `SimulationRuntime::insertCartridge` 的顺序一致。
+
+**回归**
+
+19 个内置机型逐个实测：全部「运行中」、画面有内容、无报错。
+mapper 167 卡带（SuporV40）验证 `hasKeyboard()` 为 true、60 FPS 正常。
+移动端按键栏 10 键单行、无溢出；开机按钮与状态徽标配色一致。
 
 ### 1.0.10 — 移动端功能键栏与内置机型调整
 

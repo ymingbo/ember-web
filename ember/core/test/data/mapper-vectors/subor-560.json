@@ -1,0 +1,35 @@
+{
+  "plugin": "subor-560",
+  "image": {
+    "mapper": 560,
+    "variant": 0,
+    "prgKiB": 64,
+    "chrKiB": 128,
+    "mirroring": "vertical"
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 32768 }
+      ]
+    },
+    {
+      "write": "$8000",
+      "value": 0
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 0 }
+      ]
+    },
+    {
+      "write": "$C123",
+      "value": 0
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 32768 }
+      ]
+    }
+  ]
+}

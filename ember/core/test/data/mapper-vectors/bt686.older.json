@@ -1,0 +1,13 @@
+{
+  "plugin": "bt686",
+  "image": {
+    "mapper": 169,
+    "crc32Prg": "B4300B49",
+    "prgKiB": 1024
+  },
+  "steps": [
+    { "write": "$4600", "value": "$C5", "expectDeviceWrites": { "speech": [] } },
+    { "write": "$4600", "value": "$FC", "expectDeviceWrites": { "speech": [] } },
+    { "write": "$4600", "value": "$12", "expectDeviceWrites": { "speech": [["data", "$12"]] } }
+  ]
+}

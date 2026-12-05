@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：smoke-win32.mjs
- * 说明：原生外壳冒烟脚本：启动 ember-win.exe 加载一张测试卡带，用系统输入驱动窗口，检查画面、快捷键、菜单盖在画面上、菜单暂停与继续、运行面板展开与自动收缩、键盘独占、窗口始终置顶、全屏、正常关闭与退出；再起实例先添加测试用的 ROM，再经菜单选学习机开机；再起一个带调试端口的实例，检查“调试模式”项、真实拖放软盘镜像载入软驱与设备面板的按钮；最后再起一个实例，经快捷键与菜单打开首选项与手柄设置对话框，检查设置保存与手柄按键学习。
+ * 说明：原生外壳冒烟脚本：启动 ember-win32.exe 加载一张测试卡带，用系统输入驱动窗口，检查画面、快捷键、菜单盖在画面上、菜单暂停与继续、运行面板展开与自动收缩、键盘独占、窗口始终置顶、全屏、正常关闭与退出；再起实例先添加测试用的 ROM，再经菜单选学习机开机；再起一个带调试端口的实例，检查“调试模式”项、真实拖放软盘镜像载入软驱与设备面板的按钮；最后再起一个实例，经快捷键与菜单打开首选项与手柄设置对话框，检查设置保存与手柄按键学习。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-19
@@ -19,11 +19,11 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { debugCall, drive, dropFiles, parseArguments, projectRoot, removeUserData, sleep, startApp } from './win32-dev-support.mjs';
 
 /** 测试用的学习机 ROM（仓库里的文件）：程序不自带 ROM，冒烟时复制进实例的 ROM 目录。 */
-const TEST_ROM = join(projectRoot, 'roms', 'sb2000_bios.bin');
+const TEST_ROM = join(projectRoot, 'roms', 'sb2000_bios.rom');
 
 /** 把测试用的 ROM 放进实例的用户数据目录，等于用户在首选项里添加了它。 */
 function addTestRom(app) {
-  const target = join(app.userData, 'roms', 'sb2000', 'SB2K_ROM.bin');
+  const target = join(app.userData, 'roms', 'sb2000', 'SB2K_ROM.rom');
   mkdirSync(dirname(target), { recursive: true });
   copyFileSync(TEST_ROM, target);
 }
@@ -101,8 +101,8 @@ async function scenarioInteractions() {
     check('卡带的画面显示出来', number(r, 'textRunning') > 100, `左下角亮像素 ${number(r, 'textRunning')}`);
     const centerRunning = number(r, 'centerRunning');
     check('没有开启调试服务时系统栏没有“调试模式”', number(drive(app.pid, [count('noDebug', DEBUG_ITEM)]), 'noDebug') === 0);
-    r = drive(app.pid, ['key:F8', 'wait:600', count('centerPaused', CENTER)]);
-    check('F8 暂停并显示“已暂停”提示', number(r, 'centerPaused') > centerRunning + 40, `${centerRunning} → ${number(r, 'centerPaused')}`);
+    r = drive(app.pid, ['chord:CTRL:F8', 'wait:600', count('centerPaused', CENTER)]);
+    check('Ctrl+F8 暂停并显示“已暂停”提示', number(r, 'centerPaused') > centerRunning + 40, `${centerRunning} → ${number(r, 'centerPaused')}`);
 
     // 菜单盖在画面上（暂停期间的画面上也一样）
     r = drive(app.pid, ['click:151:19', 'wait:700', count('menuOpen', MACHINE_MENU)]);
@@ -123,8 +123,8 @@ async function scenarioInteractions() {
     check('点系统栏的运行按钮展开运行面板', number(r, 'panelOpen') > panelClosed + 50, `${panelClosed} → ${number(r, 'panelOpen')}`);
     r = drive(app.pid, ['click:260:150', 'wait:800', count('panelCollapsed', PANEL_ROW)]);
     check('点画面后运行面板自动收起', number(r, 'panelCollapsed') <= panelClosed + 20, `${number(r, 'panelCollapsed')}`);
-    r = drive(app.pid, ['key:F8', 'wait:600', count('sharedKeyboard', CENTER)]);
-    check('经典 FC 不独占键盘：画面持有焦点时 F8 仍触发外壳的暂停', number(r, 'sharedKeyboard') > centerRunning + 40, `${number(r, 'sharedKeyboard')}`);
+    r = drive(app.pid, ['chord:CTRL:F8', 'wait:600', count('sharedKeyboard', CENTER)]);
+    check('经典 FC 不独占键盘：画面持有焦点时 Ctrl+F8 仍触发外壳的暂停', number(r, 'sharedKeyboard') > centerRunning + 40, `${number(r, 'sharedKeyboard')}`);
 
     // 窗口始终置顶：勾选项切换后菜单保持打开，所以连点两次菜单项再按 Esc 关闭
     r = drive(app.pid, ['style:before', 'click:211:19', 'wait:500', 'click:253:215', 'wait:700', 'style:on']);
@@ -139,17 +139,17 @@ async function scenarioInteractions() {
   }
 }
 
-/** 场景二：全屏（F11 要在没点过鼠标的实例里按）。 */
+/** 场景二：全屏（Ctrl+F11 要在没点过鼠标的实例里按）。 */
 async function scenarioFullScreen() {
   console.log('场景二：全屏');
   const app = startApp({ romPath });
   try {
     check('启动后出现窗口', await waitForWindow(app.pid));
     await sleep(2500);
-    const r = drive(app.pid, ['style:normal', 'key:F11', 'wait:1500', 'style:full']);
+    const r = drive(app.pid, ['style:normal', 'chord:CTRL:F11', 'wait:1500', 'style:full']);
     const [, normalWidth] = (r.get('normal') ?? '').split(' ').map(Number);
     const [, fullWidth] = (r.get('full') ?? '').split(' ').map(Number);
-    check('F11 进入全屏，窗口比原来大', fullWidth > normalWidth * 1.5, `宽 ${normalWidth} → ${fullWidth}`);
+    check('Ctrl+F11 进入全屏，窗口比原来大', fullWidth > normalWidth * 1.5, `宽 ${normalWidth} → ${fullWidth}`);
     await closeAndExpectExit(app, '场景二');
   } finally {
     app.stop();
@@ -190,9 +190,12 @@ async function scenarioDevices() {
     check('调试服务在监听', status.enabled === true && status.listening === true && status.port === 5798, JSON.stringify(status));
     const boot = debugCall(app, 'machines.boot', 'machine=sb2000');
     check('经调试服务让小霸王 2000 开机', boot.state.power === 'on');
-    // 学习机独占键盘：开关菜单后焦点回到画面，F8 属于机器，不触发外壳的暂停
+    // 学习机独占键盘：开关菜单后焦点回到画面，直接按的 F8 属于机器，
+    // 不触发外壳的暂停；带 Ctrl 的 Ctrl+F8 是外壳的快捷键，照常暂停
     drive(app.pid, ['click:151:19', 'wait:500', 'key:ESC', 'wait:500', 'key:F8', 'wait:600']);
-    check('学习机独占键盘：画面持有焦点时 F8 不触发外壳的暂停', debugCall(app, 'runtime.status').mode === 'running');
+    const afterBareKey = debugCall(app, 'runtime.status').mode;
+    drive(app.pid, ['chord:CTRL:F8', 'wait:600']);
+    check('学习机独占键盘：画面持有焦点时 F8 不暂停，Ctrl+F8 仍暂停', afterBareKey === 'running' && debugCall(app, 'runtime.status').mode === 'paused', `${afterBareKey} → ${debugCall(app, 'runtime.status').mode}`);
 
     const image = join(tmpdir(), `ember-smoke-${process.pid}.img`);
     writeFileSync(image, Buffer.alloc(FLOPPY_BYTES));

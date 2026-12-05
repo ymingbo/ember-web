@@ -1,0 +1,40 @@
+{
+  "id": "bbk-928",
+  "name": "步步高 928 / 968 学习机",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "步步高 928、968 学习机的内存控制器：$8000-$FFFF 分成四个 8K 窗口，各有一个只写的页寄存器在地址空间最上面（$FFE0 到 $FFE3 依次对应 $8000、$A000、$C000、$E000），复位时最后一个窗口指向最后一页；图案是 8K 的 RAM，另有 8K 的工作 RAM；$4016/$4017 接步步高键位的半边矩阵键盘。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 171, "variant": 3, "crc32Prg": "C48E161A", "profile": "bbk" },
+    { "mapper": 171, "variant": 3, "crc32Prg": "03346663", "profile": "bbk" },
+    { "mapper": 171, "variant": 3 }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy" }
+  },
+  "profiles": {
+    "bbk": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "keys": "bbg" } }] }
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr-ram", "kind": "ram", "size": 8192 },
+    { "id": "prg-ram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "prg-8000", "bus": "cpu", "range": "$8000-$9FFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-a000", "bus": "cpu", "range": "$A000-$BFFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-c000", "bus": "cpu", "range": "$C000-$DFFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-e000", "bus": "cpu", "range": "$E000-$FFFF", "storage": "prg", "size": 8192, "initial": -1, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr-ram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$FFE0", "write": { "bank": [{ "window": "prg-8000" }] } },
+    { "bus": "cpu", "range": "$FFE1", "write": { "bank": [{ "window": "prg-a000" }] } },
+    { "bus": "cpu", "range": "$FFE2", "write": { "bank": [{ "window": "prg-c000" }] } },
+    { "bus": "cpu", "range": "$FFE3", "write": { "bank": [{ "window": "prg-e000" }] } }
+  ],
+  "nametable": "header"
+}

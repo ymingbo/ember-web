@@ -48,6 +48,37 @@ fs::path toPath(const std::string& text) { return fs::path(std::u8string(text.be
 
 [[noreturn]] void saveFailed(const std::string& what) { throw shared::CoreError(api::ERROR_SAVE_FAILED, what); }
 
+/** 先写临时文件再改名成 name（替换已有的同名文件）。 */
+void writeFile(const fs::path& folder, const std::string& name, const std::vector<std::uint8_t>& bytes) {
+  std::error_code error;
+  const fs::path target = folder / toPath(name);
+  fs::path temporary = target;
+  temporary += ".tmp";
+  {
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    stream.flush();
+    if (!stream) {
+      stream.close();
+      fs::remove(temporary, error);
+      saveFailed("无法写入打印页：" + name);
+    }
+  }
+  fs::rename(temporary, target, error);
+  if (error) {
+    fs::remove(temporary, error);
+    saveFailed("无法保存打印页：" + name);
+  }
+}
+
+fs::path createFolder(const std::string& directory) {
+  const fs::path folder = toPath(directory);
+  std::error_code error;
+  fs::create_directories(folder, error);
+  if (error) saveFailed("无法创建保存目录：" + directory);
+  return folder;
+}
+
 }  // namespace
 
 std::vector<std::uint8_t> PngPrinterPageStore::encode(const contracts::hardware::PrintedPage& page) {
@@ -81,35 +112,19 @@ std::vector<std::uint8_t> PngPrinterPageStore::encode(const contracts::hardware:
 }
 
 std::string PngPrinterPageStore::save(const std::string& directory, const std::string& baseName, const contracts::hardware::PrintedPage& page) {
-  const fs::path folder = toPath(directory);
+  const fs::path folder = createFolder(directory);
   std::error_code error;
-  fs::create_directories(folder, error);
-  if (error) saveFailed("无法创建保存目录：" + directory);
 
   // 同名文件已存在时在文件名后加 -2、-3……
   std::string name = baseName + ".png";
   for (unsigned serial = 2; fs::exists(folder / toPath(name), error) && serial < 10000; ++serial) name = baseName + "-" + std::to_string(serial) + ".png";
 
-  const std::vector<std::uint8_t> bytes = encode(page);
-  const fs::path target = folder / toPath(name);
-  fs::path temporary = target;
-  temporary += ".tmp";
-  {
-    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-    stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    stream.flush();
-    if (!stream) {
-      stream.close();
-      fs::remove(temporary, error);
-      saveFailed("无法写入打印页：" + name);
-    }
-  }
-  fs::rename(temporary, target, error);
-  if (error) {
-    fs::remove(temporary, error);
-    saveFailed("无法保存打印页：" + name);
-  }
+  writeFile(folder, name, encode(page));
   return name;
+}
+
+void PngPrinterPageStore::replace(const std::string& directory, const std::string& fileName, const contracts::hardware::PrintedPage& page) {
+  writeFile(createFolder(directory), fileName, encode(page));
 }
 
 }  // namespace ember::infra::media

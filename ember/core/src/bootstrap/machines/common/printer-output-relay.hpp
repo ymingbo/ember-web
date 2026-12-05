@@ -1,7 +1,9 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：printer-output-relay.hpp
- * 说明：打印机输出的转接：主机型号目录在运行模块里创建，而接收打印页的服务由排在它后面登记的 media 模块创建；转接对象先交给主机型号目录，之后再绑定真正的接收方。
+ * 说明：打印机输出的转接：主机型号目录在运行模块里创建，
+ *       而接收打印页的服务由排在它后面登记的 media 模块创建；
+ *       转接对象先交给主机型号目录，之后再绑定真正的接收方。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-15
@@ -37,9 +39,23 @@ class PrinterOutputRelay final : public contracts::hardware::PrinterOutput {
     if (target != nullptr) target->outputPage(std::move(page));
   }
 
+  /** 还没有绑定接收方时当作没接打印机。 */
+  [[nodiscard]] contracts::hardware::PrinterModel model() const override {
+    std::lock_guard lock(mutex_);
+    return target_ != nullptr ? target_->model() : contracts::hardware::PrinterModel::None;
+  }
+
+  /** 还没有绑定接收方时是窄行纸。 */
+  [[nodiscard]] contracts::hardware::PrinterPaper paper() const override {
+    std::lock_guard lock(mutex_);
+    return target_ != nullptr ? target_->paper() : contracts::hardware::PrinterPaper::Narrow;
+  }
+
  private:
-  std::mutex mutex_;
+  /** 保护 target_：绑定在主线程，输出在模拟线程。 */
+  mutable std::mutex mutex_;
+  /** 打印输出的接收方，还没有绑定时为空。 */
   std::shared_ptr<contracts::hardware::PrinterOutput> target_;
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

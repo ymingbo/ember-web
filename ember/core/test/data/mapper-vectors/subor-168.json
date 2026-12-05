@@ -1,0 +1,44 @@
+{
+  "plugin": "subor-168",
+  "image": {
+    "mapper": 168,
+    "crc32Prg": "04260DBC",
+    "prgKiB": 512
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 0 },
+        { "address": "$C000", "storage": "prg", "offset": 0 }
+      ]
+    },
+    {
+      "write": "$5000",
+      "value": 3
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 49152 },
+        { "address": "$C000", "storage": "prg", "offset": 0 }
+      ]
+    },
+    {
+      "write": "$5200",
+      "value": 4
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 98304 },
+        { "address": "$C000", "storage": "prg", "offset": 114688 }
+      ]
+    },
+    {
+      "write": "$5200",
+      "value": 5,
+      "expectNametable": [
+        { "address": "$2800", "a10": true },
+        { "address": "$2400", "a10": false }
+      ]
+    }
+  ]
+}

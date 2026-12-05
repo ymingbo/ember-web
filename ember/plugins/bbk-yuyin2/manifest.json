@@ -1,0 +1,48 @@
+{
+  "id": "bbk-yuyin2",
+  "name": "步步高语音二号",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "步步高语音二号学习机：$5000-$5003 选 4 个 8K 窗口的页，扩展卡占 $80-$BF 页；$5007 是语音芯片，$5027 位 0 的上升沿复位语音芯片、位 1 选镜像；写 $480F 把字节送给并口打印机，就绪线接手柄 1 的数据位；图案是 8K 的 RAM。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 171, "variant": 2, "crc32Prg": "0C17E09F", "profile": "bbk" },
+    { "mapper": 171, "variant": 2, "crc32Prg": "C96BE89F", "profile": "bbk" },
+    { "mapper": 171, "variant": 2 }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy" }
+  },
+  "profiles": {
+    "bbk": {
+      "timing": { "region": "dendy" },
+      "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "keys": "bbg" } }, { "id": "printer-ready", "device": "printer-status-line", "options": { "port": 1, "bit": 0, "signal": "busyN" } }],
+      "bus": [
+        { "id": "speech", "device": "speech-lpc", "range": "$5007", "options": { "variant": "bbg" }, "map": [{ "address": "$0000", "mask": "$0000", "read": "status", "write": "data" }] },
+        { "id": "printer", "device": "printer-parallel", "range": "$480F", "map": [{ "address": "$0000", "mask": "$0000", "write": "data" }] }
+      ]
+    }
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr-ram", "kind": "ram", "size": 8192 },
+    { "id": "prg-ram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "prg-8000", "bus": "cpu", "range": "$8000-$9FFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-a000", "bus": "cpu", "range": "$A000-$BFFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-c000", "bus": "cpu", "range": "$C000-$DFFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-e000", "bus": "cpu", "range": "$E000-$FFFF", "storage": "prg", "size": 8192, "initial": 127, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr-ram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$5000-$5003", "write": true },
+    { "bus": "cpu", "range": "$5027", "write": true }
+  ],
+  "state": [
+    { "name": "control", "bits": 8, "description": "$5027 上一次写入的值，用来找位 0 的上升沿" }
+  ],
+  "nametable": "vertical"
+}

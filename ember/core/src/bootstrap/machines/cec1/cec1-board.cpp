@@ -431,7 +431,7 @@ logic::hardware::Apple2VideoMode Cec1Board::videoMode() const {
   mode.mixed = switches_.mixed;
   mode.page2 = switches_.page2;
   mode.hires = switches_.hires;
-  mode.colorEnabled = (switches_.aux & AUX_COLOR_ENABLE) != 0;
+  mode.colorEnabled = colorSwitch_ && (switches_.aux & AUX_COLOR_ENABLE) != 0;
   return mode;
 }
 

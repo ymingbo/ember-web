@@ -5,6 +5,7 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-21
+ * 备注：无
  * ------------------------------------------------------------------------
  */
 
@@ -38,7 +39,10 @@ constexpr std::uint16_t PAGE_MASK = 0x1FFF;
 /** $5500 读出的固定值，位 2 另外叠加磁带的输入线。 */
 constexpr std::uint8_t STATUS_BASE = 0x10;
 constexpr std::uint8_t STATUS_TAPE_BIT = 0x04;
-/** $5100 写入的位 1 是打印机的选通线；打印机的数据在 $5200（reg2）；586 的打印机就绪读 $5300 的位 0。 */
+/**
+ * $5100 写入的位 1 是打印机的选通线；
+ * 打印机的数据在 $5200（reg2）；586 的打印机就绪读 $5300 的位 0。
+ */
 constexpr std::uint8_t PRINTER_STROBE_BIT = 0x02;
 constexpr std::size_t PRINTER_DATA_REGISTER = 2;
 constexpr std::uint8_t PRINTER_READY_BIT_586 = 0x01;
@@ -57,7 +61,7 @@ constexpr std::size_t BLOCK_SIZE = 16 * 1024;
 constexpr std::size_t BOOT_CHUNK_A = 0x1C00;
 constexpr std::size_t BOOT_CHUNK_B = 0x3C00;
 
-}  // namespace
+}  /* namespace */
 
 PyramidBoard::PyramidBoard(Model model, std::vector<std::uint8_t> rom, hw::TapeLine& tape, hw::ParallelPort* printer, logic::hardware::Disk2* disk2)
     : model_(model), tape_(tape), printer_(printer), disk2_(disk2), rom_(std::move(rom)), workRam_(WORK_RAM_SIZE, 0), characterRam_(CHARACTER_RAM_SIZE, 0) {
@@ -92,7 +96,7 @@ void PyramidBoard::reset(bool power) {
   }
 }
 
-// ---------------------------------------------------------------- 程序窗口
+/* ---------------------------------------------------------------- 程序窗口 */
 
 void PyramidBoard::setRomPage(std::size_t window, std::size_t page) { windows_[window] = WindowPage{false, (page % PAGE_COUNT) * ROM_PAGE_SIZE}; }
 
@@ -105,7 +109,7 @@ void PyramidBoard::setBootPage(std::size_t window) { windows_[window] = WindowPa
 
 void PyramidBoard::applyRegisters() {
   const std::uint8_t control = registers_[0];
-  text_.setTextMode((control & TEXT_MODE_BIT) != 0);
+  text_.setBitmapMode((control & TEXT_MODE_BIT) != 0);
   if (model_ == Model::Pec9588) applyWindows9588();
   else applyWindows586();
 }
@@ -148,7 +152,7 @@ void PyramidBoard::applyWindows586() {
   else if ((control & SELECT_MASK) == 0x60) setRomPage(0, low | 0x30U);
 }
 
-// ---------------------------------------------------------------- 存储译码
+/* ---------------------------------------------------------------- 存储译码 */
 
 PyramidBoard::CpuLocation PyramidBoard::locate(std::uint16_t address) const {
   using Kind = CpuLocation::Kind;
@@ -171,7 +175,7 @@ hw::BusRead PyramidBoard::readCpu(std::uint16_t address, bool sideEffects) {
       return hw::driveBus(workRam_[where.offset]);
     case CpuLocation::Kind::Register:
       if (disk2_ != nullptr && address >= DISK_FIRST && address <= DISK_LAST) {
-        // 调试读不碰软驱控制器：读它会改变读写状态、取走半字节。
+        /* 调试读不碰软驱控制器：读它会改变读写状态、取走半字节。 */
         if (!sideEffects) return hw::releaseBus();
         const std::optional<std::uint8_t> value = disk2_->read(address & DISK_REGISTER_MASK);
         return value.has_value() ? hw::driveBus(*value) : hw::releaseBus();
@@ -181,7 +185,7 @@ hw::BusRead PyramidBoard::readCpu(std::uint16_t address, bool sideEffects) {
         return hw::driveBus(static_cast<std::uint8_t>(STATUS_BASE | (tapeLevel ? STATUS_TAPE_BIT : 0)));
       }
       if (address == REGISTER_TAPE_INPUT_586 && model_ == Model::Pec586) {
-        // 只驱动位 2（磁带输入）与位 0（打印机就绪），其余位是开放总线。
+        /* 只驱动位 2（磁带输入）与位 0（打印机就绪），其余位是开放总线。 */
         const bool tapeLevel = sideEffects && tape_.level();
         const std::uint8_t level = static_cast<std::uint8_t>((tapeLevel ? STATUS_TAPE_BIT : 0) | (printerReady() ? PRINTER_READY_BIT_586 : 0));
         return hw::driveBus(level, static_cast<std::uint8_t>(STATUS_TAPE_BIT | PRINTER_READY_BIT_586));
@@ -205,7 +209,7 @@ void PyramidBoard::writeCpu(std::uint16_t address, std::uint8_t value) {
       if (disk2_ != nullptr && address >= DISK_FIRST && address <= DISK_LAST) disk2_->write(address & DISK_REGISTER_MASK, value);
       if (address == REGISTER_TAPE_OUTPUT) {
         tape_.drive((value & (model_ == Model::Pec9588 ? TAPE_OUTPUT_BIT_9588 : TAPE_OUTPUT_BIT_586)) != 0);
-        // 选通线从低变高时，打印机取走 $5200 里的数据。
+        /* 选通线从低变高时，打印机取走 $5200 里的数据。 */
         if (printer_ != nullptr && !strobeWasHigh && (value & PRINTER_STROBE_BIT) != 0) printer_->writeData(registers_[PRINTER_DATA_REGISTER]);
       }
       applyRegisters();
@@ -218,7 +222,7 @@ void PyramidBoard::writeCpu(std::uint16_t address, std::uint8_t value) {
   }
 }
 
-// ---------------------------------------------------------------- PPU 侧
+/* ---------------------------------------------------------------- PPU 侧 */
 
 std::size_t PyramidBoard::nametableOffset(std::uint16_t address) const {
   const unsigned slot = (address >> 10) & 3U;
@@ -234,9 +238,9 @@ std::size_t PyramidBoard::locateVideo(std::uint16_t address, bool& isPattern) co
 
 hw::BusRead PyramidBoard::VideoSide::read(std::uint16_t address) {
   const std::uint16_t masked = address & 0x3FFFU;
-  board_.text_.observe(masked);
+  board_.text_.onVideoAddress(masked);
   bool isPattern = false;
-  const std::size_t offset = board_.locateVideo(board_.text_.remap(masked), isPattern);
+  const std::size_t offset = board_.locateVideo(board_.text_.remapVideoRead(masked), isPattern);
   return hw::driveBus(isPattern ? board_.characterRam_[offset] : board_.nametable_[offset]);
 }
 
@@ -253,7 +257,7 @@ void PyramidBoard::VideoSide::write(std::uint16_t address, std::uint8_t value) {
   else board_.nametable_[offset] = value;
 }
 
-// ---------------------------------------------------------------- CPU 侧总线设备
+/* ---------------------------------------------------------------- CPU 侧总线设备 */
 
 hw::BusRead PyramidBoard::CpuSide::read(std::uint16_t address) { return board_.readCpu(address, true); }
 
@@ -261,4 +265,4 @@ hw::BusRead PyramidBoard::CpuSide::peek(std::uint16_t address) { return board_.r
 
 void PyramidBoard::CpuSide::write(std::uint16_t address, std::uint8_t value) { board_.writeCpu(address, value); }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

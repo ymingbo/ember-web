@@ -1,0 +1,34 @@
+{
+  "plugin": "bit-170",
+  "image": {
+    "mapper": 170,
+    "crc32Prg": "44479A27",
+    "prgKiB": 512
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 269312 },
+        { "address": "$8400", "storage": "prg", "offset": 277504 }
+      ]
+    },
+    {
+      "write": "$5000",
+      "value": "0x13"
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 98304 },
+        { "address": "$8400", "storage": "prg", "offset": 99328 }
+      ]
+    },
+    {
+      "write": "$5000",
+      "value": "0x18",
+      "expectNametable": [
+        { "address": "$2800", "a10": true },
+        { "address": "$2400", "a10": false }
+      ]
+    }
+  ]
+}

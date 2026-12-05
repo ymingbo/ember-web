@@ -16,12 +16,13 @@
 #include "bootstrap/machines/bung/bung.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <variant>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "bootstrap/hardware/peripheral-timing.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -39,8 +40,6 @@ constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 constexpr std::size_t PPU_SPACE_SIZE = 0x4000;
 constexpr std::size_t OAM_SIZE = 256;
 constexpr std::size_t PALETTE_SIZE = 32;
-/** 软驱控制器请求中断时用的来源位（中断不接 CPU，只为满足模块的接口）。 */
-constexpr std::uint8_t FDC_INTERRUPT_SOURCE = 0x08;
 
 /** 调色板的存储下标：$3F10、$3F14、$3F18、$3F1C 镜像 $3F00、$3F04、$3F08、$3F0C。 */
 std::size_t paletteSlot(std::uint32_t address) {
@@ -49,31 +48,33 @@ std::size_t paletteSlot(std::uint32_t address) {
   return index;
 }
 
-}  // namespace
+}  /* namespace */
 
-// ---------------------------------------------------------------- 装配
+/* ---------------------------------------------------------------- 装配 */
 
-BungMachine::BungMachine(std::vector<std::uint8_t> bios, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive)
+BungMachine::BungMachine(std::vector<std::uint8_t> bios, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput)
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
       apu_(cpuBus_, scheduler_, irq_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, MASTER_CLOCK_HZ / static_cast<double>(CPU_TICKS_PER_CYCLE), false),
       ppu_(scheduler_, ppuBus_, nmi_, hw::ClockDomain{PPU_TICKS_PER_DOT}, 0,
-           [this] {
-             logic::hardware::Ppu2c02::Options options{SCANLINES_PER_FRAME, false, VBLANK_LINE};
+           [this, &bios] {
+             const bool kw = BungBoard::identify(bios) != BungBoard::Bios::Standard;
+             logic::hardware::Ppu2c02::Options options{kw ? BungBoard::KW_LINES_PER_FRAME : SCANLINES_PER_FRAME, false, kw ? BungBoard::KW_VBLANK_LINE : VBLANK_LINE};
              options.addressLoaded = [this](std::uint16_t address) { board_.onVideoAddressLoaded(address); };
              return options;
            }()),
       dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}),
       padApuPort_(pad_, apu_),
-      keyboard_(scheduler_, CPU_TICKS_PER_CYCLE),
+      keyboard_(scheduler_, CPU_TICKS_PER_CYCLE, BungBoard::identify(bios) == BungBoard::Bios::Kw3000 ? BungBoard::KW3000_KEYBOARD_HALF_PERIOD : logic::hardware::KeyboardBung::HALF_PERIOD_CYCLES),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
-      fdc_(scheduler_, ignoredInterrupts_, FDC_INTERRUPT_SOURCE, FDC_STEP_TICKS, FDC_POLL_STEPS),
+      fdc_(scheduler_, ignoredInterrupts_, MASTER_CLOCK_HZ, *floppy_),
       speech_(scheduler_, MASTER_CLOCK_HZ, logic::hardware::SpeechLpc::Variant::Bung),
       mmc1_(scheduler_, CPU_TICKS_PER_CYCLE),
       mmc2_(logic::hardware::mapper_chips::Mmc2::Model::Mmc2),
       mmc3_(irq_),
-      board_(std::move(bios), scheduler_, irq_, ppu_, fdc_, *floppy_, speech_, keyboard_, mouse_, BungBoard::GameChips{mmc1_, mmc2_, mmc3_},
+      printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, hardware::printerTimeoutTicks(MASTER_CLOCK_HZ)) : nullptr),
+      board_(std::move(bios), scheduler_, irq_, ppu_, fdc_.controller(), *floppy_, speech_.chip(), keyboard_, mouse_, BungBoard::GameChips{mmc1_, mmc2_, mmc3_}, printer_.get(),
              [this](std::uint16_t address) { return ram_.read(address); }, static_cast<hw::MasterTime>(logic::hardware::Ppu2c02::DOTS_PER_SCANLINE) * PPU_TICKS_PER_DOT, CPU_TICKS_PER_CYCLE),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
@@ -90,28 +91,27 @@ BungMachine::BungMachine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
   ppuBus_.mount(0x0000, 0x3EFF, board_.videoSide());
 
   pad_.port(0).plug(&joypad_);
-  fdc_.attachDrive(0, floppy_.get());
+  /* 驱动程序不发换行，把行距调成一行点阵，靠回车让纸前进。 */
+  if (printer_ != nullptr) printer_->setAutoLineFeed(true);
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
-  speech_.onLevel = [this](double level) { voiceMixer_.note(scheduler_.now(), level); };
 }
 
 BungMachine::~BungMachine() {
-  // 软驱在主机之外继续存在：只解除自己的接入，盘片留在里面。
+  /* 软驱在主机之外继续存在：只解除自己的接入，盘片留在里面。 */
   floppy_->detach(this);
 }
 
 void BungMachine::powerOn() {
-  // 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。
+  /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
   setVideoMode(false);
   ram_.fill(0);
-  voiceMixer_.reset();
   keyboard_.reset(true);
   mouse_.reset();
-  mouseRemainderX_ = 0;
-  mouseRemainderY_ = 0;
+  mouseMotion_.reset();
   fdc_.reset(true);
   speech_.reset(true);
+  if (printer_ != nullptr) printer_->reset();
   apu_.reset(true);
   dma_.reset(true);
   ppu_.reset(true);
@@ -131,12 +131,15 @@ void BungMachine::powerOff() {
 
 void BungMachine::softReset() {
   if (!poweredOn_) return;
-  // 复位线只到处理器、PPU、APU 与 DMA；主板、
-  // 键盘与软驱控制器保持原样，处理器按现在的映射取复位向量。
+  /*
+   * 复位线只到处理器、PPU、APU 与 DMA；主板、
+   * 键盘与软驱控制器保持原样，处理器按现在的映射取复位向量。
+   */
   apu_.reset(false);
   dma_.reset(false);
   ppu_.reset(false);
   board_.reset(false);
+  if (printer_ != nullptr) printer_->reset();
   board_.startFrameClock();
   cpu_.reset(false);
   debug_.clearStopState();
@@ -145,7 +148,7 @@ void BungMachine::softReset() {
 void BungMachine::setVideoMode(bool ntsc) {
   if (ntsc_ == ntsc) return;
   ntsc_ = ntsc;
-  ppu_.setTiming(ntsc ? NTSC_SCANLINES_PER_FRAME : SCANLINES_PER_FRAME, ntsc ? NTSC_VBLANK_LINE : VBLANK_LINE, ntsc);
+  ppu_.setTiming(ntsc ? NTSC_SCANLINES_PER_FRAME : dendyScanlines(), ntsc ? NTSC_VBLANK_LINE : dendyVblankLine(), ntsc);
   apu_.setCpuFrequency((ntsc ? NTSC_MASTER_CLOCK_HZ : MASTER_CLOCK_HZ) / static_cast<double>(CPU_TICKS_PER_CYCLE));
 }
 
@@ -173,7 +176,8 @@ void BungMachine::runFrame() {
 void BungMachine::takeAudio(std::vector<float>& samples) {
   if (poweredOn_) apu_.catchUp(scheduler_.now());
   apu_.takeAudio(samples);
-  voiceMixer_.mixInto(samples, scheduler_.now());
+  speech_.mixInto(samples);
+  board_.mixVoiceInto(samples);
 }
 
 void BungMachine::setButtons(unsigned port, std::uint8_t buttons) {
@@ -181,11 +185,11 @@ void BungMachine::setButtons(unsigned port, std::uint8_t buttons) {
   joypad_.setButtons(buttons);
 }
 
-// ---------------------------------------------------------------- 输入
+/* ---------------------------------------------------------------- 输入 */
 
 void BungMachine::input(const hw::InputEvent& event) {
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) {
-    // 键位表里没有的键丢弃。
+    /* 键位表里没有的键丢弃。 */
     if (const auto scanCode = logic::hardware::KeyboardBung::scanCodeFor(key->code)) keyboard_.setKey(*scanCode, key->down);
   } else if (const auto* mouse = std::get_if<hw::MouseInput>(&event)) {
     applyMouse(*mouse);
@@ -193,36 +197,23 @@ void BungMachine::input(const hw::InputEvent& event) {
 }
 
 void BungMachine::applyMouse(const hw::MouseInput& mouse) {
-  if (mouse.kind == hw::MouseKind::Wheel) return;
-  if (mouse.kind == hw::MouseKind::Leave) {
-    mouseRemainderX_ = 0;
-    mouseRemainderY_ = 0;
-    mouse_.move(0, 0, 0);
-    return;
-  }
-  // 位移的单位是标准帧的像素；凑不够 1 个单位的小数留到下一次。
-  mouseRemainderX_ += mouse.dx;
-  mouseRemainderY_ += mouse.dy;
-  const double wholeX = std::trunc(mouseRemainderX_);
-  const double wholeY = std::trunc(mouseRemainderY_);
-  mouseRemainderX_ -= wholeX;
-  mouseRemainderY_ -= wholeY;
-  // 界面的按键位：1 左键、2 右键、4 中键。
+  const std::optional<hardware::MouseStep> step = mouseMotion_.take(mouse);
+  if (!step) return;
   std::uint8_t buttons = 0;
-  if ((mouse.buttons & 1U) != 0) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_LEFT);
-  if ((mouse.buttons & 2U) != 0) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_RIGHT);
-  if ((mouse.buttons & 4U) != 0) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_MIDDLE);
-  mouse_.move(static_cast<int>(wholeX), static_cast<int>(wholeY), buttons);
+  if (step->left) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_LEFT);
+  if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_RIGHT);
+  if (step->middle) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_MIDDLE);
+  mouse_.move(step->dx, step->dy, buttons);
 }
 
-// ---------------------------------------------------------------- 调试接口
+/* ---------------------------------------------------------------- 调试接口 */
 
 std::vector<hw::MemorySpace> BungMachine::memorySpaces() const {
   return {
       {"cpu", "CPU 总线 $0000-$FFFF：读不产生副作用，寄存器类地址读出 0；写经真实的总线，与 CPU 写一样有副作用", CPU_SPACE_SIZE, true},
       {"ppu", "PPU 总线 $0000-$3FFF：图案区是字符 RAM，$2000 起是名称表，$3F00 起是调色板；读不产生副作用", PPU_SPACE_SIZE, true},
       {"board.ram", "内部 RAM（2K，$0000-$1FFF 每 2K 镜像一次）", INTERNAL_RAM_SIZE, true},
-      {"board.rom", "BIOS ROM（32K，只读，不含 iNES 文件头）", BungBoard::ROM_SIZE, false},
+      {"board.rom", "BIOS ROM（只读，不含 iNES 文件头；邦谷博士 PC Jr. 是 32K，KW2000、KW3000 是 128K）", board_.rom().size(), false},
       {"board.programRam", "程序 RAM（512K，装载模式与系统模式用）", BungBoard::PROGRAM_RAM_SIZE, true},
       {"board.gameRam", "游戏程序 RAM（1MB，软盘游戏开始运行时由程序 RAM 复制而来）", BungBoard::GAME_RAM_SIZE, true},
       {"board.saveRam", "存档 RAM（32K，8K 一页接到 $6000）", BungBoard::SAVE_RAM_SIZE, true},
@@ -254,7 +245,7 @@ void BungMachine::readMemory(std::string_view space, std::uint32_t address, std:
     checkRange(space, INTERNAL_RAM_SIZE, address, out.size());
     ram_.readBlock(address, out);
   } else if (space == "board.rom") {
-    copyFrom(board_.rom(), BungBoard::ROM_SIZE);
+    copyFrom(board_.rom(), board_.rom().size());
   } else if (space == "board.programRam") {
     copyFrom(board_.programRam(), BungBoard::PROGRAM_RAM_SIZE);
   } else if (space == "board.gameRam") {
@@ -285,7 +276,7 @@ void BungMachine::readMemory(std::string_view space, std::uint32_t address, std:
 }
 
 void BungMachine::writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) {
-  // 调试写入不触发读写断点，也不进记录。
+  /* 调试写入不触发读写断点，也不进记录。 */
   const CpuDebugKit::Suspend suspend(debug_, true);
   const auto copyTo = [&](std::vector<std::uint8_t>& target, std::size_t size) {
     checkRange(space, size, address, bytes.size());
@@ -439,4 +430,4 @@ hw::StepResult BungMachine::step(hw::StepUnit unit, std::uint64_t count, bool st
   return result;
 }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

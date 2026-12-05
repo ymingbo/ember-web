@@ -1,0 +1,67 @@
+{
+  "id": "bit-170",
+  "name": "比特学习卡（比特 1989）",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "512K 的比特学习卡（头里写 mapper 170）：$5000 位 4 为 1 时选下半 256K 的 32K 页，为 0 时每 1K 窗口换位到上半 256K（复位代码在此），位 6 再换 8K 页；位 4 与位 3 同为 1 水平镜像，位 7 打开位图文字；$4016/$4017 接泽诚写法的矩阵键盘。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 170, "crc32Prg": "44479A27" }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy" },
+    "ports": [{ "id": "keyboard", "device": "keyboard-pyramid", "options": { "protocol": "zecheng" } }]
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr-ram", "kind": "ram", "size": 8192 },
+    { "id": "prg-ram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "prg-0", "bus": "cpu", "range": "$8000-$83FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-1", "bus": "cpu", "range": "$8400-$87FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-2", "bus": "cpu", "range": "$8800-$8BFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-3", "bus": "cpu", "range": "$8C00-$8FFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-4", "bus": "cpu", "range": "$9000-$93FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-5", "bus": "cpu", "range": "$9400-$97FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-6", "bus": "cpu", "range": "$9800-$9BFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-7", "bus": "cpu", "range": "$9C00-$9FFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-8", "bus": "cpu", "range": "$A000-$A3FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-9", "bus": "cpu", "range": "$A400-$A7FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-10", "bus": "cpu", "range": "$A800-$ABFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-11", "bus": "cpu", "range": "$AC00-$AFFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-12", "bus": "cpu", "range": "$B000-$B3FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-13", "bus": "cpu", "range": "$B400-$B7FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-14", "bus": "cpu", "range": "$B800-$BBFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-15", "bus": "cpu", "range": "$BC00-$BFFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-16", "bus": "cpu", "range": "$C000-$C3FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-17", "bus": "cpu", "range": "$C400-$C7FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-18", "bus": "cpu", "range": "$C800-$CBFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-19", "bus": "cpu", "range": "$CC00-$CFFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-20", "bus": "cpu", "range": "$D000-$D3FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-21", "bus": "cpu", "range": "$D400-$D7FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-22", "bus": "cpu", "range": "$D800-$DBFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-23", "bus": "cpu", "range": "$DC00-$DFFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-24", "bus": "cpu", "range": "$E000-$E3FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-25", "bus": "cpu", "range": "$E400-$E7FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-26", "bus": "cpu", "range": "$E800-$EBFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-27", "bus": "cpu", "range": "$EC00-$EFFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-28", "bus": "cpu", "range": "$F000-$F3FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-29", "bus": "cpu", "range": "$F400-$F7FF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-30", "bus": "cpu", "range": "$F800-$FBFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "prg-31", "bus": "cpu", "range": "$FC00-$FFFF", "storage": "prg", "size": 1024, "initial": 0, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr-ram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$5000-$5FFF", "read": true, "write": true }
+  ],
+  "state": [
+    { "name": "reg", "bits": 8, "description": "$5000：页号、镜像与位图文字开关" }
+  ],
+  "circuits": [
+    { "id": "text", "type": "bitmap-text" }
+  ],
+  "nametable": "header"
+}

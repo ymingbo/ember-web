@@ -18,6 +18,7 @@
 
 #include "bootstrap/machines/cec1/cec1-charset.hpp"
 #include "bootstrap/machines/cec1/cec1-font.hpp"
+#include "bootstrap/hardware/peripheral-timing.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -33,9 +34,9 @@ using debugging::unknownSpace;
 
 constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 
-}  // namespace
+}  /* namespace */
 
-// ---------------------------------------------------------------- 装配
+/* ---------------------------------------------------------------- 装配 */
 
 Cec1Machine::Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
                          hw::PrinterOutput* printerOutput, bool withZ80Card, bool withHanziCard)
@@ -43,21 +44,21 @@ Cec1Machine::Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::h
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
       speaker_(MASTER_CLOCK_HZ, logic::hardware::Apu2a03::SAMPLE_RATE),
-      printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, PRINTER_TIMEOUT_TICKS) : nullptr),
+      printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, hardware::printerTimeoutTicks(MASTER_CLOCK_HZ)) : nullptr),
       parallel_(printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : static_cast<hw::ParallelPort&>(nullParallel_)),
       disk_(scheduler_, DISK_BIT_TICKS, DISK_MOTOR_OFF_TICKS, logic::hardware::disk2::appleFormatOf),
       board_(std::move(rom), scheduler_, keyboard_, disk_, speaker_, *tapeDeck_, parallel_, CPU_TICKS_PER_CYCLE),
       video_(scheduler_, board_, MASTER_TICKS_PER_LINE, LINE_STRETCH_TICKS),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
-  // 完整的 6502：ADC 与 SBC 支持十进制模式。
+  /* 完整的 6502：ADC 与 SBC 支持十进制模式。 */
   cpu_.setDecimalMode(true);
-  // 真机每行 65 个周期里最后一个被拉长 2 拍：行内相位落在最后一格（≥64×14）的周期占 16 拍。
+  /* 真机每行 65 个周期里最后一个被拉长 2 拍：行内相位落在最后一格（≥64×14）的周期占 16 拍。 */
   cpu_.setCycleTicks([this] { return scheduler_.now() % MASTER_TICKS_PER_LINE >= (CYCLES_PER_LINE - 1) * CPU_TICKS_PER_CYCLE ? CPU_TICKS_PER_CYCLE + LINE_STRETCH_TICKS : CPU_TICKS_PER_CYCLE; });
   board_.setVideo(video_);
   video_.setCharacterRom(cec1_charset::TEXT_CHARSET);
   if (withZ80Card) {
-    // Z80 每个 T 状态占 7 个主时钟拍；CEC-I 的扩展槽是槽 1，卡挂 $C1xx 的写。
+    /* Z80 每个 T 状态占 7 个主时钟拍；CEC-I 的扩展槽是槽 1，卡挂 $C1xx 的写。 */
     z80Card_.emplace(cpuBus_, scheduler_, 1, 7);
     board_.setZ80Card(&*z80Card_);
     cpu_.setYield([this] { return z80Card_->z80Active(); });
@@ -73,20 +74,20 @@ Cec1Machine::Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::h
 }
 
 Cec1Machine::~Cec1Machine() {
-  // 软驱与磁带机在主机之外继续存在：只解除自己的接入，盘片与磁带留在里面。
+  /* 软驱与磁带机在主机之外继续存在：只解除自己的接入，盘片与磁带留在里面。 */
   floppy_->detach(this);
   try {
     tapeDeck_->unbind(scheduler_);
   } catch (...) {
-    // 析构时无法再报告，录音文件保留已写入的部分。
+    /* 析构时无法再报告，录音文件保留已写入的部分。 */
   }
 }
 
 void Cec1Machine::powerOn() {
-  // 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。
+  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
   tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
-  // 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。
+  /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
   keyboard_.powerOn();
   speaker_.reset();
@@ -104,7 +105,7 @@ void Cec1Machine::powerOn() {
 void Cec1Machine::powerOff() {
   poweredOn_ = false;
   video_.halt();
-  // 断电时磁带机停止并断开，磁带留在里面；软驱马达停转。
+  /* 断电时磁带机停止并断开，磁带留在里面；软驱马达停转。 */
   tapeDeck_->unbind(scheduler_);
   disk_.reset(true);
 }
@@ -164,14 +165,14 @@ void Cec1Machine::setButtons(unsigned port, std::uint8_t buttons) {
   board_.setPaddles(buttons);
 }
 
-// ---------------------------------------------------------------- 输入
+/* ---------------------------------------------------------------- 输入 */
 
 void Cec1Machine::input(const hw::InputEvent& event) {
-  // 键位表里没有的键与鼠标事件丢弃。
+  /* 键位表里没有的键与鼠标事件丢弃。 */
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) keyboard_.setKey(key->code, key->down);
 }
 
-// ---------------------------------------------------------------- 调试接口
+/* ---------------------------------------------------------------- 调试接口 */
 
 std::vector<hw::MemorySpace> Cec1Machine::memorySpaces() const {
   std::vector<hw::MemorySpace> spaces = {
@@ -210,7 +211,7 @@ void Cec1Machine::readMemory(std::string_view space, std::uint32_t address, std:
 }
 
 void Cec1Machine::writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) {
-  // 调试写入不触发读写断点，也不进记录。
+  /* 调试写入不触发读写断点，也不进记录。 */
   const CpuDebugKit::Suspend suspend(debug_, true);
   const auto copyTo = [&](std::vector<std::uint8_t>& target) {
     checkRange(space, target.size(), address, bytes.size());
@@ -332,7 +333,7 @@ hw::StepResult Cec1Machine::step(hw::StepUnit unit, std::uint64_t count, bool st
   return debug_.step(unit, count, stopAtBreakpoints,
                      {[&] {
                        if (z80Card_ && z80Card_->z80Active()) {
-                         z80Card_->runZ80(7);  // 一个 T 状态的预算：恰好跑一条 Z80 指令
+                         z80Card_->runZ80(7);  /* 一个 T 状态的预算：恰好跑一条 Z80 指令 */
                        } else {
                          cpu_.run(1);
                        }
@@ -342,4 +343,4 @@ hw::StepResult Cec1Machine::step(hw::StepUnit unit, std::uint64_t count, bool st
 
 std::vector<std::uint32_t> Cec1Machine::colorTable() const { return logic::hardware::VideoApple2::loresColors(); }
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

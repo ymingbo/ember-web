@@ -1,0 +1,46 @@
+{
+  "id": "yuxing-v50",
+  "name": "裕兴 V5.0 学习机",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "裕兴 V5.0 学习机（头里写 mapper 169）：$4800 选 32K 程序页，$5500 位 2 改为 16K 页加固定页，位 3 选镜像，位 0-1 选 $6000 的 8K 工作 RAM 页；$5501 选 8K 图案 RAM；$4800 位 7 打开位图文字；$4016/$4017 接 XT 键盘，$4200-$4305 是软驱控制器，$4700、$4701 是语音芯片。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 169, "crc32Prg": "3B02AF09" },
+    { "mapper": 169, "crc32Prg": "871254E8" }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy", "frameLines": 313 },
+    "ports": [{ "id": "keyboard", "device": "keyboard-xt" }],
+    "bus": [
+      { "id": "fdc", "device": "fdc-upd765" },
+      { "id": "speech", "device": "speech-lpc", "options": { "variant": "yuxing" } }
+    ]
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr-ram", "kind": "ram", "size": 32768 },
+    { "id": "pram", "kind": "ram", "size": 32768 }
+  ],
+  "windows": [
+    { "id": "prg-8000", "bus": "cpu", "range": "$8000-$BFFF", "storage": "prg", "size": 16384, "initial": 0, "access": "r" },
+    { "id": "prg-c000", "bus": "cpu", "range": "$C000-$FFFF", "storage": "prg", "size": 16384, "initial": 1, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr-ram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "pram-6000", "bus": "cpu", "range": "$6000-$7FFF", "storage": "pram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$4020-$5FFF", "read": true, "write": true },
+    { "bus": "cpu", "range": "$8000-$FFFF", "write": true }
+  ],
+  "state": [
+    { "name": "reg4800", "bits": 8, "description": "$4800：32K 程序页与位图文字开关（位 7）" },
+    { "name": "reg5500", "bits": 8, "description": "$5500：位 0-1 为 $6000 的工作 RAM 页，位 2 为 16K 页模式，位 3 为镜像，位 7 为分带显示" },
+    { "name": "reg5501", "bits": 8, "description": "$5501：8K 图案 RAM 页" },
+    { "name": "reg8000", "bits": 8, "description": "16K 页模式下 $8000 的页号低 3 位" }
+  ],
+  "circuits": [
+    { "id": "text", "type": "bitmap-text" }
+  ],
+  "nametable": "vertical"
+}

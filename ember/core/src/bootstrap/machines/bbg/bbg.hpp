@@ -1,13 +1,19 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：bbg.hpp
- * 说明：主机型号 bbg（步步高学习机：软驱一号与 98 两个容量变体，Dendy 制式）的装配：2A03 的 CPU 与 APU、2C02 的 PPU、精灵 DMA、手柄口 1、键盘、鼠标、软驱控制器、并口、语音芯片、MMC3 电路与主板。
+ * 说明：主机型号 bbg（步步高学习机：软驱一号与 98 两个容量变体，
+ *       Dendy 制式）的装配：2A03 的 CPU 与 APU、2C02 的 PPU、精灵 DMA、
+ *       手柄口 1、键盘、鼠标、软驱控制器、并口、语音芯片、MMC3 电路与主板。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-16
- * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），PPU 5 分频（每个 CPU 周期 3 个点），每行 341 点、每帧 312 行、vblank 从第 291 行起（50 Hz）；APU 用 NTSC 的周期表；
- *       CPU 总线与 PPU 总线的译码见 bbg.cpp 与 bbg-board.hpp；整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
- *       软驱控制器的中断不接 CPU，固件靠查询 $FF98 的位 6 得知；语音芯片的输出按主时钟时间混进 APU 的声音；
+ * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），
+ *       PPU 5 分频（每个 CPU 周期 3 个点），每行 341 点、每帧 312 行、
+ *       vblank 从第 291 行起（50 Hz）；APU 用 NTSC 的周期表；
+ *       CPU 总线与 PPU 总线的译码见 bbg.cpp 与 bbg-board.hpp；
+ *       整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
+ *       软驱控制器的中断不接 CPU，固件靠查询 $FF98 的位 6 得知；
+ *       语音芯片的输出按主时钟时间混进 APU 的声音；
  *       并口接一台虚拟针式打印机（有输出方时），打印机 10 秒没有数据就输出当前页；
  *       具体实现只在这里创建并连线，模块之间不互相引用。
  * ------------------------------------------------------------------------
@@ -25,10 +31,15 @@
 #include <utility>
 #include <vector>
 
+#include "bootstrap/hardware/fdc-unit.hpp"
+#include "bootstrap/hardware/input-port.hpp"
+#include "bootstrap/hardware/mouse-motion.hpp"
+#include "bootstrap/hardware/ports/keyboard-lines.hpp"
+#include "bootstrap/hardware/speech-unit.hpp"
 #include "bootstrap/machines/bbg/bbg-board.hpp"
-#include "bootstrap/machines/common/cpu-debug-kit.hpp"
-#include "bootstrap/machines/common/voice-mixer.hpp"
-#include "bootstrap/machines/bbg/bbg-input-port.hpp"
+#include "bootstrap/machines/bbg/bbg-input-lines.hpp"
+#include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
+#include "bootstrap/machines/common/pad-apu-port.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/machine.hpp"
@@ -38,11 +49,10 @@
 #include "logic/hardware/cartridge-slot/standard-cartridge-slot.hpp"
 #include "logic/hardware/cpu-6502/cpu-6502.hpp"
 #include "logic/hardware/dma-2a03/dma-2a03.hpp"
-#include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
 #include "logic/hardware/floppy-drive/standard-floppy-drive.hpp"
 #include "logic/hardware/tape-deck/tape-deck.hpp"
 #include "logic/hardware/joypad/joypad.hpp"
-#include "logic/hardware/keyboard-bbg/keyboard-bbg.hpp"
+#include "logic/hardware/keyboard-subor/keyboard-subor.hpp"
 #include "logic/hardware/lines/line-output.hpp"
 #include "logic/hardware/lines/wired-or-line.hpp"
 #include "logic/hardware/mapper-chips/mmc3/mmc3.hpp"
@@ -68,20 +78,16 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   /** 每帧的行数与 vblank 起始行。 */
   static constexpr int SCANLINES_PER_FRAME = 312;
   static constexpr int VBLANK_LINE = 291;
-  /** 软驱控制器状态机每一步的主时钟周期数（约 2.4 微秒）。 */
-  static constexpr contracts::hardware::MasterTime FDC_STEP_TICKS = 64;
-  /** 软驱控制器轮询一个驱动器占的步数（约 220 微秒）。 */
-  static constexpr unsigned FDC_POLL_STEPS = 91;
-  /** 打印机没有数据多久之后输出当前页（10 秒，主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 26'601'712;
 
   /**
    * @param variant 机型的容量（软驱一号或 98）。
    * @param bios BIOS ROM 的内容，大小必须等于 variant.romSize（不含 iNES 文件头）。
    * @param printerOutput 打印机输出的页交给它，必须活到主机销毁；为空时并口不接打印机。
    * @param floppyActivity 软驱马达开关变化时通知它，必须活到主机销毁；为空时不通知。
-   * @param floppyDrive 软驱 A：独立于主机的设备，由外面创建并在多台主机之间共用，主机创建时接入、销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
-   * @param tapeDeck 磁带机：独立于主机的设备，由外面创建并在多台主机之间共用，主机通电时接上它，机器的声音经它播放磁带、录进磁带；为空时主机自己带一台（测试用）。
+   * @param floppyDrive 软驱 A：独立于主机的设备，由外面创建并在多台主机之间共用，
+   *   主机创建时接入、销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
+   * @param tapeDeck 磁带机：独立于主机的设备，由外面创建并在多台主机之间共用，
+   *   主机通电时接上它，机器的声音经它播放磁带、录进磁带；为空时主机自己带一台（测试用）。
    * @throws shared::CoreError hardware.invalidArgument：BIOS 大小不对。
    */
   BbgMachine(const BbgVariant& variant, std::vector<std::uint8_t> bios, contracts::hardware::PrinterOutput* printerOutput = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
@@ -108,6 +114,7 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   [[nodiscard]] bool keyboardIsMachineInput() const override { return true; }
   /** 步步高的鼠标接在键盘控制芯片上，属于机器。 */
   [[nodiscard]] bool hasMouse() const override { return true; }
+  [[nodiscard]] std::vector<contracts::hardware::PadOccupancy> padOccupancies() const override { return inputPort_.occupancies(); }
   [[nodiscard]] contracts::hardware::CpuRegisters cpuRegisters() const override { return cpu_.registers(); }
   [[nodiscard]] const contracts::hardware::Clock& clock() const override { return scheduler_; }
   contracts::hardware::CartridgeSlot& cartridgeSlot() override { return slot_; }
@@ -118,15 +125,15 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
 
-  // 测试与调试用
+  /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
   [[nodiscard]] const logic::hardware::Ppu2c02& ppu() const { return ppu_; }
   [[nodiscard]] logic::hardware::Apu2a03& apu() { return apu_; }
   [[nodiscard]] BbgBoard& board() { return board_; }
   [[nodiscard]] const BbgBoard& board() const { return board_; }
-  [[nodiscard]] logic::hardware::KeyboardBbg& keyboard() { return keyboard_; }
+  [[nodiscard]] logic::hardware::KeyboardSubor& keyboard() { return keyboard_; }
   [[nodiscard]] logic::hardware::MouseBbg& mouse() { return mouse_; }
-  [[nodiscard]] logic::hardware::SpeechLpc& speech() { return speech_; }
+  [[nodiscard]] logic::hardware::SpeechLpc& speech() { return speech_.chip(); }
   /** 2K 内部 RAM。 */
   [[nodiscard]] const contracts::hardware::StorageRegion& internalRam() const { return ram_; }
   /** 不经 CPU 读 CPU 总线，读不改变状态。 */
@@ -139,7 +146,7 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
     void raise(std::uint8_t /*sourceMask*/) override {}
   };
 
-  // MachineDebugger
+  /* MachineDebugger */
   [[nodiscard]] std::vector<contracts::hardware::MemorySpace> memorySpaces() const override;
   void readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) override;
   void writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) override;
@@ -194,16 +201,22 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   logic::hardware::Dma2a03 dma_;
   logic::hardware::Pad2a03 pad_;
   logic::hardware::Joypad joypad_;
-  logic::hardware::KeyboardBbg keyboard_;
+  logic::hardware::KeyboardSubor keyboard_{logic::hardware::KeyboardSubor::KeyTable::Bbg};
   logic::hardware::MouseBbg mouse_;
-  BbgInputPort inputPort_;
+  /** 手柄口与 APU 的帧计数器共用 $4016-$4017。 */
+  PadApuPort padApuPort_;
+  /** 键盘的信号线。 */
+  hardware::KeyboardLines<logic::hardware::KeyboardSubor> keyboardLines_;
+  /** 鼠标的信号线。 */
+  BbgMouseLines mouseLines_;
+  /** $4016-$4017：按 BBG_INPUT_WIRING 接手柄口，叠加键盘与鼠标，按线或合并。 */
+  hardware::InputPort inputPort_;
   IgnoredInterrupts ignoredInterrupts_;
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppy_;
   /** 磁带机：独立于主机，通电时接上。 */
   std::shared_ptr<logic::hardware::TapeDeck> tapeDeck_;
-  logic::hardware::FdcUpd765 fdc_;
-  logic::hardware::SpeechLpc speech_;
-  VoiceMixer voiceMixer_;
+  hardware::FdcUnit fdc_;
+  hardware::SpeechUnit speech_;
   /** 没有接打印机的并口。 */
   contracts::hardware::NullParallelPort nullParallel_;
   /** 虚拟针式打印机；没有输出方时为空。 */
@@ -216,10 +229,9 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
-  /** 鼠标位移里还没有凑够 1 个单位的小数部分。 */
-  double mouseRemainderX_{0};
-  double mouseRemainderY_{0};
+  /** 鼠标事件到整数位移的换算（留着凑不够 1 个单位的小数）。 */
+  hardware::MouseMotion mouseMotion_;
   bool poweredOn_{false};
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

@@ -17,7 +17,8 @@
 #include <string>
 #include <vector>
 
-#include "bootstrap/machines/common/mapper-circuit-catalog.hpp"
+#include "bootstrap/hardware/hardware-catalog.hpp"
+#include "bootstrap/hardware/mapper-circuit-catalog.hpp"
 #include "bootstrap/machines/fc/fc.hpp"
 #include "bootstrap/machines/machine-catalog.hpp"
 #include "contracts/cartridges/cartridge-loader.hpp"
@@ -52,6 +53,18 @@ class WebPrinterOutput final : public ember::contracts::hardware::PrinterOutput 
   [[nodiscard]] const ember::contracts::hardware::PrintedPage* lastPage() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return lastPage_.rows.empty() ? nullptr : &lastPage_;
+  }
+
+  /* 上游 0.6.0 起 PrinterOutput 增加了两个纯虚函数：用户选的打印机型号与纸张。
+     Web 版没有打印机设置界面（上游那套是给 Windows 外壳的虚拟针式打印机做的），
+     所以固定报「接了 9 针窄行纸」—— 这是 FC 学习机最常见的打印配置，
+     保证核心那边判定为「有打印机」，输出页照常交给上面缓存的 lastPage_。
+     model()/paper() 可能被任意线程调用，这里返回常量，不需要加锁。 */
+  [[nodiscard]] ember::contracts::hardware::PrinterModel model() const override {
+    return ember::contracts::hardware::PrinterModel::NinePin;
+  }
+  [[nodiscard]] ember::contracts::hardware::PrinterPaper paper() const override {
+    return ember::contracts::hardware::PrinterPaper::Narrow;
   }
 
  private:
@@ -119,6 +132,8 @@ struct EmberEmulator {
   std::unique_ptr<ember::contracts::mappers::MapperCartridge> cartridge;
 
   // ---- 学习机模式专用 ----
+  /** 设备目录（上游 0.6.0 起 MachineCatalog 需要）：插件与主机共用的设备登记表。 */
+  std::shared_ptr<const ember::contracts::hardware::HardwareCatalog> hardwareCatalog;
   std::unique_ptr<ember::bootstrap::MachineCatalog> machineCatalog;
 
   // ---- 外设 ----
@@ -189,21 +204,28 @@ EmberEmulator* ember_create(void) {
     emu->printerOutput = std::make_shared<WebPrinterOutput>();
 
     // FC 卡带模式：mapper 插件注册表
+    /* 设备目录要在插件注册表之前建好：插件清单里的 hardware 按它检查设备类型与选项，
+       为空时声明了设备的插件（如 mapper 167 的 keyboard-subor）根本无法安装。
+       与上面 MachineCatalog 用的是同一份实例，保证插件声明与主机装配看到同一张登记表。 */
+    emu->hardwareCatalog = std::make_shared<ember::bootstrap::hardware::StandardHardwareCatalog>();
     ember::infra::mappers::PluginRegistryOptions options;
     options.bundledDirectory = "/plugins";
     options.userDirectory = "";
     options.hosts.hosts = {"fc"};
-    options.circuits = std::make_shared<ember::bootstrap::StandardCircuitCatalog>();
+    options.circuits = std::make_shared<ember::bootstrap::hardware::StandardCircuitCatalog>();
+    options.devices = emu->hardwareCatalog;
     options.errors = nullptr;
     options.events = nullptr;
     emu->plugins = std::make_shared<ember::infra::mappers::PluginRegistry>(std::move(options));
     emu->loader = std::make_unique<ember::logic::cartridges::InesCartridgeLoader>(emu->plugins);
 
     // 学习机模式：主机型号目录
-    // 注意：MachineCatalog 的构造函数接受 printerOutput 和 floppyActivity，
-    // 我们传 printerOutput 进去，这样学习机的打印机会输出到 WebPrinterOutput
+    /* 上游 0.6.0 起 MachineCatalog 的第一个参数是设备目录（HardwareCatalog）：
+       带卡槽的主机按卡带清单声明的硬件创建设备。
+       这里复用上面插件注册表已经建好的那一份，不要重复创建 —— 两个目录实例一旦分开，
+       插件声明里认识的设备和主机装配时创建的就可能对不上。 */
     emu->machineCatalog = std::make_unique<ember::bootstrap::MachineCatalog>(
-        emu->printerOutput, nullptr);
+        emu->hardwareCatalog, emu->printerOutput, nullptr);
 
     return emu;
   } catch (const std::exception& e) {
@@ -306,10 +328,20 @@ int ember_load_rom(EmberEmulator* emu, const uint8_t* data, size_t size) {
 
     if (machineType == "fc") {
       // ---- FC 卡带模式 ----
-      emu->machine = std::make_unique<ember::bootstrap::FcMachine>();
+      /* 上游 0.6.0 起主机要带着设备目录装配：卡带清单声明的键盘、鼠标、打印机等外设
+         由主机按声明创建，主机没有设备目录时这些声明一律作废（表现为 hasKeyboard()
+         恒为 false，学习卡的矩阵键盘完全没反应）。
+         所以这里不再直接 new FcMachine —— 改用 MachineCatalog 的 create("fc")，
+         它会把设备目录、磁带机、打印机输出都接到主机上，与上游 SimulationRuntime
+         里的装配顺序保持一致（见 logic/runtime/simulation-runtime.cpp 的 insertCartridge）。 */
+      emu->machine = emu->machineCatalog->create("fc");
       emu->isLearningMachine = false;
 
       auto plan = emu->loader->plan(fileSpan);
+      /* 顺序不能反：先 applyCartridgeHardware 让主机建好卡带声明的设备并打开输入口，
+         再由 assemble 创建 mapper 芯片 —— mapper 芯片构造时要按标识去主机上取那些设备，
+         取不到会抛「声明的设备 … 在主机上不存在」。 */
+      emu->machine->applyCartridgeHardware(plan.match.hardware);
       emu->cartridge = emu->loader->assemble(
           plan,
           emu->machine->cartridgeIrq(),
@@ -326,11 +358,12 @@ int ember_load_rom(EmberEmulator* emu, const uint8_t* data, size_t size) {
        *
        * 见过的小霸王学习卡 mapper：167（SuporV40、英语词霸）、241（Edu）、15（SuporV20）。
        */
-      const auto romMapper = image.description.mapper;
-      if (romMapper == 167U || romMapper == 241U || romMapper == 15U) {
-        auto* fc = dynamic_cast<ember::bootstrap::FcMachine*>(emu->machine.get());
-        if (fc != nullptr) fc->connectSuborKeyboard(true);
-      }
+      /* 上游 0.6.0 起，卡带的外设改由插件清单声明，核心按声明创建设备 ——
+         Fcmachine 上的 connectSuborKeyboard 已被删除。
+         mapper 167 的键盘声明写在 plugins/subor166/manifest.json 的
+         hardware.ports（device: keyboard-subor）里，加载时会随清单自动装上，
+         这里不需要也不会再由代码手动接键盘。
+         mapper 241（Edu）与 15（SuporV20）的键盘声明同样写在各自的插件清单里。 */
     } else {
       // ---- 学习机模式 ----
       std::vector<std::uint8_t> rom;

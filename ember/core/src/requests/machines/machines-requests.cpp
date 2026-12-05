@@ -25,11 +25,20 @@ void addMachineRequests(platform::RequestRouter& router, std::shared_ptr<contrac
   router.add("machines", contract::MACHINES_SET_ROMS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->setRoms(contract::parseMachinesSetRomsParams(params, "params")));
   });
+  router.add("machines", contract::MACHINES_LIST_ROMS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->listRoms(contract::parseMachinesListRomsParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_SELECT_ROM_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->selectRom(contract::parseMachinesSelectRomParams(params, "params")));
+  });
   router.add("machines", contract::MACHINES_REMOVE_ROM_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->removeRom(contract::parseMachinesRemoveRomParams(params, "params")));
   });
   router.add("machines", contract::MACHINES_BOOT_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->boot(contract::parseMachinesBootParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_BOOT_WITH_ROM_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->bootWithRom(contract::parseMachinesBootWithRomParams(params, "params")));
   });
   router.add("machines", contract::MACHINES_SET_CARD_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->setCard(contract::parseMachinesSetCardParams(params, "params")));

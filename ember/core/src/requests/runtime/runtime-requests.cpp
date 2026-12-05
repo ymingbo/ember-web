@@ -113,6 +113,11 @@ void addRuntimeRequests(platform::RequestRouter& router, std::shared_ptr<contrac
     const auto applied = service->setSpeed(speed);
     return nlohmann::json(contract::RuntimeSetSpeedResult{applied.percent, applied.max});
   });
+  router.add("runtime", contract::RUNTIME_SET_COLOR_SWITCH_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    const auto parsed = contract::parseRuntimeSetColorSwitchParams(params, "params");
+    service->setColorSwitch(parsed.on);
+    return nlohmann::json(contract::RuntimeSetColorSwitchResult{parsed.on});
+  });
   router.add("runtime", contract::RUNTIME_SET_FRAME_EVENTS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     const auto parsed = contract::parseRuntimeSetFrameEventsParams(params, "params");
     service->setFrameEventInterval(static_cast<std::uint32_t>(parsed.frames));

@@ -1,12 +1,15 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：script-runtime.cpp
- * 说明：mapper 脚本沙箱的实现：QuickJS-ng 运行时、宿主对象 ctx、脚本加载与回调、执行限制与错误分类。
+ * 说明：mapper 脚本沙箱的实现：QuickJS-ng 运行时、
+ *       宿主对象 ctx、脚本加载与回调、执行限制与错误分类。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：只加载确定性的内置对象（没有 Date、没有 quickjs-libc），并删除 Math.random；时长限制由中断处理函数按时间判断，
- *       超时的中止是脚本不能捕获的；C 回调里的 C++ 异常都在 guarded 里截获，绝不穿过 QuickJS 的 C 栈帧。
+ * 备注：只加载确定性的内置对象（没有 Date、没有 quickjs-libc），
+ *       并删除 Math.random；时长限制由中断处理函数按时间判断，
+ *       超时的中止是脚本不能捕获的；
+ *       C 回调里的 C++ 异常都在 guarded 里截获，绝不穿过 QuickJS 的 C 栈帧。
  *       JSValue 的引用计数：JS_Set*、JS_Define*GetSet 接管传入的值，其余返回值都要由调用方释放。
  * ------------------------------------------------------------------------
  */
@@ -15,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <string>
 #include <utility>
 
 #include <quickjs.h>
@@ -56,7 +61,12 @@ enum Operation : int {
   CircuitWrite,
   CircuitGet,
   CircuitBank,
-  NametableMap
+  NametableMap,
+  DeviceRead,
+  DevicePeek,
+  DeviceWrite,
+  DeviceGet,
+  DeviceReset
 };
 
 /** JS 数字能精确表示的最大整数。 */
@@ -67,7 +77,7 @@ constexpr std::int64_t MAX_TIMER_CYCLES = std::int64_t{1} << 40;
 
 bool contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
 
-}  // namespace
+}  /* namespace */
 
 struct ScriptRuntime::Impl {
   Impl(std::string id, ScriptLayout scriptLayout, ScriptBindings& scriptBindings, ScriptLimits scriptLimits)
@@ -79,8 +89,9 @@ struct ScriptRuntime::Impl {
       for (const JSValue value : storageObjects) JS_FreeValue(js, value);
       for (const JSValue value : padObjects) JS_FreeValue(js, value);
       for (const JSValue value : circuitObjects) JS_FreeValue(js, value);
+      for (const JSValue value : deviceObjects) JS_FreeValue(js, value);
       JS_FreeValue(js, settingValues);
-      for (const JSValue value : {hostObject, plugin, resetFn, readFn, writeFn, keyFn, mouseFn, tapeEdgeFn, timerFn, circuitFn, a12Fn, tablesObject, tapeObject, cpuName, ppuName, powerName, softName}) JS_FreeValue(js, value);
+      for (const JSValue value : {hostObject, plugin, resetFn, readFn, writeFn, keyFn, mouseFn, tapeEdgeFn, timerFn, circuitFn, deviceFn, a12Fn, tablesObject, tapeObject, cpuName, ppuName, powerName, softName}) JS_FreeValue(js, value);
       JS_FreeContext(js);
     }
     if (runtime != nullptr) JS_FreeRuntime(runtime);
@@ -106,6 +117,7 @@ struct ScriptRuntime::Impl {
   JSValue tapeEdgeFn = JS_UNDEFINED;
   JSValue timerFn = JS_UNDEFINED;
   JSValue circuitFn = JS_UNDEFINED;
+  JSValue deviceFn = JS_UNDEFINED;
   JSValue a12Fn = JS_UNDEFINED;
   /** 脚本导出的 tables 对象（按查表标识放计算函数）；没有时为 undefined。 */
   JSValue tablesObject = JS_UNDEFINED;
@@ -119,12 +131,18 @@ struct ScriptRuntime::Impl {
   std::vector<JSValue> storageObjects;
   std::vector<JSValue> padObjects;
   std::vector<JSValue> circuitObjects;
+  /** 清单 hardware 声明的设备对象，下标与 layout.devices 对应。 */
+  std::vector<JSValue> deviceObjects;
   /** 设置项的当前值（key 到值），ctx.settings.get 从这里取。 */
   JSValue settingValues = JS_UNDEFINED;
   std::chrono::steady_clock::time_point deadline;
   bool timedOut{false};
+  /** 正在执行的脚本回调层数：只有最外层更新栈顶与期限，内层共用外层的限制。 */
+  int callDepth{0};
+  /** 回调执行期间设备发出的事件（设备标识、事件名），最外层回调返回前依次交给 onDevice。 */
+  std::deque<std::pair<std::string, std::string>> pendingDeviceEvents;
 
-  // ------------------------------------------------------------ 创建
+  /* ------------------------------------------------------------ 创建 */
 
   /** 创建运行时与上下文，建立 ctx，加载脚本。失败时抛出异常，已创建的部分由析构释放。 */
   void initialize(std::string_view source) {
@@ -239,6 +257,16 @@ struct ScriptRuntime::Impl {
       addFunction(tapeObject, "setComparator", &Impl::hostCall, 3, TapeSetComparator, 0);
       JS_FreezeObject(js, tapeObject);
     }
+    for (std::size_t index = 0; index < layout.devices.size(); ++index) {
+      JSValue device = JS_NewObject(js);
+      addFunction(device, "read", &Impl::hostCall, 1, DeviceRead, index);
+      addFunction(device, "peek", &Impl::hostCall, 1, DevicePeek, index);
+      addFunction(device, "write", &Impl::hostCall, 2, DeviceWrite, index);
+      addFunction(device, "get", &Impl::hostCall, 1, DeviceGet, index);
+      addFunction(device, "reset", &Impl::hostCall, 0, DeviceReset, index);
+      JS_FreezeObject(js, device);
+      deviceObjects.push_back(device);
+    }
     for (std::size_t port = 0; port < layout.padPorts; ++port) {
       JSValue pad = JS_NewObject(js);
       addFunction(pad, "set", &Impl::hostCall, 2, PadSet, port);
@@ -326,6 +354,7 @@ struct ScriptRuntime::Impl {
     tapeEdgeFn = readHandler("onTapeEdge");
     timerFn = readHandler("onTimer");
     circuitFn = readHandler("onCircuit");
+    deviceFn = readHandler("onDevice");
     a12Fn = readHandler("onA12");
     tablesObject = JS_GetPropertyStr(js, plugin, "tables");
     if (JS_IsException(tablesObject)) throw describeFailure("读取导出的 tables", true);
@@ -342,7 +371,7 @@ struct ScriptRuntime::Impl {
     return handler;
   }
 
-  // ------------------------------------------------------------ 限制与错误
+  /* ------------------------------------------------------------ 限制与错误 */
 
   void armDeadline() {
     timedOut = false;
@@ -408,7 +437,7 @@ struct ScriptRuntime::Impl {
   shared::CoreError classifyFailure(const std::string& text, const char* phase, bool loading) const {
     const std::string prefix = "插件 " + pluginId + " 的脚本";
     if (timedOut) return shared::CoreError(mapper_error::ERROR_LIMIT_EXCEEDED, prefix + "在 " + phase + " 时执行超过 " + std::to_string(limits.callTimeout.count()) + " 毫秒，已中止");
-    // 内存耗尽到连错误对象都建不出来时，QuickJS 抛出的是 null。
+    /* 内存耗尽到连错误对象都建不出来时，QuickJS 抛出的是 null。 */
     if (contains(text, "out of memory") || text == "null") {
       return shared::CoreError(mapper_error::ERROR_LIMIT_EXCEEDED, prefix + "在 " + phase + " 时超出 " + std::to_string(limits.memoryBytes / (1024 * 1024)) + " MB 的内存上限");
     }
@@ -417,14 +446,55 @@ struct ScriptRuntime::Impl {
     return shared::CoreError(mapper_error::ERROR_SCRIPT_ERROR, prefix + "在 " + phase + " 时出错：" + text);
   }
 
-  // ------------------------------------------------------------ 回调
+  /* ------------------------------------------------------------ 回调 */
 
+  /**
+   * 调用脚本的回调。脚本经 ctx 访问宿主时可能再触发回调（嵌套）：只有最外层更新栈顶与期限，
+   * 嵌套的调用不能绕过栈与时长的上限；最外层返回前把排队的设备事件交给 onDevice，仍在同一个期限内。
+   *
+   * @return 回调的返回值，由调用方释放。
+   * @throws shared::CoreError 脚本出错或超限，见 describeFailure。
+   */
   JSValue invoke(const char* phase, JSValueConst function, int argc, JSValue* argv) {
-    JS_UpdateStackTop(runtime);
-    armDeadline();
-    const JSValue result = JS_Call(js, function, plugin, argc, argv);
-    if (JS_IsException(result)) throw describeFailure(phase, false);
-    return result;
+    const bool outermost = callDepth == 0;
+    if (outermost) {
+      JS_UpdateStackTop(runtime);
+      armDeadline();
+    }
+    ++callDepth;
+    try {
+      const JSValue result = JS_Call(js, function, plugin, argc, argv);
+      if (JS_IsException(result)) throw describeFailure(phase, false);
+      if (outermost) {
+        try {
+          deliverPendingDeviceEvents();
+        } catch (...) {
+          JS_FreeValue(js, result);
+          throw;
+        }
+      }
+      --callDepth;
+      return result;
+    } catch (...) {
+      --callDepth;
+      if (outermost) pendingDeviceEvents.clear();
+      throw;
+    }
+  }
+
+  /** 把排队的设备事件依次交给 onDevice；这期间新发出的事件接在队尾，一并交付。 */
+  void deliverPendingDeviceEvents() {
+    while (!pendingDeviceEvents.empty()) {
+      const std::pair<std::string, std::string> item = std::move(pendingDeviceEvents.front());
+      pendingDeviceEvents.pop_front();
+      JSValue arguments[3] = {hostObject, JS_NewStringLen(js, item.first.data(), item.first.size()),
+                              JS_NewStringLen(js, item.second.data(), item.second.size())};
+      const JSValue result = JS_Call(js, deviceFn, plugin, 3, arguments);
+      JS_FreeValue(js, arguments[1]);
+      JS_FreeValue(js, arguments[2]);
+      if (JS_IsException(result)) throw describeFailure("onDevice", false);
+      JS_FreeValue(js, result);
+    }
   }
 
   /** 调用输入回调 function(ctx, event)；event 的引用由本函数释放。 */
@@ -478,7 +548,7 @@ struct ScriptRuntime::Impl {
     return event;
   }
 
-  // ------------------------------------------------------------ 宿主函数（C 回调）
+  /* ------------------------------------------------------------ 宿主函数（C 回调） */
 
   static Impl* self(JSContext* context) { return static_cast<Impl*>(JS_GetContextOpaque(context)); }
 
@@ -656,6 +726,28 @@ struct ScriptRuntime::Impl {
           host.nametableMap(static_cast<std::size_t>(slot), source, bank);
           return JS_UNDEFINED;
         }
+        case DeviceRead:
+        case DevicePeek: {
+          std::string name;
+          if (!stringArgument(context, argument(argc, argv, 0), name)) throw ScriptArgumentError("参数 register 必须是字符串");
+          return JS_NewInt32(context, host.deviceRead(index, name, magic == DeviceRead));
+        }
+        case DeviceWrite: {
+          std::string name;
+          if (!stringArgument(context, argument(argc, argv, 0), name)) throw ScriptArgumentError("参数 register 必须是字符串");
+          const std::int64_t value = integerArgument(context, argument(argc, argv, 1), "value");
+          if (value < 0 || value > 255) throw ScriptArgumentError("参数 value 必须在 0 到 255 之间");
+          host.deviceWrite(index, name, static_cast<std::uint8_t>(value));
+          return JS_UNDEFINED;
+        }
+        case DeviceGet: {
+          std::string name;
+          if (!stringArgument(context, argument(argc, argv, 0), name)) throw ScriptArgumentError("参数 name 必须是字符串");
+          return JS_NewUint32(context, host.deviceGet(index, name));
+        }
+        case DeviceReset:
+          host.deviceReset(index);
+          return JS_UNDEFINED;
         default:
           throw std::logic_error("未知的宿主函数");
       }
@@ -708,11 +800,14 @@ struct ScriptRuntime::Impl {
     return lookup(context, argc, argv, runtimeSelf->layout.circuits, runtimeSelf->circuitObjects, "电路");
   }
 
-  /** ctx.device(name)：取主机上的功能模块；目前只有 'tape'（磁带机），主机没有它时抓错。 */
+  /** ctx.device(name)：'tape' 是主机上的磁带机，其他名字是清单 hardware 声明的设备标识。 */
   static JSValue lookupDevice(JSContext* context, JSValueConst, int argc, JSValueConst* argv) {
     const Impl* runtimeSelf = self(context);
     std::string name;
     if (!stringArgument(context, argument(argc, argv, 0), name)) return JS_ThrowTypeError(context, "功能模块的名称必须是字符串");
+    const auto& devices = runtimeSelf->layout.devices;
+    const auto declared = std::find(devices.begin(), devices.end(), name);
+    if (declared != devices.end()) return JS_DupValue(context, runtimeSelf->deviceObjects[static_cast<std::size_t>(declared - devices.begin())]);
     if (name != "tape") return JS_ThrowRangeError(context, "没有这种功能模块：%s", name.c_str());
     if (!runtimeSelf->layout.hasTape) return JS_ThrowRangeError(context, "当前主机没有磁带机");
     return JS_DupValue(context, runtimeSelf->tapeObject);
@@ -769,6 +864,7 @@ bool ScriptRuntime::hasTapeEdge() const noexcept { return !JS_IsUndefined(impl_-
 bool ScriptRuntime::hasTimer() const noexcept { return !JS_IsUndefined(impl_->timerFn); }
 
 bool ScriptRuntime::hasCircuit() const noexcept { return !JS_IsUndefined(impl_->circuitFn); }
+bool ScriptRuntime::hasDevice() const noexcept { return !JS_IsUndefined(impl_->deviceFn); }
 bool ScriptRuntime::hasA12() const noexcept { return !JS_IsUndefined(impl_->a12Fn); }
 
 bool ScriptRuntime::hasTable(std::string_view id) const {
@@ -793,8 +889,10 @@ std::uint32_t ScriptRuntime::table(std::string_view id, std::span<const std::uin
   arguments.reserve(values.size() + 1);
   arguments.push_back(impl_->hostObject);
   for (const std::uint32_t value : values) arguments.push_back(JS_NewUint32(js, value));
-  JS_UpdateStackTop(impl_->runtime);
-  impl_->armDeadline();
+  if (impl_->callDepth == 0) {
+    JS_UpdateStackTop(impl_->runtime);
+    impl_->armDeadline();
+  }
   const JSValue result = JS_Call(js, function, impl_->tablesObject, static_cast<int>(arguments.size()), arguments.data());
   JS_FreeValue(js, function);
   if (JS_IsException(result)) throw impl_->describeFailure(phase.c_str(), false);
@@ -827,6 +925,28 @@ void ScriptRuntime::a12() {
 void ScriptRuntime::circuit(std::string_view id) {
   if (!hasCircuit()) return;
   impl_->invokeInput("onCircuit", impl_->circuitFn, JS_NewStringLen(impl_->js, id.data(), id.size()));
+}
+
+/** 设备事件交给脚本的 onDevice；脚本没有导出它时不做事。 */
+void ScriptRuntime::device(std::string_view id, std::string_view event) {
+  if (!hasDevice()) return;
+  /* 脚本回调执行期间（如脚本写设备时设备请求中断）发出的事件先排队，由最外层回调交付。 */
+  if (impl_->callDepth > 0) {
+    impl_->pendingDeviceEvents.emplace_back(std::string(id), std::string(event));
+    return;
+  }
+  JSValue arguments[3] = {impl_->hostObject, JS_NewStringLen(impl_->js, id.data(), id.size()), JS_NewStringLen(impl_->js, event.data(), event.size())};
+  JSValue result = JS_UNDEFINED;
+  try {
+    result = impl_->invoke("onDevice", impl_->deviceFn, 3, arguments);
+  } catch (...) {
+    JS_FreeValue(impl_->js, arguments[1]);
+    JS_FreeValue(impl_->js, arguments[2]);
+    throw;
+  }
+  JS_FreeValue(impl_->js, arguments[1]);
+  JS_FreeValue(impl_->js, arguments[2]);
+  JS_FreeValue(impl_->js, result);
 }
 
 void ScriptRuntime::key(const contracts::hardware::KeyInput& input) {
@@ -863,4 +983,4 @@ void ScriptRuntime::write(bool ppu, std::uint16_t address, std::uint8_t value) {
   JS_FreeValue(impl_->js, impl_->invoke("write", impl_->writeFn, 4, arguments));
 }
 
-}  // namespace ember::infra::mappers
+}  /* namespace ember::infra::mappers */

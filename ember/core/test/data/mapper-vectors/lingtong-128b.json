@@ -1,0 +1,58 @@
+{
+  "plugin": "lingtong-128b",
+  "image": {
+    "mapper": 174,
+    "crc32Prg": "C95226A1",
+    "prgKiB": 2048
+  },
+  "steps": [
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 1572864 },
+        { "address": "$A000", "storage": "prg", "offset": 1581056 },
+        { "address": "$C000", "storage": "prg", "offset": 2080768 },
+        { "address": "$E000", "storage": "prg", "offset": 2088960 }
+      ]
+    },
+    {
+      "write": "$5000",
+      "value": "0x45"
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "dram", "offset": 0 },
+        { "address": "$C000", "storage": "dram", "offset": 507904 }
+      ]
+    },
+    {
+      "write": "$5000",
+      "value": "0x20"
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "storage": "prg", "offset": 1835008 }
+      ]
+    },
+    {
+      "write": "$5080",
+      "value": 1
+    },
+    {
+      "expectMap": [
+        { "address": "$8000", "unmapped": true }
+      ]
+    },
+    { "write": "$5200", "value": "$41" },
+    { "write": "$5100", "value": "$1F", "expectDeviceWrites": { "printer": [] } },
+    { "write": "$5100", "value": "$1E", "expectDeviceWrites": { "printer": [["data", "$41"]] } },
+    { "write": "$5100", "value": "$1E", "expectDeviceWrites": { "printer": [] } },
+    { "deviceValues": { "printer": { "status": 1 } }, "read": "$5300", "expect": "$98" },
+    { "deviceValues": { "printer": { "status": 0 } }, "read": "$5300", "expect": "$08" },
+    { "deviceStates": { "disk": { "inserted": 1 } }, "read": "$5300", "expect": "$10" },
+    { "write": "$5609", "value": 0, "expectDeviceWrites": { "disk": [["r9", 0]] } },
+    { "deviceValues": { "disk": { "r12": "$D5" } }, "read": "$560C", "expect": "$D5", "expectDeviceReads": { "disk": ["r12"] } },
+    { "write": "$5700", "value": "$FC", "expectDeviceWrites": { "speech": [["data", "$FC"]] } },
+    { "deviceValues": { "speech": { "ready": "$40" } }, "read": "$5700", "expect": "$80" },
+    { "deviceValues": { "speech": { "ready": 0 } }, "read": "$5700", "expect": 0 }
+  ]
+}

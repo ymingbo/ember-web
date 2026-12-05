@@ -8,6 +8,7 @@
  * 备注：清单里的机型顺序固定；机型的“已支持”以程序里实际有这个主机型号为准（目前 fc、
  *       sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxing、bung、cec1、apple2 与 apple2plus）；
  *       ROM 是只含程序的纯二进制文件（.rom），大小等于机型的 ROM 容量，不接受带 iNES 文件头的文件；保存时保持文件原样，开机时原样交给主机。
+ *       一个机型可以保存多个版本的文件，开机用的是选用的那一个；移除只取消选用，不删文件。
  *       ROM 的版本按内容的 CRC-32 对照已知 ROM 表（known-roms）认出，从目录添加也靠它认出机型。
  * ------------------------------------------------------------------------
  */
@@ -35,8 +36,11 @@ class MachineManager final : public contracts::machines::MachineService {
   [[nodiscard]] contracts::machines::MachinesListResult list() const override;
   contracts::machines::MachinesSetRomResult setRom(const contracts::machines::MachinesSetRomParams& params) override;
   contracts::machines::MachinesSetRomsResult setRoms(const contracts::machines::MachinesSetRomsParams& params) override;
+  [[nodiscard]] contracts::machines::MachinesListRomsResult listRoms(const contracts::machines::MachinesListRomsParams& params) const override;
+  contracts::machines::MachinesSelectRomResult selectRom(const contracts::machines::MachinesSelectRomParams& params) override;
   contracts::machines::MachinesRemoveRomResult removeRom(const contracts::machines::MachinesRemoveRomParams& params) override;
   contracts::machines::MachinesBootResult boot(const contracts::machines::MachinesBootParams& params) override;
+  contracts::machines::MachinesBootWithRomResult bootWithRom(const contracts::machines::MachinesBootWithRomParams& params) override;
   contracts::machines::MachinesSetCardResult setCard(const contracts::machines::MachinesSetCardParams& params) override;
 
   /** 机型当前设置的 ROM（供运行服务在通电与硬复位时换用新 ROM）；机型不需要 ROM 或还没有设置时为空。@throws shared::CoreError machines.romInvalid。 */
@@ -65,8 +69,10 @@ class MachineManager final : public contracts::machines::MachineService {
   [[nodiscard]] contracts::machines::MachineInfo info(const Entry& item) const;
   /** 检查 ROM 文件的大小符合机型（ROM 是不带文件头的纯二进制）；@throws shared::CoreError machines.romInvalid。 */
   static void checkRom(const Entry& item, const std::vector<std::uint8_t>& file);
-  /** 机型已保存的 ROM 的版本：读不出内容时用文件名。 */
-  [[nodiscard]] std::string labelOf(const Entry& item, const contracts::machines::StoredRom& stored) const;
+  /** 机型的 ROM 目录里一个文件的版本：读不出内容或大小不对时用文件名。 */
+  [[nodiscard]] std::string labelOf(const Entry& item, const std::string& fileName) const;
+  /** 把 ROM 交给运行服务装配主机并开机，带上机型的装卡状态；fixedRom 为 true 时之后通电与硬复位不换用机型保存的 ROM。 */
+  contracts::runtime::RuntimeState bootMachine(const Entry& target, std::vector<std::uint8_t> rom, const std::string& label, bool fixedRom, bool powerOn, bool resume);
 
   std::shared_ptr<contracts::machines::RomStorage> storage_;
   std::shared_ptr<contracts::runtime::RuntimeService> runtime_;

@@ -1,17 +1,24 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：simulation-runtime.hpp
- * 说明：运行服务的实现：一条模拟线程拥有全部硬件状态（主机与卡带），其他线程的请求投递到命令队列，由模拟线程在帧边界执行。
+ * 说明：运行服务的实现：一条模拟线程拥有全部硬件状态（主机与卡带），
+ *       其他线程的请求投递到命令队列，由模拟线程在帧边界执行。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：free 模式按真实帧率连续运行（按帧节拍休眠，休眠中收到命令会提前醒来），paused 停止；stepping 与速度调节以后再做。
- *       每帧完成后把帧缓冲交给帧输出，发 runtime.frame（间隔为 0 时不发）；每帧与每条命令之后检查卡带脚本是否出错，
- *       出错就暂停并发 runtime.error。停止时拒绝新命令、结束线程，排队中的命令以 core.unavailable 完成。
- *       声音：每帧完成后把主机生成的采样写进声音输出（环形缓冲）；暂停、断电、出错时声音输出淡出到静音，继续运行时清空过时的采样并淡入，
+ * 备注：free 模式按真实帧率连续运行（按帧节拍休眠，
+ *       休眠中收到命令会提前醒来），paused 停止；stepping 与速度调节以后再做。
+ *       每帧完成后把帧缓冲交给帧输出，发 runtime.frame（间隔为 0 时不发）；
+ *       每帧与每条命令之后检查卡带脚本是否出错，
+ *       出错就暂停并发 runtime.error。停止时拒绝新命令、
+ *       结束线程，排队中的命令以 core.unavailable 完成。
+ *       声音：每帧完成后把主机生成的采样写进声音输出（环形缓冲）；暂停、
+ *       断电、出错时声音输出淡出到静音，继续运行时清空过时的采样并淡入，
  *       上电与复位时清空缓冲；没有声音输出（空指针）或采样率与主机不同时不输出声音。
- *       授权运行（startRun）：不限速地连续跑指定的帧数后暂停，运行中不输出声音，每帧之间照常处理命令队列（输入、暂停等）；
- *       完成或被打断时把结果交给等待的调用方并发 runtime.runFinished；停止时正在进行的授权运行以 interrupted 结束。
+ *       授权运行（startRun）：不限速地连续跑指定的帧数后暂停，
+ *       运行中不输出声音，每帧之间照常处理命令队列（输入、暂停等）；
+ *       完成或被打断时把结果交给等待的调用方并发 runtime.runFinished；
+ *       停止时正在进行的授权运行以 interrupted 结束。
  * ------------------------------------------------------------------------
  */
 
@@ -59,9 +66,14 @@ struct SimulationRuntimeOptions {
   std::shared_ptr<platform::AudioOutput> audio;
   std::shared_ptr<platform::EventSink> events;
   std::shared_ptr<platform::ErrorLog> errors;
-  /** 连续运行时的帧率；MACHINE_FRAME_RATE 表示按主机自己的帧率，0 表示不限速、一直全速运行（测试用）。 */
+  /**
+   * 连续运行时的帧率；MACHINE_FRAME_RATE 表示按主机自己的帧率，
+   * 0 表示不限速、一直全速运行（测试用）。
+   */
   double framesPerSecond{MACHINE_FRAME_RATE};
-  /** 模拟线程启动时在该线程里调用，返回值持有到线程结束（用来提高线程优先级等）；为空时什么也不做。 */
+  /**
+   * 模拟线程启动时在该线程里调用，返回值持有到线程结束（用来提高线程优先级等）；为空时什么也不做。
+   */
   std::function<std::shared_ptr<void>()> threadScope;
 };
 
@@ -94,6 +106,8 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   void setInputHook(std::shared_ptr<contracts::runtime::InputHook> hook) override;
   void setMachineRomSource(contracts::runtime::MachineRomSource source) override;
   void setFamilyKeyboard(bool connected) override;
+  void setColorSwitch(bool on) override;
+  void inputDevicesChanged() override;
   void setHideStartupFrames(bool hide) override;
   void setFrameEventInterval(std::uint32_t frames) override;
   std::shared_future<contracts::runtime::RunOutcome> startRun(contracts::runtime::RunQuota quota) override;
@@ -142,14 +156,22 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   [[nodiscard]] contracts::runtime::RuntimeState state() const;
   void startMachine(bool resume);
   void stopMachine();
-  /** 整机机型（没有卡带）的 ROM 与设置里的不同时，换成按新 ROM 装配的主机（不通电）；换了返回 true；读不到新 ROM 时抛出，原主机不变。 */
+  /**
+   * 整机机型（没有卡带）的 ROM 与设置里的不同时，换成按新 ROM 装配的主机（不通电）；
+   * 换了返回 true；读不到新 ROM 时抛出，原主机不变。
+   */
   bool refreshMachineRom();
   void publishState(const char* reason);
   void publishSnapshot();
+  /** 发布快照；主机的输入设备（有没有鼠标、手柄口的占用）变了时发 stateChanged（inputChanged）。 */
+  void refreshInputDevices();
   /** 机器现在是否带鼠标：主机自带，或卡带的 mapper 插件声明了 mouse 外设；没有主机时为 false。 */
   [[nodiscard]] bool mouseAvailable() const;
   void reportFailure(const std::string& module, const std::string& code, const std::string& message);
-  /** 结束正在进行的授权运行：把结果交给等待的调用方并发 runtime.runFinished；没有授权运行时没有效果；不改变电源与运行模式。 */
+  /**
+   * 结束正在进行的授权运行：把结果交给等待的调用方并发 runtime.runFinished；
+   * 没有授权运行时没有效果；不改变电源与运行模式。
+   */
   void finishRun(const char* stopped);
   /** 命中断点：结束授权运行（breakpoint）、暂停、发 runtime.breakpointHit 与状态变化。 */
   void handleBreakpoint(const contracts::hardware::BreakpointHit& hit);
@@ -181,12 +203,14 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
 
   std::atomic<std::uint32_t> frameEventInterval_{0};
 
-  // 以下只由模拟线程访问：硬件状态的唯一拥有者。卡带先于主机销毁。
+  /* 以下只由模拟线程访问：硬件状态的唯一拥有者。卡带先于主机销毁。 */
   std::unique_ptr<contracts::hardware::Machine> machine_;
   /** 输入钩子；只在模拟线程访问。 */
   std::shared_ptr<contracts::runtime::InputHook> inputHook_;
   /** 经典 FC 是否接着 Family BASIC 键盘；新装配的主机按它设置。 */
   bool familyKeyboard_{false};
+  /** 彩色/单色拨动开关的位置（模拟线程读写）。 */
+  bool colorSwitch_{true};
   /** 开机与复位后是否遮黑最初的几帧（任意线程设置，模拟线程在上电与复位时读取）。 */
   std::atomic<bool> hideStartupFrames_{false};
   /** 还要遮黑的帧数，只由模拟线程访问。 */
@@ -200,12 +224,16 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   std::string romLabel_;
   /** 整机机型开机所用 ROM 的内容，用来判断设置里的 ROM 是否换过；装入卡带、取出时清空。 */
   std::vector<std::uint8_t> machineRom_;
+  /** 本次开机的 ROM 是否固定：固定时通电与硬复位不换用机型保存的 ROM。 */
+  bool machineRomFixed_{false};
   /** 本机的可选扩展卡配置，刷新 ROM 重新装配时沿用。 */
   contracts::runtime::MachineOptions machineOptions_;
   /** 机型 ROM 的来源；只在模拟线程访问。 */
   contracts::runtime::MachineRomSource machineRomSource_;
   /** 最近一次发布的快照里机器是否带鼠标，用来发现运行中的变化（如学习机进入 FC 兼容模式）。 */
   bool mouse_{false};
+  /** 最近一次发布的快照里被设备占用的手柄口，用来发现变化（换打印机型号、鼠标接通与断开）。 */
+  std::vector<contracts::hardware::PadOccupancy> padOccupancies_;
   bool running_{false};
   /** 运行速度（百分比）与是否不限速，只由模拟线程访问。 */
   std::int64_t speedPercent_{100};
@@ -231,4 +259,4 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   std::thread thread_;
 };
 
-}  // namespace ember::logic::runtime
+}  /* namespace ember::logic::runtime */

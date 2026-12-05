@@ -31,6 +31,16 @@ class PrinterPageStore {
    * @throws shared::CoreError media.saveFailed：目录无法创建或文件无法写入。
    */
   virtual std::string save(const std::string& directory, const std::string& baseName, const hardware::PrintedPage& page) = 0;
+
+  /**
+   * 把一页写到指定的文件名，已有的同名文件被替换（同一张纸接着打印后再次输出）；
+   * 目录不存在时创建；先写临时文件再改名。
+   * @param directory 目录（UTF-8）。
+   * @param fileName 文件名（含扩展名，不含路径），是以前 save 的返回值。
+   * @param page 一页。
+   * @throws shared::CoreError media.saveFailed：目录无法创建或文件无法写入。
+   */
+  virtual void replace(const std::string& directory, const std::string& fileName, const hardware::PrintedPage& page) = 0;
 };
 
 }  // namespace ember::contracts::media

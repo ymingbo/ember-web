@@ -1,7 +1,8 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：pyramid.hpp
- * 说明：主机型号 pec9588（金字塔 PEC-9588 学习机）与 pec586（金字塔 PEC-586(686) 学习机，NTSC）的装配：
+ * 说明：主机型号 pec9588（金字塔 PEC-9588 学习机）
+ *       与 pec586（金字塔 PEC-586(686) 学习机，NTSC）的装配：
  *       2K 内部 RAM、2C02 PPU、2A03 APU、精灵 DMA、手柄口、键盘、磁带机、并口打印机、主板，
  *       以及 pec9588 的 5.25 英寸软驱。
  * 作者：sungbin
@@ -10,7 +11,8 @@
  * 备注：时钟与经典 FC 相同（主时钟 21.477272 MHz，CPU 12 分频、PPU 4 分频）；
  *       CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、$2000-$3FFF PPU、$4000-$4013 与 $4015 APU、
  *       $4014 精灵 DMA、$4016-$4017 手柄口与键盘（写 $4017 同时转给 APU 的帧计数器）、
- *       $4020-$FFFF 主板（见 pyramid-board.hpp）；PPU 总线：$0000-$3EFF 由主板译码，调色板在 PPU 内；
+ *       $4020-$FFFF 主板（见 pyramid-board.hpp）；
+ *       PPU 总线：$0000-$3EFF 由主板译码，调色板在 PPU 内；
  *       整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
  *       磁带机与软驱 A 是独立于主机的设备，由外面创建并在多台主机之间共用，主机通电时接上磁带机；
  *       只有 pec9588 接软驱：软驱控制器 Disk2 经主板挂在 $5600-$56FF，pec586 没有软驱；
@@ -30,7 +32,9 @@
 #include <utility>
 #include <vector>
 
-#include "bootstrap/machines/common/cpu-debug-kit.hpp"
+#include "bootstrap/hardware/input-port.hpp"
+#include "bootstrap/hardware/ports/keyboard-lines.hpp"
+#include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "bootstrap/machines/common/pad-apu-port.hpp"
 #include "bootstrap/machines/pyramid/pyramid-board.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
@@ -66,8 +70,6 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   static constexpr contracts::hardware::MasterTime PPU_TICKS_PER_DOT = 4;
   /** 上电后 PPU 第 0 点相对时间 0 的延迟（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime PPU_PHASE_TICKS = 1;
-  /** 打印机没有数据多久之后输出当前页（10 秒，主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 21'477'272;
   /** 软驱盘片上一个位的时间：4 微秒（主时钟周期数，带小数）。 */
   static constexpr double DISK_BIT_TICKS = MASTER_CLOCK_HZ * 4e-6;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
@@ -76,7 +78,8 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   /**
    * @param model 主板型号。
    * @param rom 程序 ROM 的内容，大小必须是 512K（不含 iNES 文件头）。
-   * @param tapeDeck 磁带机：独立于主机的设备，由外面创建并在多台主机之间共用，主机通电时接上它；为空时主机自己带一台（测试用）。
+   * @param tapeDeck 磁带机：独立于主机的设备，由外面创建并在多台主机之间共用，
+   *   主机通电时接上它；为空时主机自己带一台（测试用）。
    * @param printerOutput 打印机输出的页交给它，必须活到主机销毁；为空时并口不接打印机。
    * @param floppyActivity 软驱马达开关变化时通知它，必须活到主机销毁；为空时不通知。
    *        pec586 没有软驱，不用。
@@ -107,6 +110,7 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   void input(const contracts::hardware::InputEvent& event) override;
   /** 金字塔学习机的键盘属于机器。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return true; }
+  [[nodiscard]] std::vector<contracts::hardware::PadOccupancy> padOccupancies() const override { return inputPort_.occupancies(); }
   [[nodiscard]] contracts::hardware::CpuRegisters cpuRegisters() const override { return cpu_.registers(); }
   [[nodiscard]] const contracts::hardware::Clock& clock() const override { return scheduler_; }
   contracts::hardware::CartridgeSlot& cartridgeSlot() override { return slot_; }
@@ -117,7 +121,7 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   [[nodiscard]] unsigned floppyDriveCount() const override { return hasFloppy_ ? 1 : 0; }
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return hasFloppy_ && index == 0 ? floppy_.get() : nullptr; }
 
-  // 测试与调试用
+  /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
   [[nodiscard]] const logic::hardware::Ppu2c02& ppu() const { return ppu_; }
   [[nodiscard]] logic::hardware::Apu2a03& apu() { return apu_; }
@@ -131,20 +135,19 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   std::uint8_t peekCpuBus(std::uint16_t address) { return cpuBus_.peek(address); }
 
  private:
-  /** $4016-$4017：在手柄口与 APU 帧计数器之上，加上键盘的信号线：写 $4016 整个字节给键盘，读 $4017 位 1 是键状态；PEC-9588 的打印机就绪线也在 $4017 的位 2。 */
-  class InputPort final : public contracts::hardware::BusDevice {
+  /** PEC-9588 的打印机就绪线：读 $4017 的位 2，打印机就绪时为 1；其他型号不接。 */
+  class PrinterReadyLine final : public contracts::hardware::InputPortDevice {
    public:
-    InputPort(contracts::hardware::BusDevice& padApu, logic::hardware::KeyboardPyramid& keyboard, const PyramidBoard& board) : padApu_(padApu), keyboard_(keyboard), board_(board) {}
+    explicit PrinterReadyLine(const PyramidBoard& board) : board_(board) {}
+    void write(std::uint16_t /*address*/, std::uint8_t /*value*/) override {}
     contracts::hardware::BusRead read(std::uint16_t address) override;
-    void write(std::uint16_t address, std::uint8_t value) override;
 
    private:
-    contracts::hardware::BusDevice& padApu_;
-    logic::hardware::KeyboardPyramid& keyboard_;
+    /** 主板，取型号与打印机是否就绪。 */
     const PyramidBoard& board_;
   };
 
-  // MachineDebugger
+  /* MachineDebugger */
   [[nodiscard]] std::vector<contracts::hardware::MemorySpace> memorySpaces() const override;
   void readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) override;
   void writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) override;
@@ -205,7 +208,12 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   /** $4016-$4017：手柄口与 APU 帧计数器共用，写入同时转给两边。 */
   PadApuPort padApuPort_;
   logic::hardware::KeyboardPyramid keyboard_;
-  InputPort inputPort_;
+  /** 键盘的信号线：写 $4016 整个字节给键盘，读 $4017 的位 1 是键状态。 */
+  hardware::KeyboardLines<logic::hardware::KeyboardPyramid> keyboardLines_;
+  /** 打印机就绪线。 */
+  PrinterReadyLine printerReadyLine_;
+  /** $4016-$4017：手柄口与 APU 帧计数器之上接键盘与打印机就绪线，按线或合并。 */
+  hardware::InputPort inputPort_;
   std::array<logic::hardware::Joypad, logic::hardware::Pad2a03::PORT_COUNT> joypads_;
   /** 虚拟针式打印机；没有输出方时为空。 */
   std::unique_ptr<logic::hardware::PrinterEscp> printer_;
@@ -217,4 +225,4 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   bool poweredOn_{false};
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

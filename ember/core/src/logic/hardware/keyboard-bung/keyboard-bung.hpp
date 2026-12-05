@@ -58,8 +58,9 @@ class KeyboardBung final : public contracts::hardware::EventListener {
   /**
    * @param scheduler 调度器：时钟的翻转靠它的事件。
    * @param cpuCycleTicks 一个 CPU 周期占的主时钟周期数，必须大于 0。
+   * @param halfPeriodCycles 半个时钟周期占多少个 CPU 周期；读键盘时钟的循环较慢的机器要用更长的值。
    */
-  KeyboardBung(contracts::hardware::Scheduler& scheduler, contracts::hardware::MasterTime cpuCycleTicks);
+  KeyboardBung(contracts::hardware::Scheduler& scheduler, contracts::hardware::MasterTime cpuCycleTicks, unsigned halfPeriodCycles = HALF_PERIOD_CYCLES);
 
   KeyboardBung(const KeyboardBung&) = delete;
   KeyboardBung& operator=(const KeyboardBung&) = delete;
@@ -92,8 +93,13 @@ class KeyboardBung final : public contracts::hardware::EventListener {
 
   /** 中断请求变化时调用，参数是新的请求状态。 */
   std::function<void(bool)> requestChanged;
+  /**
+   * 按下或重复一个键时调用，参数是这个键的码集 1 按下码（扩展键加 $80）；返回真且没有 Shift 按着时，
+   * 在这个键前后各发一个左 Shift 的按下与松开码（系统程序开着 NumLock 时光标键要带着 Shift 才是光标键）。
+   */
+  std::function<bool(std::uint8_t)> fakeShiftWanted;
 
-  // 测试与调试用
+  /* 测试与调试用 */
   [[nodiscard]] std::size_t queued() const { return sendQueue_.size(); }
   [[nodiscard]] std::uint8_t state() const { return state_; }
   [[nodiscard]] std::uint8_t control() const { return control_; }
@@ -103,17 +109,13 @@ class KeyboardBung final : public contracts::hardware::EventListener {
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
 
  private:
-  // 状态机的状态
+  /* 状态机的状态：收与发各自按帧的 11 位顺序排列。 */
   static constexpr std::uint8_t STATE_IDLE = 0;
   static constexpr std::uint8_t STATE_RECEIVE_REQUEST = 1;
   static constexpr std::uint8_t STATE_RECEIVE_START = 2;
-  static constexpr std::uint8_t STATE_RECEIVE_DATA_FIRST = 3;
-  static constexpr std::uint8_t STATE_RECEIVE_PARITY = 11;
   static constexpr std::uint8_t STATE_RECEIVE_STOP = 12;
   static constexpr std::uint8_t STATE_RECEIVE_ACK = 13;
   static constexpr std::uint8_t STATE_SEND_START = 14;
-  static constexpr std::uint8_t STATE_SEND_DATA_FIRST = 15;
-  static constexpr std::uint8_t STATE_SEND_PARITY = 23;
   static constexpr std::uint8_t STATE_SEND_STOP = 24;
 
   /** 按键事件的种类。 */
@@ -148,8 +150,10 @@ class KeyboardBung final : public contracts::hardware::EventListener {
   bool clock_{false};
   bool data_{false};
   std::uint8_t state_{STATE_IDLE};
+  /** 正在发送的字节。 */
   std::uint8_t latch_{0};
-  std::uint8_t parity_{0};
+  /** 正在接收的一帧：位 n 是帧的第 n 位。 */
+  std::uint16_t frame_{0};
   bool raise_{false};
   /** 最近一次时钟翻转的时刻：下一次翻转在它之后半个周期。 */
   contracts::hardware::MasterTime lastToggle_{0};
@@ -163,4 +167,4 @@ class KeyboardBung final : public contracts::hardware::EventListener {
   std::array<std::uint32_t, 256> holdTime_{};
 };
 
-}  // namespace ember::logic::hardware
+}  /* namespace ember::logic::hardware */

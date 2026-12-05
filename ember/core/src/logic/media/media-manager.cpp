@@ -5,6 +5,7 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-16
+ * 备注：无
  * ------------------------------------------------------------------------
  */
 
@@ -73,7 +74,7 @@ api::TapeStatus tapeStatusOf(hw::TapeControl& deck) {
   return status;
 }
 
-}  // namespace
+}  /* namespace */
 
 MediaManager::MediaManager(std::shared_ptr<api::FloppyImageStore> store, std::shared_ptr<api::TapeStore> tapeStore, std::shared_ptr<contracts::runtime::RuntimeService> runtime,
                            std::shared_ptr<platform::EventSink> events, std::shared_ptr<api::PrinterRecord> printerRecord, std::shared_ptr<hw::TapeControl> deck,
@@ -97,7 +98,7 @@ MediaManager::MediaManager(std::shared_ptr<api::FloppyImageStore> store, std::sh
   signal_->memoryChanged.assign(drives_.size(), 0);
   signal_->fileChanged.assign(drives_.size(), 0);
   for (std::size_t index = 0; index < drives_.size(); ++index) {
-    // 监听者只持有信号，不持有本服务。
+    /* 监听者只持有信号，不持有本服务。 */
     drives_[index]->setModifiedListener([signal = signal_, index] { signal->raise(&ChangeSignal::memoryChanged, index); });
   }
   autoSaveThread_ = std::thread([this] { autoSaveLoop(); });
@@ -125,7 +126,7 @@ void MediaManager::shutdown() {
     try {
       runtime_->runOnSimulation([&] { writeBack(index); });
     } catch (const shared::CoreError& error) {
-      // 运行服务已经停止时没有可写回的内存镜像；其他错误写进日志。
+      /* 运行服务已经停止时没有可写回的内存镜像；其他错误写进日志。 */
       if (error.code() != shared::ERROR_UNAVAILABLE && errors_ != nullptr) errors_->write({"media", error.code(), error.what(), nlohmann::json{{"drive", index}}});
     }
   }
@@ -188,13 +189,13 @@ void MediaManager::restartAnalysis(const std::string& path, std::int64_t serial)
 void MediaManager::analyzeTapeFile(const std::string& path, std::int64_t serial, const std::shared_ptr<std::atomic<bool>>& cancel) {
   std::optional<TapeAnalysis> analysis;
   try {
-    // 独立打开另一份来源来读，不影响磁带机里正在播放的那一份
+    /* 独立打开另一份来源来读，不影响磁带机里正在播放的那一份 */
     const auto source = tapeStore_->open(path);
     analysis = analyzeTape(*source, [&](double progress) { updateTimeline(serial, [progress](api::TapeTimeline& timeline) { timeline.progress = progress; }); }, *cancel);
   } catch (const shared::CoreError& error) {
     if (errors_ != nullptr) errors_->write({"media", error.code(), error.what(), nlohmann::json{{"file", path}}});
   }
-  // 被取消：取出或换磁带的请求已经把时间轴换成新的状态，不再采用结果
+  /* 被取消：取出或换磁带的请求已经把时间轴换成新的状态，不再采用结果 */
   if (cancel->load()) return;
   updateTimeline(serial, [&analysis](api::TapeTimeline& timeline) {
     if (!analysis) {
@@ -214,7 +215,7 @@ void MediaManager::analyzeTapeFile(const std::string& path, std::int64_t serial,
 api::MediaFloppyInsertResult MediaManager::floppyInsert(const api::MediaFloppyInsertParams& params) {
   std::vector<std::uint8_t> image = store_->read(params.path);
   const bool writeProtected = params.writeProtected.value_or(false);
-  // 替换盘片之前先写回旧盘片的修改；写回失败时盘片不换。
+  /* 替换盘片之前先写回旧盘片的修改；写回失败时盘片不换。 */
   auto status = withDrive(params.drive, [&](hw::FloppyDrive& drive) {
     writeBack(static_cast<std::size_t>(params.drive));
     drive.insertImage(std::move(image), writeProtected, params.path);
@@ -262,7 +263,7 @@ void MediaManager::autoSaveLoop() {
       return signal_->stopping || std::find(signal_->memoryChanged.begin(), signal_->memoryChanged.end(), 1) != signal_->memoryChanged.end() ||
              std::find(signal_->fileChanged.begin(), signal_->fileChanged.end(), 1) != signal_->fileChanged.end();
     };
-    // 没有写回失败时只等通知；有失败时最多等一个重试间隔就再试。
+    /* 没有写回失败时只等通知；有失败时最多等一个重试间隔就再试。 */
     if (std::find(failed.begin(), failed.end(), true) == failed.end()) {
       signal_->wake.wait(lock, ready);
     } else {
@@ -273,7 +274,7 @@ void MediaManager::autoSaveLoop() {
     const std::vector<char> memoryChanged = std::exchange(signal_->memoryChanged, std::vector<char>(drives_.size(), 0));
     lock.unlock();
     for (std::size_t index = 0; index < drives_.size(); ++index) {
-      // 先同步外部改动（已修改区间里的字节保留），再写回学习机的修改。
+      /* 先同步外部改动（已修改区间里的字节保留），再写回学习机的修改。 */
       if (filesChanged[index] != 0) autoPullDrive(index);
       if (memoryChanged[index] == 0 && !failed[index]) continue;
       bool driveFailed = failed[index];
@@ -290,7 +291,7 @@ void MediaManager::autoPullDrive(std::size_t index) {
     runtime_->runOnSimulation([&] { changed = pullFromFile(index); });
     if (changed) publishChanged(static_cast<std::int64_t>(index));
   } catch (const shared::CoreError&) {
-    // 运行服务已经停止。
+    /* 运行服务已经停止。 */
   }
 }
 
@@ -301,13 +302,13 @@ bool MediaManager::pullFromFile(std::size_t index) {
   try {
     file = store_->read(drive.source());
   } catch (const shared::CoreError&) {
-    // 别的程序正在保存、文件被删除等中间状态；等下一次变化。
+    /* 别的程序正在保存、文件被删除等中间状态；等下一次变化。 */
     return false;
   }
   const std::vector<std::uint8_t>& image = drive.image();
   if (file.size() != image.size()) return false;
   const hw::FloppyDirtyRange dirty = drive.dirtyRange();
-  // 已修改区间里的字节是学习机刚写、还没写进文件的，不能被文件里的旧内容盖掉。
+  /* 已修改区间里的字节是学习机刚写、还没写进文件的，不能被文件里的旧内容盖掉。 */
   const auto differs = [&](std::size_t position) { return file[position] != image[position] && !(position >= dirty.begin && position < dirty.end); };
   bool changed = false;
   std::size_t position = 0;
@@ -335,7 +336,7 @@ void MediaManager::rewatch(std::size_t index, const std::string& path) {
     if (errors_ != nullptr) errors_->write({"media", std::string(api::ERROR_FILE_UNREADABLE), "无法监视镜像文件，它被外部修改时不会自动同步", nlohmann::json{{"drive", index}, {"path", path}}});
     return;
   }
-  // 读入到开始监视之间文件可能已经变了，先同步一次。
+  /* 读入到开始监视之间文件可能已经变了，先同步一次。 */
   signal_->raise(&ChangeSignal::fileChanged, index);
 }
 
@@ -346,7 +347,7 @@ void MediaManager::autoSaveDrive(std::size_t index, bool& failed) {
     failed = false;
     if (wrote) publishChanged(static_cast<std::int64_t>(index));
   } catch (const shared::CoreError& error) {
-    // 运行服务已经停止；不算写回失败。
+    /* 运行服务已经停止；不算写回失败。 */
     if (error.code() == shared::ERROR_UNAVAILABLE) return;
     saveFailed_[index].store(true);
     if (failed) return;
@@ -396,7 +397,7 @@ api::MediaFloppyFaultResult MediaManager::floppyFault(const api::MediaFloppyFaul
       if (enabled && found == bad.end()) bad.push_back(sector);
       if (!enabled && found != bad.end()) bad.erase(found);
     } else {
-      // clear：关闭全部故障，放回盘片，取消写保护。
+      /* clear：关闭全部故障，放回盘片，取消写保护。 */
       faults = hw::FloppyFaults{};
       drive.restoreMedia();
       drive.setWriteProtected(false);
@@ -412,12 +413,16 @@ api::MediaPrinterStatusResult MediaManager::printerStatus() {
   status.state = "idle";
   status.pages = record.pages;
   status.directory = record.directory;
+  status.model = record.model == hw::PrinterModel::NinePin ? "pins9" : record.model == hw::PrinterModel::TwentyFourPin ? "pins24" : "none";
+  status.paper = record.paper == hw::PrinterPaper::Wide ? "wide" : "narrow";
   if (!record.lastFile.empty()) status.lastFile = record.lastFile;
   runtime_->useMachine([&](hw::Machine& machine) {
     const hw::PrinterControl* printer = machine.printer();
     if (printer == nullptr || !machine.isPoweredOn()) return;
     status.hasContent = printer->pageHasContent();
-    if (status.hasContent) {
+    if (printer->pageSaved()) {
+      status.state = "waiting";
+    } else if (status.hasContent) {
       status.state = "printing";
     } else if (printer->pagesOutput() > 0) {
       status.state = "done";
@@ -443,6 +448,19 @@ api::MediaPrinterFlushResult MediaManager::printerFlush() {
   if (missingPrinter) throw shared::CoreError(api::ERROR_NO_PRINTER, "这台主机没有打印机");
   if (empty) throw shared::CoreError(api::ERROR_PRINTER_EMPTY, "打印机当前页上没有内容");
   return api::MediaPrinterFlushResult{printerStatus().status};
+}
+
+/** 换型号后手柄口的占用可能变了（接在手柄插座上的状态线），让运行模块重新读取并通知界面。 */
+api::MediaPrinterSetModelResult MediaManager::printerSetModel(const api::MediaPrinterSetModelParams& params) {
+  const hw::PrinterModel model = params.model == "pins9" ? hw::PrinterModel::NinePin : params.model == "pins24" ? hw::PrinterModel::TwentyFourPin : hw::PrinterModel::None;
+  printerRecord_->setModel(model);
+  runtime_->inputDevicesChanged();
+  return api::MediaPrinterSetModelResult{printerStatus().status};
+}
+
+api::MediaPrinterSetPaperResult MediaManager::printerSetPaper(const api::MediaPrinterSetPaperParams& params) {
+  printerRecord_->setPaper(params.paper == "wide" ? hw::PrinterPaper::Wide : hw::PrinterPaper::Narrow);
+  return api::MediaPrinterSetPaperResult{printerStatus().status};
 }
 
 void MediaManager::motorChanged(unsigned drive, bool /*on*/) { publishChanged(static_cast<std::int64_t>(drive)); }
@@ -507,7 +525,7 @@ api::MediaTapeRecordResult MediaManager::recordOverLoadedTape() {
     start = deck.positionSeconds();
     serial = tapeSerial_.load();
   });
-  // 复制录音位置之前的内容要一段时间，不占用模拟线程；开始录音时磁带必须还是刚才那盘
+  /* 复制录音位置之前的内容要一段时间，不占用模拟线程；开始录音时磁带必须还是刚才那盘 */
   auto sink = tapeStore_->overwrite(path, start);
   auto status = withDeck([&](hw::TapeControl& deck) {
     if (!deck.loaded() || deck.mode() != hw::TapeMode::Stopped || tapeSerial_.load() != serial) throw shared::CoreError(api::ERROR_TAPE_BUSY, "磁带已经变了，请重新开始录音");
@@ -531,7 +549,7 @@ api::MediaTapeStopResult MediaManager::tapeStop() {
     deck.stop();
   });
   if (!recordedPath.empty()) {
-    // 录好的文件自动成为磁带机里的磁带，位置停在录音停止处，可以直接播放。
+    /* 录好的文件自动成为磁带机里的磁带，位置停在录音停止处，可以直接播放。 */
     try {
       auto source = tapeStore_->open(recordedPath);
       status = withDeck([&](hw::TapeControl& deck) {
@@ -570,4 +588,4 @@ api::MediaTapeTimelineResult MediaManager::tapeTimeline() {
   return api::MediaTapeTimelineResult{timeline_};
 }
 
-}  // namespace ember::logic::media
+}  /* namespace ember::logic::media */

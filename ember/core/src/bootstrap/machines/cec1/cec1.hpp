@@ -30,7 +30,7 @@
 #include "bootstrap/machines/cec1/cec1-board.hpp"
 #include "bootstrap/machines/common/z80-card.hpp"
 #include "bootstrap/machines/common/hanzi-card.hpp"
-#include "bootstrap/machines/common/cpu-debug-kit.hpp"
+#include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/machine.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
@@ -67,8 +67,6 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   static constexpr double DISK_BIT_TICKS = 4.0 * CPU_TICKS_PER_CYCLE;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 14'318'180;
-  /** 打印机一直没有新数据时，把当前页送出去的等待时间：10 秒（主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 14'318'180;
 
   /**
    * @param rom ROM 的内容，大小必须是 64K：U7 在前、U35 在后（不含文件头），
@@ -106,6 +104,8 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   void input(const contracts::hardware::InputEvent& event) override;
   /** 中华学习机的键盘属于机器。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return true; }
+  [[nodiscard]] bool hasColorSwitch() const override { return true; }
+  void setColorSwitch(bool on) override { board_.setColorSwitch(on); }
   [[nodiscard]] contracts::hardware::CpuRegisters cpuRegisters() const override { return cpu_.registers(); }
   [[nodiscard]] const contracts::hardware::Clock& clock() const override { return scheduler_; }
   contracts::hardware::CartridgeSlot& cartridgeSlot() override { return slot_; }
@@ -116,7 +116,7 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
 
-  // 测试与调试用
+  /* 测试与调试用 */
   [[nodiscard]] Cec1Board& board() { return board_; }
   [[nodiscard]] const Cec1Board& board() const { return board_; }
   [[nodiscard]] logic::hardware::KeyboardApple2& keyboard() { return keyboard_; }
@@ -126,7 +126,7 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   std::uint8_t peekCpuBus(std::uint16_t address) { return cpuBus_.peek(address); }
 
  private:
-  // MachineDebugger
+  /* MachineDebugger */
   [[nodiscard]] std::vector<contracts::hardware::MemorySpace> memorySpaces() const override;
   void readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) override;
   void writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) override;
@@ -195,4 +195,4 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   void advanceCpu(contracts::hardware::MasterTime ticks);
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

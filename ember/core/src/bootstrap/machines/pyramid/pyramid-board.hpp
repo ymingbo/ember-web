@@ -1,23 +1,38 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：pyramid-board.hpp
- * 说明：金字塔学习机（PEC-9588、PEC-586、PEC-686F）主板上的存储与寄存器：512K 的程序 ROM、8K 的工作 RAM、8K 的字符 RAM、2K 的名称表显存、汉字显示电路与磁带线。
+ * 说明：金字塔学习机（PEC-9588、PEC-586、PEC-686F）主板上的存储与寄存器：
+ *       512K 的程序 ROM、8K 的工作 RAM、8K 的字符 RAM、2K 的名称表显存、汉字显示电路与磁带线。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-21
- * 备注：这是主机型号自己的胶合逻辑，只由 pyramid.cpp 创建并挂到总线上；两个型号共用寄存器与外设，只有 $8000-$FFFF 的程序窗口规则不同；
+ * 备注：这是主机型号自己的胶合逻辑，只由 pyramid.cpp 创建并挂到总线上；
+ *       两个型号共用寄存器与外设，只有 $8000-$FFFF 的程序窗口规则不同；
  *       CPU 地址 $4020-$FFFF：
- *         $4100-$5FFF 写：存入寄存器 reg[(地址>>8)&7]，随后按 reg0 重新计算镜像、汉字模式与程序窗口；
+ *         $4100-$5FFF 写：存入寄存器 reg[(地址>>8)&7]，
+ *         随后按 reg0 重新计算镜像、汉字模式与程序窗口；
  *           reg0 位 7 是汉字模式；(reg0&$18)==$18 名称表水平镜像，否则垂直镜像；
- *         $5100 写：磁带的输出线——PEC-9588 取位 0，PEC-586 与 PEC-686F 取位 2；位 1 是打印机的选通线，从低变高时打印机取走 $5200 里的数据（没有接打印机时忽略）；磁带的输入线：PEC-9588 在 $5500 读出值的位 2（$5500 读出 $10，位 2 叠加输入线），
- *           PEC-586 与 PEC-686F 在 $5300 读出值的位 2（只驱动位 2 与位 0，其余位是开放总线，位 0 是打印机就绪：接着打印机且不忙时为 1；$5500 读出 $10）；其余 $4020-$5FFF 读到开放总线；
- *           PEC-9588 的打印机就绪线在 $4017 的位 2，由主机装配里的输入口叠加，主板只给出 printerReady；
+ *         $5100 写：磁带的输出线——PEC-9588 取位 0，PEC-586 与 PEC-686F 取位 2；
+ *         位 1 是打印机的选通线，从低变高时打印机取走 $5200 里的数据（没有接打印机时忽略）；
+ *         磁带的输入线：PEC-9588 在 $5500 读出值的位 2（$5500 读出 $10，位 2 叠加输入线），
+ *           PEC-586 与 PEC-686F 在 $5300 读出值的位 2（只驱动位 2 与位 0，
+ *           其余位是开放总线，位 0 是打印机就绪：接着打印机且不忙时为 1；
+ *           $5500 读出 $10）；其余 $4020-$5FFF 读到开放总线；
+ *           PEC-9588 的打印机就绪线在 $4017 的位 2，
+ *           由主机装配里的输入口叠加，主板只给出 printerReady；
  *         $6000-$7FFF：8K 工作 RAM；$8000-$FFFF：程序窗口，只读，写入忽略；
- *       PEC-9588 的程序窗口（16K 块，ROM 共 32 块）：由 reg0&$70 决定：$00 是 $8000 块 reg0&$F、$C000 块 31；$20 是 $8000 块 (reg0&$F)|$10、$C000 块 31；
- *         $40 是 $8000 块 reg0&$F、$C000 块 30；$60 是 $8000 块 (reg0&$F)|$10、$C000 块 30（reg0 大于等于 $6C 时是块 28）；位 4 为 1 的值不改变窗口；复位后 $8000 块 0、$C000 块 31；
- *       PEC-586 与 PEC-686F 的程序窗口：上电与复位后整个 $8000-$FFFF 是一块 32K 的“启动映像”（由 ROM 里每 16K 块末尾的两段 1K 拼成，见 pyramid-board.cpp），
- *         reg0 位 4 为 1 时整个窗口换成 ROM 的第 reg0&7 个 32K；位 4 为 0 时 reg0&$70 是 $40 或 $60 就把 $8000-$9FFF 换成 ROM 的第 (reg0&$F)|$20 或 (reg0&$F)|$30 个 8K，其余仍是启动映像；
- *       PPU 地址：$0000-$1FFF 是字符 RAM，$2000-$3EFF 是名称表显存（2K，按 reg0 镜像）；汉字模式下背景的图案读取按名称表地址改写（见 pyramid-text.hpp）；
+ *       PEC-9588 的程序窗口（16K 块，ROM 共 32 块）：由 reg0&$70 决定：
+ *       $00 是 $8000 块 reg0&$F、$C000 块 31；$20 是 $8000 块 (reg0&$F)|$10、$C000 块 31；
+ *         $40 是 $8000 块 reg0&$F、$C000 块 30；$60 是 $8000 块 (reg0&$F)|$10、
+ *         $C000 块 30（reg0 大于等于 $6C 时是块 28）；
+ *         位 4 为 1 的值不改变窗口；复位后 $8000 块 0、$C000 块 31；
+ *       PEC-586 与 PEC-686F 的程序窗口：上电与复位后整个 $8000-$FFFF 是一块 32K 的“启动映像”
+ *       （由 ROM 里每 16K 块末尾的两段 1K 拼成，见 pyramid-board.cpp），
+ *         reg0 位 4 为 1 时整个窗口换成 ROM 的第 reg0&7 个 32K；
+ *         位 4 为 0 时 reg0&$70 是 $40 或 $60 就把 $8000-$9FFF 换成
+ *         ROM 的第 (reg0&$F)|$20 或 (reg0&$F)|$30 个 8K，其余仍是启动映像；
+ *       PPU 地址：$0000-$1FFF 是字符 RAM，$2000-$3EFF 是名称表显存（2K，按 reg0 镜像）；
+ *       汉字模式下背景的图案读取按名称表地址改写（见 mapper-chips/bitmap-text/bitmap-text.hpp）；
  *       $5600-$56FF：接着 5.25 英寸软驱控制器时（只有 PEC-9588），整页是软驱控制器的 16 个寄存器，
  *         地址的低 4 位是寄存器号，每 16 字节镜像一次（磁盘操作系统用 $5610-$561F），
  *         见 logic/hardware/disk2/disk2.hpp；写入同时也存进 reg6；调试读不碰软驱控制器；
@@ -36,7 +51,7 @@
 #include "contracts/hardware/parallel-port.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "logic/hardware/disk2/disk2.hpp"
-#include "logic/hardware/pyramid-text/pyramid-text.hpp"
+#include "logic/hardware/mapper-chips/bitmap-text/bitmap-text.hpp"
 
 namespace ember::bootstrap {
 
@@ -77,7 +92,8 @@ class PyramidBoard final {
    * @param rom 程序 ROM 的内容，大小必须等于 ROM_SIZE（不含 iNES 文件头）。
    * @param tape 磁带机的信号线：$5100 写位 0 驱动输出，读 $5500 位 2 取输入。
    * @param printer 并口打印机，必须活到主板销毁；为空时没有接打印机：数据丢弃、就绪线读 0。
-   * @param disk2 5.25 英寸软驱控制器，必须活到主板销毁；为空时没有接软驱：$5600-$56FF 读到开放总线。
+   * @param disk2 5.25 英寸软驱控制器，必须活到主板销毁；
+   *   为空时没有接软驱：$5600-$56FF 读到开放总线。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
   PyramidBoard(Model model, std::vector<std::uint8_t> rom, contracts::hardware::TapeLine& tape, contracts::hardware::ParallelPort* printer = nullptr, logic::hardware::Disk2* disk2 = nullptr);
@@ -96,7 +112,7 @@ class PyramidBoard final {
    */
   void reset(bool power);
 
-  // 调试与测试用
+  /* 调试与测试用 */
   [[nodiscard]] Model model() const { return model_; }
   [[nodiscard]] const std::vector<std::uint8_t>& rom() const { return rom_; }
   [[nodiscard]] const std::array<std::uint8_t, BOOT_IMAGE_SIZE>& bootImage() const { return bootImage_; }
@@ -107,7 +123,7 @@ class PyramidBoard final {
   [[nodiscard]] const std::array<std::uint8_t, NAMETABLE_SIZE>& nametable() const { return nametable_; }
   [[nodiscard]] std::array<std::uint8_t, NAMETABLE_SIZE>& nametable() { return nametable_; }
   [[nodiscard]] const std::array<std::uint8_t, REGISTER_COUNT>& registers() const { return registers_; }
-  [[nodiscard]] bool textMode() const { return text_.textMode(); }
+  [[nodiscard]] bool textMode() const { return text_.bitmapMode(); }
   /** 打印机就绪：接着打印机且打印机不忙。 */
   [[nodiscard]] bool printerReady() const { return printer_ != nullptr && printer_->busyN(); }
   [[nodiscard]] bool horizontalMirroring() const { return (registers_[0] & MIRROR_MASK) == MIRROR_MASK; }
@@ -172,7 +188,8 @@ class PyramidBoard final {
 
   CpuSide cpuSide_{*this};
   VideoSide videoSide_{*this};
-  logic::hardware::PyramidText text_;
+  /** 汉字模式的显示电路（位图文字）。 */
+  logic::hardware::mapper_chips::BitmapText text_;
 
   std::vector<std::uint8_t> rom_;
   std::array<std::uint8_t, BOOT_IMAGE_SIZE> bootImage_{};
@@ -184,4 +201,4 @@ class PyramidBoard final {
   std::array<WindowPage, WINDOW_COUNT> windows_{};
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

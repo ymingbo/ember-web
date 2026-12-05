@@ -1,12 +1,15 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：ppu-2c02-render.cpp
- * 说明：2C02 的逐点渲染：背景图案与属性的取数和移位、滚动寄存器的递增与复制、精灵评估与取数、像素合成与精灵 0 命中。
+ * 说明：2C02 的逐点渲染：背景图案与属性的取数和移位、
+ *       滚动寄存器的递增与复制、精灵评估与取数、像素合成与精灵 0 命中。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：背景每 8 个点取一个图块（名称表、属性表、图案低位、图案高位），第 256 点递增 Y，第 257 点复制横向位，预渲染行第 280-304 点复制纵向位；
- *       精灵评估在可见行的第 1-64 点清次级 OAM、第 65-256 点评估（奇数点读、偶数点写），第 257-320 点取精灵图案；
+ * 备注：背景每 8 个点取一个图块（名称表、属性表、图案低位、图案高位），
+ *       第 256 点递增 Y，第 257 点复制横向位，预渲染行第 280-304 点复制纵向位；
+ *       精灵评估在可见行的第 1-64 点清次级 OAM、
+ *       第 65-256 点评估（奇数点读、偶数点写），第 257-320 点取精灵图案；
  *       预渲染行不评估精灵，所以第 0 行没有精灵。
  * ------------------------------------------------------------------------
  */
@@ -40,9 +43,9 @@ std::uint8_t reverseBits(std::uint8_t value) {
   return value;
 }
 
-}  // namespace
+}  /* namespace */
 
-// ---------------------------------------------------------------- 背景
+/* ---------------------------------------------------------------- 背景 */
 
 void Ppu2c02::shiftBackground() {
   shiftPatternLow_ = static_cast<std::uint16_t>(shiftPatternLow_ << 1);
@@ -85,9 +88,7 @@ void Ppu2c02::incrementY() {
 }
 
 std::uint16_t Ppu2c02::backgroundTableBase() const {
-  bool high = (ctrl_ & CTRL_BACKGROUND_TABLE) != 0;
-  if (!high && options_.backgroundTableOverride) high = options_.backgroundTableOverride(static_cast<unsigned>((v_ >> 10) & 3U));
-  return high ? 0x1000 : 0x0000;
+  return (ctrl_ & CTRL_BACKGROUND_TABLE) != 0 ? 0x1000 : 0x0000;
 }
 
 void Ppu2c02::fetchBackground(int dot) {
@@ -100,7 +101,7 @@ void Ppu2c02::fetchBackground(int dot) {
         break;
       case 2: {
         std::uint8_t attribute = readVram(static_cast<std::uint16_t>(0x23C0 | (v_ & 0x0C00) | ((v_ >> 4) & 0x38) | ((v_ >> 2) & 0x07)));
-        // 属性字节里四个 2 位的调色板号，按粗 X、粗 Y 的第 1 位选择。
+        /* 属性字节里四个 2 位的调色板号，按粗 X、粗 Y 的第 1 位选择。 */
         if ((v_ & 0x0040) != 0) attribute >>= 4;
         if ((v_ & 0x0002) != 0) attribute >>= 2;
         nextAttribute_ = static_cast<std::uint8_t>(attribute & 3);
@@ -124,10 +125,10 @@ void Ppu2c02::fetchBackground(int dot) {
   if (scanline_ == preRenderLine_ && dot >= 280 && dot <= 304) v_ = static_cast<std::uint16_t>((v_ & ~0x7BE0) | (t_ & 0x7BE0));
 }
 
-// ---------------------------------------------------------------- 精灵
+/* ---------------------------------------------------------------- 精灵 */
 
 void Ppu2c02::evaluateSprites(int line, int dot) {
-  // 第 1-64 点：次级 OAM 清为 $FF，此时读 $2004 也得到 $FF。
+  /* 第 1-64 点：次级 OAM 清为 $FF，此时读 $2004 也得到 $FF。 */
   if (dot <= 64) {
     oamBuffer_ = 0xFF;
     secondary_[static_cast<std::size_t>((dot - 1) >> 1)] = 0xFF;
@@ -146,13 +147,13 @@ void Ppu2c02::evaluateSprites(int line, int dot) {
     nextSpriteCount_ = secondaryAddress_ >> 2;
   }
 
-  // 奇数点读主 OAM。
+  /* 奇数点读主 OAM。 */
   if ((dot & 1) != 0) {
     oamBuffer_ = oam_[oamAddr_];
     return;
   }
 
-  // 偶数点写次级 OAM；次级 OAM 满了以后写变成读。
+  /* 偶数点写次级 OAM；次级 OAM 满了以后写变成读。 */
   const int height = (ctrl_ & CTRL_SPRITE_16) != 0 ? 16 : 8;
   const bool full = secondaryAddress_ >= 32;
   if (evaluationDone_) {
@@ -168,7 +169,7 @@ void Ppu2c02::evaluateSprites(int line, int dot) {
         ++secondaryAddress_;
         if (spriteN_ == 0) sprite0Added_ = true;
         if ((secondaryAddress_ & 3) == 0) {
-          // 一个精灵的 4 个字节复制完。
+          /* 一个精灵的 4 个字节复制完。 */
           spriteInRange_ = false;
           spriteM_ = 0;
           spriteN_ = (spriteN_ + 1) & 0x3F;
@@ -179,8 +180,10 @@ void Ppu2c02::evaluateSprites(int line, int dot) {
         if (spriteN_ == 0) evaluationDone_ = true;
       }
     } else {
-      // 已找到 8 个精灵：继续找第 9 个来置溢出标志。硬件缺陷：不在范围内时 n 与 m 一起递增，
-      // 于是把后面精灵的图块号、属性、X 当作 Y 坐标来比较。
+      /*
+       * 已找到 8 个精灵：继续找第 9 个来置溢出标志。硬件缺陷：不在范围内时 n 与 m 一起递增，
+       * 于是把后面精灵的图块号、属性、X 当作 Y 坐标来比较。
+       */
       oamBuffer_ = secondary_[secondaryAddress_ & 31];
       if (spriteInRange_) {
         spriteOverflow_ = true;
@@ -206,12 +209,12 @@ void Ppu2c02::evaluateSprites(int line, int dot) {
 }
 
 void Ppu2c02::fetchSprites(int line, int dot) {
-  // 第 257-320 点期间 OAM 地址保持为 0。
+  /* 第 257-320 点期间 OAM 地址保持为 0。 */
   oamAddr_ = 0;
   const int slot = (dot - 257) >> 3;
   const int phase = (dot - 257) & 7;
   if (phase == 0 && slot == 0) {
-    // 预渲染行不评估精灵，所以第 0 行没有精灵。
+    /* 预渲染行不评估精灵，所以第 0 行没有精灵。 */
 spriteCount_ = line == preRenderLine_ ? 0 : nextSpriteCount_;
   sprite0InLine_ = line != preRenderLine_ && nextSprite0_;
   }
@@ -219,7 +222,7 @@ spriteCount_ = line == preRenderLine_ ? 0 : nextSpriteCount_;
 
   const bool used = slot < spriteCount_;
   const std::size_t base = static_cast<std::size_t>(slot) * 4;
-  // 没用到的槽位取 Y=$FF、图块 $FF 的假图案，图案数据不用，但图案表照常被访问。
+  /* 没用到的槽位取 Y=$FF、图块 $FF 的假图案，图案数据不用，但图案表照常被访问。 */
   const std::uint8_t y = used ? secondary_[base] : 0xFF;
   const std::uint8_t tile = used ? secondary_[base + 1] : 0xFF;
   const std::uint8_t attribute = used ? secondary_[base + 2] : 0xFF;
@@ -232,7 +235,7 @@ spriteCount_ = line == preRenderLine_ ? 0 : nextSpriteCount_;
   if (!large) {
     address = static_cast<std::uint16_t>(((ctrl_ & CTRL_SPRITE_TABLE) != 0 ? 0x1000 : 0) + tile * 16 + (row & 7));
   } else {
-    // 8x16 精灵：图块号的位 0 选图案表，位 1-7 选上下两个图块的第一个。
+    /* 8x16 精灵：图块号的位 0 选图案表，位 1-7 选上下两个图块的第一个。 */
     address = static_cast<std::uint16_t>(((tile & 1) != 0 ? 0x1000 : 0) + (tile & 0xFE) * 16 + (row & 7) + ((row & 8) != 0 ? 16 : 0));
   }
   if (phase == 6) address = static_cast<std::uint16_t>(address + 8);
@@ -250,7 +253,7 @@ spriteCount_ = line == preRenderLine_ ? 0 : nextSpriteCount_;
   }
 }
 
-// ---------------------------------------------------------------- 像素
+/* ---------------------------------------------------------------- 像素 */
 
 void Ppu2c02::drawPixel(int line, int x) {
   std::uint8_t backgroundPixel = 0;
@@ -279,12 +282,12 @@ void Ppu2c02::drawPixel(int line, int x) {
     }
   }
 
-  // 精灵 0 命中：两者的不透明像素重合（第 255 列除外）。
+  /* 精灵 0 命中：两者的不透明像素重合（第 255 列除外）。 */
   if (spriteIsZero && backgroundPixel != 0 && x != 255) sprite0Hit_ = true;
 
   std::uint8_t entry = 0;
   if (backgroundPixel == 0 && spritePixel == 0) {
-    // 背景与精灵都不显示时输出背景色；整个渲染关闭且 v 指向调色板时，输出 v 指向的那一项。
+    /* 背景与精灵都不显示时输出背景色；整个渲染关闭且 v 指向调色板时，输出 v 指向的那一项。 */
     entry = (!renderingEnabled() && (v_ & 0x3F00) == 0x3F00) ? palette_[paletteIndex(v_)] : palette_[0];
   } else if (spritePixel != 0 && (backgroundPixel == 0 || (spriteAttribute & ATTRIBUTE_BEHIND_BACKGROUND) == 0)) {
     if (options_.spritePaletteShifted && options_.spritePaletteShifted()) {
@@ -301,4 +304,4 @@ void Ppu2c02::drawPixel(int line, int x) {
   frameBuffers_[static_cast<std::size_t>(drawIndex_)][static_cast<std::size_t>(line) * FRAME_WIDTH + static_cast<std::size_t>(x)] = rgbaTable_[emphasis * 64 + entry];
 }
 
-}  // namespace ember::logic::hardware
+}  /* namespace ember::logic::hardware */

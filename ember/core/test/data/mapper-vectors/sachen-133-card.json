@@ -1,0 +1,17 @@
+{
+  "plugin": "sachen-133-card",
+  "image": { "mapper": 133, "crc32Prg": "6922D4CE", "prgKiB": 128, "chrKiB": 64 },
+  "steps": [
+    { "expectMap": [
+      { "address": "$8000", "storage": "prg", "offset": 0 },
+      { "address": "$C000", "storage": "prg", "offset": "$4000" },
+      { "address": "$0000", "bus": "ppu", "storage": "chr", "offset": 0 },
+      { "address": "$6000", "storage": "prg-ram", "offset": 0 }
+    ] },
+    { "write": "$6001", "value": "$63", "expectMap": [
+      { "address": "$8000", "storage": "prg", "offset": "$C000" },
+      { "address": "$C000", "storage": "prg", "offset": "$C000" },
+      { "address": "$1FFF", "bus": "ppu", "storage": "chr", "offset": "$7FFF" }
+    ] }
+  ]
+}

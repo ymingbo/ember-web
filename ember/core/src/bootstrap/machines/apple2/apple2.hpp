@@ -31,7 +31,7 @@
 #include <vector>
 
 #include "bootstrap/machines/apple2/apple2-board.hpp"
-#include "bootstrap/machines/common/cpu-debug-kit.hpp"
+#include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "bootstrap/machines/common/z80-card.hpp"
 #include "bootstrap/machines/common/hanzi-card.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
@@ -84,8 +84,6 @@ class Apple2Machine final : public contracts::hardware::Machine, private contrac
   static constexpr double DISK_BIT_TICKS = 4.0 * CPU_TICKS_PER_CYCLE;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 14'318'180;
-  /** 打印机一直没有新数据时，把当前页送出去的等待时间：10 秒（主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PRINTER_TIMEOUT_TICKS = 10 * 14'318'180;
 
   /**
    * @param variant 主板的型号。
@@ -133,7 +131,7 @@ class Apple2Machine final : public contracts::hardware::Machine, private contrac
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
 
-  // 测试与调试用
+  /* 测试与调试用 */
   [[nodiscard]] Apple2Board& board() { return board_; }
   [[nodiscard]] const Apple2Board& board() const { return board_; }
   [[nodiscard]] logic::hardware::KeyboardApple2& keyboard() { return keyboard_; }
@@ -143,7 +141,7 @@ class Apple2Machine final : public contracts::hardware::Machine, private contrac
   std::uint8_t peekCpuBus(std::uint16_t address) { return cpuBus_.peek(address); }
 
  private:
-  // MachineDebugger
+  /* MachineDebugger */
   [[nodiscard]] std::vector<contracts::hardware::MemorySpace> memorySpaces() const override;
   void readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) override;
   void writeMemory(std::string_view space, std::uint32_t address, std::span<const std::uint8_t> bytes) override;
@@ -214,4 +212,4 @@ class Apple2Machine final : public contracts::hardware::Machine, private contrac
   void advanceCpu(contracts::hardware::MasterTime ticks);
 };
 
-}  // namespace ember::bootstrap
+}  /* namespace ember::bootstrap */

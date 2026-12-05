@@ -1,13 +1,15 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：ppu-2c02.hpp
- * 说明：经典 FC 的 PPU（2C02，NTSC）：寄存器、loopy 滚动模型、按点（dot）精度的背景与精灵渲染、vblank 与 NMI、帧缓冲输出。
+ * 说明：经典 FC 的 PPU（2C02，NTSC）：寄存器、loopy 滚动模型、
+ *       按点（dot）精度的背景与精灵渲染、vblank 与 NMI、帧缓冲输出。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
  * 备注：PPU 不逐周期被调用：CPU 访问寄存器前、自己的调度事件到期时，才把点时钟追赶到当前时间；
  *       点 k 在主时钟 phase + 4k 时执行，访问发生在同一时刻或更晚时，就能看到该点的结果；
- *       调度事件只在会改变 NMI 线的点（241 行第 1 点、预渲染行第 1 点与第 339 点）上登记，保证 CPU 逐周期采样 NMI 时不会漏掉变化；
+ *       调度事件只在会改变 NMI 线的点（241 行第 1 点、预渲染行第 1 点与第 339 点）
+ *       上登记，保证 CPU 逐周期采样 NMI 时不会漏掉变化；
  *       经 PpuBus 访问图案表与名称表，调色板在 PPU 内；不模拟开放总线的衰减与上电后的预热期。
  * ------------------------------------------------------------------------
  */
@@ -52,19 +54,17 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
     /** vblank 置位的行（NTSC 与 PAL 为 241，Dendy 为 291，中间的行没有渲染）。 */
     int vblankLine{241};
     /**
-     * 背景图案表的附加选择：参数是取这块背景图块时 v 的名称表序号（位 10-11，0 到 3，镜像之前的逻辑序号），
-     * 返回 true 时这块背景图块用图案表 1（$1000 起），即使 $2000 位 4 为 0；返回 false 时按 $2000 位 4；
-     * 不影响精灵；为空（默认）表示不启用，经典 FC 与其他机型都不设。
-     */
-    std::function<bool(unsigned)> backgroundTableOverride{};
-    /**
-     * 精灵取色的偏移：返回 true 时，精灵像素（颜色号 1 到 3）取色的位置整体后移 2 项，即取“所选精灵调色板第 2 + 颜色号项”；
-     * 落在某个调色板的第 0 项（颜色号 2）时取背景色，超出 16 项的部分回绕；不影响背景；为空（默认）表示不启用。
+     * 精灵取色的偏移：返回 true 时，精灵像素（颜色号 1 到 3）
+     * 取色的位置整体后移 2 项，即取“所选精灵调色板第 2 + 颜色号项”；
+     * 落在某个调色板的第 0 项（颜色号 2）时取背景色，
+     * 超出 16 项的部分回绕；不影响背景；为空（默认）表示不启用。
      */
     std::function<bool()> spritePaletteShifted{};
     /**
-     * 渲染中（背景或精灵开启，且在可见行或预渲染行）写 $2007 时，v 正被渲染推进，所写的地址不是程序设定的那个；
-     * 为 true 时，这样写入图案表与名称表的数据一律丢弃（调色板区的写入照常），v 仍照常推进；为 false（默认）时照常写入 v 所指的地址。
+     * 渲染中（背景或精灵开启，且在可见行或预渲染行）写 $2007 时，
+     * v 正被渲染推进，所写的地址不是程序设定的那个；
+     * 为 true 时，这样写入图案表与名称表的数据一律丢弃（调色板区的写入照常），
+     * v 仍照常推进；为 false（默认）时照常写入 v 所指的地址。
      */
     bool dropVramWriteWhileRendering{false};
     /** $2006 第二次写把地址装入 v 之后调用，参数是装入后的 v；为空（默认）表示不启用。 */
@@ -76,22 +76,25 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
    * @param bus PPU 总线：图案表与名称表的访问经它完成。
    * @param nmi NMI 线，本对象在其上登记一个来源。
    * @param domain PPU 的时钟域，每个点占的主时钟周期数必须大于 0（NTSC 为 4）。
-   * @param phase 上电或复位后第 0 点相对当前时间的延迟（主时钟周期数），不能为负；决定 CPU 与 PPU 的相位关系。
+   * @param phase 上电或复位后第 0 点相对当前时间的延迟（主时钟周期数），
+   *   不能为负；决定 CPU 与 PPU 的相位关系。
    */
   Ppu2c02(contracts::hardware::Scheduler& scheduler, contracts::hardware::PpuBus& bus, contracts::hardware::IrqLine& nmi, contracts::hardware::ClockDomain domain, contracts::hardware::MasterTime phase);
 
   /** 同上，另指定变体；vblank 起始行不能小于 241，每帧的行数必须大于它。 */
   Ppu2c02(contracts::hardware::Scheduler& scheduler, contracts::hardware::PpuBus& bus, contracts::hardware::IrqLine& nmi, contracts::hardware::ClockDomain domain, contracts::hardware::MasterTime phase, Options options);
 
-  // BusDevice：$2000-$3FFF，地址每 8 个字节镜像一次
+  /* BusDevice：$2000-$3FFF，地址每 8 个字节镜像一次 */
   contracts::hardware::BusRead read(std::uint16_t address) override;
   void write(std::uint16_t address, std::uint8_t value) override;
 
-  // Ppu
+  /* Ppu */
   void reset(bool power) override;
   void catchUp(contracts::hardware::MasterTime now) override;
 
-  /** 停止：取消调度事件并释放 NMI 线上的来源；主机型号把这颗 PPU 切走时调用，再 reset 就恢复运行。 */
+  /**
+   * 停止：取消调度事件并释放 NMI 线上的来源；主机型号把这颗 PPU 切走时调用，再 reset 就恢复运行。
+   */
   void halt();
   /**
    * 换帧长：每帧行数、vblank 起始行与奇数帧跳点的设置，在下一帧开始时生效，复位时立即生效。
@@ -102,20 +105,23 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override;
   [[nodiscard]] std::uint64_t frameCount() const override { return frameCount_; }
 
-  // EventListener
+  /* EventListener */
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
 
-  // 测试与调试用的只读访问（不追赶时间，不产生副作用）
+  /* 测试与调试用的只读访问（不追赶时间，不产生副作用） */
   [[nodiscard]] int scanline() const { return scanline_; }
   [[nodiscard]] int dot() const { return dot_; }
   /** $2000 的当前取值。 */
   [[nodiscard]] std::uint8_t control() const { return ctrl_; }
   /** $2001 的当前取值。 */
   [[nodiscard]] std::uint8_t mask() const { return mask_; }
-  /** $2002 的当前取值（位 7 vblank、位 6 精灵 0 命中、位 5 精灵溢出，低 5 位为 0）；读它不清标志。 */
+  /**
+   * $2002 的当前取值（位 7 vblank、位 6 精灵 0 命中、位 5 精灵溢出，低 5 位为 0）；读它不清标志。
+   */
   [[nodiscard]] std::uint8_t status() const { return static_cast<std::uint8_t>((vblank_ ? 0x80 : 0) | (sprite0Hit_ ? 0x40 : 0) | (spriteOverflow_ ? 0x20 : 0)); }
   /**
-   * 64 个颜色号现在显示的颜色，按当前的颜色强调与灰度位换算，每项内存顺序 R、G、B、A（小端整数为 0xAABBGGRR）。
+   * 64 个颜色号现在显示的颜色，按当前的颜色强调与灰度位换算，
+   * 每项内存顺序 R、G、B、A（小端整数为 0xAABBGGRR）。
    */
   [[nodiscard]] std::array<std::uint32_t, 64> colorTable() const;
   /** 追赶到 now 之后的扫描位置，不改变 PPU 的状态；奇数帧预渲染行少一个点按现在的背景开关算。 */
@@ -140,7 +146,7 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   void pokePalette(std::size_t index, std::uint8_t value) { palette_.at(index) = value & 0x3FU; }
 
  private:
-  // 寄存器与渲染的内部步骤见 ppu-2c02.cpp（寄存器、时间）与 ppu-2c02-render.cpp（渲染）
+  /* 寄存器与渲染的内部步骤见 ppu-2c02.cpp（寄存器、时间）与 ppu-2c02-render.cpp（渲染） */
   std::uint8_t readStatus();
   std::uint8_t readOamData();
   std::uint8_t readData();
@@ -158,7 +164,7 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
 
   [[nodiscard]] std::uint8_t paletteIndex(std::uint16_t address) const;
 
-  // 渲染
+  /* 渲染 */
   void shiftBackground();
   void fetchBackground(int dot);
   void incrementCoarseX();
@@ -193,7 +199,7 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   bool timingApplied_{false};
   contracts::hardware::EventId eventId_{contracts::hardware::NO_EVENT};
 
-  // 时间：下一个要执行的点与它开始的主时钟时间
+  /* 时间：下一个要执行的点与它开始的主时钟时间 */
   contracts::hardware::MasterTime nextDotTime_{0};
   int scanline_{0};
   int dot_{0};
@@ -202,7 +208,7 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   bool backgroundWasEnabled_{false};
   std::uint64_t frameCount_{0};
 
-  // 寄存器
+  /* 寄存器 */
   std::uint8_t ctrl_{0};
   std::uint8_t mask_{0};
   bool vblank_{false};
@@ -215,18 +221,18 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   /** PPU 数据总线上最近一次的值，读只写寄存器与 $2002 低 5 位时返回。 */
   std::uint8_t openBus_{0};
 
-  // loopy 滚动模型
+  /* loopy 滚动模型 */
   std::uint16_t v_{0};
   std::uint16_t t_{0};
   std::uint8_t fineX_{0};
   bool w_{false};
 
-  // 存储
+  /* 存储 */
   std::array<std::uint8_t, 256> oam_{};
   std::array<std::uint8_t, 32> secondary_{};
   std::array<std::uint8_t, 32> palette_{};
 
-  // 背景流水线
+  /* 背景流水线 */
   std::uint8_t nextTileId_{0};
   std::uint8_t nextAttribute_{0};
   std::uint8_t nextPatternLow_{0};
@@ -236,7 +242,7 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   std::uint16_t shiftAttributeLow_{0};
   std::uint16_t shiftAttributeHigh_{0};
 
-  // 精灵评估：n 是精灵号，m 是精灵内的字节号
+  /* 精灵评估：n 是精灵号，m 是精灵内的字节号 */
   std::uint8_t oamBuffer_{0};
   std::uint8_t secondaryAddress_{0};
   std::uint8_t spriteN_{0};
@@ -248,7 +254,7 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   int nextSpriteCount_{0};
   bool nextSprite0_{false};
 
-  // 当前行要画的精灵（在上一行的第 257-320 点取好）
+  /* 当前行要画的精灵（在上一行的第 257-320 点取好） */
   struct SpriteUnit {
     std::uint8_t patternLow{0};
     std::uint8_t patternHigh{0};
@@ -259,10 +265,10 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   int spriteCount_{0};
   bool sprite0InLine_{false};
 
-  // 输出：两块帧缓冲轮流绘制与显示
+  /* 输出：两块帧缓冲轮流绘制与显示 */
   std::array<std::vector<std::uint32_t>, 2> frameBuffers_;
   int drawIndex_{0};
   std::array<std::uint32_t, 512> rgbaTable_{};
 };
 
-}  // namespace ember::logic::hardware
+}  /* namespace ember::logic::hardware */

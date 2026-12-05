@@ -47,7 +47,14 @@
  *       外部锁存：$418D 位 1 为 1 时背景图块的图案按这张表读，而不是按图案区的映射：
  *       每次写名称表同时把当时的 $4194 记进每图块字符页表；位 0 也为 1 时背景用 1 位字形；
  *       鼠标：每帧在系统模式里把鼠标的 3 字节报告放进系统程序读的变量 $FFAB-$FFAD；
- *       帧时钟：每帧在可见画面结束的那一行触发一次：键盘检测按键、检查软盘、处理鼠标。
+ *       帧时钟：每帧在可见画面结束的那一行触发一次：键盘检测按键、检查软盘、处理鼠标；
+ *       KW2000、KW3000 是同一块主板换了 128KB 的 BIOS（四组 32K，$41AF 位 1-0 选组）：
+ *         KW2000 写 $41A5 离开装载模式；KW3000 的装载模式把窗口分成三段（$E000 起是 BIOS 的前 8K、
+ *         $C000-$DFFF 是 $41B4 位 3-0 选的 8K BIOS 页、$8000-$BFFF 是 $4190 选的 16K 程序 RAM），
+ *         $6000-$7FFF 始终是 $41B4 位 7 打开、$41B7 选页的存档 RAM，$41B5 位 5 就是装载模式本身；
+ *         两者的帧都是 310 行、vblank 从第 289 行起；光盘机只做“有光盘机、仓是空的”：$41AE 是数据口，
+ *         $41AF 位 7 为 1 表示有应答字节等着读、位 6 是忙（总是不忙）；
+ *         软复位按“整机状态回到上电值、各块 RAM 保持”处理。
  * ------------------------------------------------------------------------
  */
 
@@ -59,9 +66,11 @@
 #include <functional>
 #include <vector>
 
+#include "bootstrap/hardware/voice-mixer.hpp"
 #include "bootstrap/machines/common/fdc-port-bridge.hpp"
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
+#include "contracts/hardware/parallel-port.hpp"
 #include "contracts/hardware/irq-line.hpp"
 #include "contracts/hardware/mapper-circuit.hpp"
 #include "contracts/hardware/scheduler.hpp"
@@ -77,8 +86,17 @@ namespace ember::bootstrap {
 /** 邦谷主板。 */
 class BungBoard final : public contracts::hardware::EventListener {
  public:
-  /** BIOS ROM 的容量（字节）。 */
+  /** BIOS ROM 的容量（字节）：邦谷博士 PC Jr. 的 32K。 */
   static constexpr std::size_t ROM_SIZE = 32 * 1024;
+  /** KW2000、KW3000 的 BIOS ROM 容量：四组 32K。 */
+  static constexpr std::size_t KW_ROM_SIZE = 128 * 1024;
+  /** BIOS 的种类：邦谷博士 PC Jr.（V1.0a、V1.5a）、KW2000、KW3000。 */
+  enum class Bios : std::uint8_t { Standard, Kw2000, Kw3000 };
+  /** KW 机型每帧的行数与 vblank 起始行（Dendy 制式）。 */
+  static constexpr int KW_LINES_PER_FRAME = 310;
+  static constexpr int KW_VBLANK_LINE = 289;
+  /** KW3000 读键盘时钟的循环更慢，键盘的半个时钟周期要加倍。 */
+  static constexpr unsigned KW3000_KEYBOARD_HALF_PERIOD = 128;
   /** 装载模式与系统模式用的程序 RAM。 */
   static constexpr std::size_t PROGRAM_RAM_SIZE = 512 * 1024;
   /** 软盘游戏运行时用的程序 RAM。 */
@@ -108,7 +126,7 @@ class BungBoard final : public contracts::hardware::EventListener {
   };
 
   /**
-   * @param rom BIOS ROM 的内容，大小必须是 ROM_SIZE。
+   * @param rom BIOS ROM 的内容，大小必须是 ROM_SIZE 或 KW_ROM_SIZE。
    * @param scheduler 调度器：帧时钟与周期计数靠它的事件推进。
    * @param irq IRQ 线，本板在其上登记两个来源（周期计数、键盘）。
    * @param ppu PPU：读它的 $2000 与取指位置。
@@ -118,6 +136,7 @@ class BungBoard final : public contracts::hardware::EventListener {
    * @param keyboard AT 键盘接口。
    * @param mouse 鼠标。
    * @param chips 软盘游戏用的 mapper 芯片。
+   * @param printer 并口上的打印机，为空时并口没有接打印机。
    * @param readInternalRam 读 CPU 内部 RAM（$0000-$07FF）
    *   的一个字节：软盘游戏的装载程序在那里留下标记。
    * @param lineTicks 一个 PPU 行占的主时钟周期数。
@@ -126,11 +145,15 @@ class BungBoard final : public contracts::hardware::EventListener {
    */
   BungBoard(std::vector<std::uint8_t> rom, contracts::hardware::Scheduler& scheduler, contracts::hardware::IrqLine& irq, logic::hardware::Ppu2c02& ppu,
             logic::hardware::FdcUpd765& fdc, contracts::hardware::FloppyDrive& drive, logic::hardware::SpeechLpc& speech, logic::hardware::KeyboardBung& keyboard,
-            logic::hardware::MouseBung& mouse, GameChips chips, std::function<std::uint8_t(std::uint16_t)> readInternalRam, contracts::hardware::MasterTime lineTicks,
+            logic::hardware::MouseBung& mouse, GameChips chips, contracts::hardware::ParallelPort* printer, std::function<std::uint8_t(std::uint16_t)> readInternalRam, contracts::hardware::MasterTime lineTicks,
             contracts::hardware::MasterTime cpuCycleTicks);
 
   BungBoard(const BungBoard&) = delete;
   BungBoard& operator=(const BungBoard&) = delete;
+
+  /** 由 ROM 的大小与校验值认出 BIOS 的种类；128K 且不是 KW3000 的按 KW2000 处理。 */
+  [[nodiscard]] static Bios identify(const std::vector<std::uint8_t>& rom);
+  [[nodiscard]] Bios bios() const { return bios_; }
 
   /** CPU 总线上 $4100-$FFFF 的设备。 */
   contracts::hardware::BusDevice& cpuSide() { return cpuSide_; }
@@ -139,7 +162,7 @@ class BungBoard final : public contracts::hardware::EventListener {
   /** CPU 总线上 $2000-$3FFF 的设备（代理 PPU 寄存器）。 */
   contracts::hardware::BusDevice& ppuPort() { return ppuPort_; }
 
-  /** 上电：存储清零，寄存器与各计数回到初值；软复位不动主板（窗口与寄存器保持原样）。 */
+  /** 上电：存储清零，寄存器与各计数回到初值；邦谷博士 PC Jr. 的软复位不动主板（窗口与寄存器保持原样），KW 的软复位让寄存器与映射回到上电值、各块 RAM 保持。 */
   void reset(bool power);
 
   /** 从现在起按 PPU 的帧节拍启动帧时钟：现在是第 0 行的第 0 点。 */
@@ -183,6 +206,10 @@ class BungBoard final : public contracts::hardware::EventListener {
   /** 周期计数器现在的值。 */
   [[nodiscard]] std::uint16_t counterValue() const;
   [[nodiscard]] bool counterIrqPending() const { return counterIrqPending_; }
+  [[nodiscard]] bool lineIrqPending() const { return lineIrqPending_; }
+  [[nodiscard]] bool mouseLineIrq() const { return mouseLineIrq_; }
+  /** 把录放器上次混音之后到现在的输出混进 samples（主机取声音时调用）。 */
+  void mixVoiceInto(std::vector<float>& samples);
   /** $8000-$FFFF 现在读到的字节（不产生副作用）。 */
   [[nodiscard]] std::uint8_t peekProgram(std::uint16_t address) const;
 
@@ -257,6 +284,14 @@ class BungBoard final : public contracts::hardware::EventListener {
   };
 
   // ---- 寄存器的各个字段
+  [[nodiscard]] bool kw3000() const { return bios_ == Bios::Kw3000; }
+  /** KW3000 的 $6000-$7FFF：$41B4 位 7 打开时是 $41B7 选的 8K 存档 RAM 页，否则是第 0 页（不能写）。 */
+  [[nodiscard]] bool kw3000SaveRamOpen() const { return (regs_[0x34] & 0x80U) != 0; }
+  [[nodiscard]] std::size_t kw3000SaveOffset(std::uint16_t address) const { return (kw3000SaveRamOpen() ? static_cast<std::size_t>(regs_[0x37] & 3U) << 13 : 0U) | (address & 0x1FFFU); }
+  /** KW3000 装载模式下 $8000-$BFFF 的 16K 程序 RAM 页：读写都用 $4190 选的页。 */
+  [[nodiscard]] std::size_t kw3000RamOffset(std::uint16_t address) const { return (static_cast<std::size_t>(regs_[0x10] & ((programMask() << 1) | 1U)) << 14) | (address & 0x3FFFU); }
+  /** KW3000 装载模式下 $C000-$DFFF 的 8K BIOS 页（$41B4 位 3-0）与 $E000-$FFFF（BIOS 的前 8K）。 */
+  [[nodiscard]] std::size_t kw3000RomOffset(std::uint16_t address) const { return address >= 0xE000U ? address - 0xE000U : (static_cast<std::size_t>(regs_[0x34] & 0x0FU) << 13) | (address & 0x1FFFU); }
   [[nodiscard]] bool saveRamEnabled() const { return (regs_[0x00] & 0x80) != 0; }
   [[nodiscard]] std::uint8_t biosPage() const { return regs_[0x00] & 0x07; }
   [[nodiscard]] std::uint8_t biosGroup() const { return regs_[0x2F] & 0x03; }
@@ -321,6 +356,7 @@ class BungBoard final : public contracts::hardware::EventListener {
   [[nodiscard]] std::uint8_t readMapped(std::uint16_t address) const;
   void writeMapped(std::uint16_t address, std::uint8_t value);
   std::uint8_t readTile(std::uint16_t address);
+  [[nodiscard]] std::size_t tileBankIndex(std::uint16_t address) const;
   [[nodiscard]] std::uint8_t readTileFromCharacterRam(unsigned bank4K, std::uint16_t tileAddress) const;
   [[nodiscard]] bool backgroundFetch() const;
 
@@ -333,6 +369,29 @@ class BungBoard final : public contracts::hardware::EventListener {
   void materializeCounter();
   /** 计数器的状态变了（值、允许位或模式）：先把走过的时间折进计数，再重新登记到点的事件。 */
   void rearmCounter();
+  /** 现在这个时刻所在的帧的起点与扫描线序号（按帧时钟推算）。 */
+  [[nodiscard]] contracts::hardware::MasterTime frameStartAt(contracts::hardware::MasterTime now) const;
+  [[nodiscard]] int scanlineAt(contracts::hardware::MasterTime now) const;
+  /** 行计数器的状态变了（模式、允许位）：重新登记下一条扫描线的事件。 */
+  void rearmLineClock();
+  /** 鼠标的行中断是否开着：KW 的 $41B6 开了鼠标线，且系统程序把 IRQ 入口接到了自己的处理程序。 */
+  [[nodiscard]] bool mouseLineArmed() const;
+  /** 每帧一次，在取走鼠标位移之前：有位移或按键变化就置鼠标的行中断。 */
+  void mouseLineClock();
+  /** NumLock 开着（系统程序自己的 Shift 标志字节 $FFED 位 5）时，光标、编辑这一组扩展键要带假 Shift。 */
+  [[nodiscard]] bool numLockFakeShiftWanted(std::uint8_t key) const;
+
+  // ---- KW 的语音录放器（$41AB）
+  /** 一个编码位占的 CPU 周期数（24576 位/秒）与滤波的步长、限幅。 */
+  static constexpr double VOICE_CPU_CYCLES_PER_BIT = 72.1618;
+  static constexpr std::int32_t VOICE_STEP = 80;
+  static constexpr std::int32_t VOICE_LIMIT = 4000;
+  /** 写 $41AB：位 2 录音、位 1 放音，位 0 是放音时送出的位。 */
+  void voiceWrite(std::uint8_t value);
+  /** 按时间把时钟与输出推进到 now。 */
+  void voiceAdvance(contracts::hardware::MasterTime now);
+  /** 一个编码位：放音时按 direction 上下一步，停止后以 0 让输出慢慢回到静音；电平变化记进混音器。 */
+  void voiceStep(std::int32_t direction, double when);
 
   // ---- 帧时钟里做的事
   void frameSync();
@@ -343,17 +402,36 @@ class BungBoard final : public contracts::hardware::EventListener {
   /** 程序在软驱控制器复位着（DOR 位 2 为 0）时就发命令字节：先放开复位，命令才进得去。 */
   void releaseFloppyReset();
 
+  // ---- KW 的光盘机接口（$41AE 数据口、$41AF 位 7 有数据）：只做“有光盘机、光盘仓是空的”
+  /** 机器写给光盘机的一个字节：命令字节或命令的参数。 */
+  void cdWrite(std::uint8_t value);
+  /** 机器从光盘机读一个应答字节，没有等着读的字节时为 0。 */
+  std::uint8_t cdRead();
+  [[nodiscard]] bool cdDataAvailable() const { return cdReplyPosition_ < CD_REPLY_SIZE; }
+  /** 把对当前命令的 8 字节应答排进队列（空仓）。 */
+  void cdQueueReply();
+
+  /** 光盘机的应答长度（字节），以及带参数的命令要再收几个参数字节。 */
+  static constexpr unsigned CD_REPLY_SIZE = 8;
+  static constexpr unsigned CD_PARAMETER_COUNT = 7;
+  /** 光盘机命令：低于 $A0 的字节是面板按键，$C0 及以上带 7 个参数字节。 */
+  static constexpr std::uint8_t CD_COMMAND_FIRST = 0xA0;
+  static constexpr std::uint8_t CD_COMMAND_WITH_PARAMETERS = 0xC0;
+  static constexpr std::uint8_t CD_COMMAND_POSITION = 0xC5;
+  static constexpr std::uint8_t CD_COMMAND_NONE = 0xFF;
   static constexpr std::uint8_t MACHINE_OLD = 0;
   static constexpr std::uint8_t MACHINE_NEW = 1;
   static constexpr std::uint8_t MACHINE_MMC1 = 2;
   static constexpr std::uint8_t MACHINE_MMC3 = 3;
   static constexpr std::uint32_t TAG_FRAME = 0;
   static constexpr std::uint32_t TAG_COUNTER = 1;
+  static constexpr std::uint32_t TAG_LINE = 2;
 
   contracts::hardware::Scheduler& scheduler_;
   contracts::hardware::IrqLine& irq_;
   contracts::hardware::SignalSource counterSource_;
   contracts::hardware::SignalSource keyboardSource_;
+  contracts::hardware::SignalSource mouseSource_;
   logic::hardware::Ppu2c02& ppu_;
   FdcPortBridge floppy_;
   contracts::hardware::FloppyDrive& drive_;
@@ -361,6 +439,10 @@ class BungBoard final : public contracts::hardware::EventListener {
   logic::hardware::KeyboardBung& keyboard_;
   logic::hardware::MouseBung& mouse_;
   GameChips chips_;
+  contracts::hardware::ParallelPort* printer_;
+  /** 并口的数据寄存器（$4184）与控制寄存器（$4186，位 0 是选通）。 */
+  std::uint8_t lptData_{0};
+  std::uint8_t lptControl_{0};
   std::function<std::uint8_t(std::uint16_t)> readInternalRam_;
   contracts::hardware::MasterTime lineTicks_;
   contracts::hardware::MasterTime cpuCycleTicks_;
@@ -370,6 +452,14 @@ class BungBoard final : public contracts::hardware::EventListener {
   PpuPort ppuPort_{*this};
 
   std::vector<std::uint8_t> rom_;
+  /** BIOS 的种类（由 ROM 认出）。 */
+  Bios bios_{Bios::Standard};
+  /** 光盘机的应答：已排好的 8 个字节、下一个要读的位置（等于 CD_REPLY_SIZE 表示没有等着读的字节）。 */
+  std::array<std::uint8_t, CD_REPLY_SIZE> cdReply_{};
+  unsigned cdReplyPosition_{CD_REPLY_SIZE};
+  /** 最近一个命令字节、还要收的参数字节数。 */
+  std::uint8_t cdCommand_{0};
+  unsigned cdParametersLeft_{0};
   std::vector<std::uint8_t> programRam_;
   std::vector<std::uint8_t> gameRam_;
   std::vector<std::uint8_t> saveRam_;
@@ -405,8 +495,7 @@ class BungBoard final : public contracts::hardware::EventListener {
   bool haveDisk_{false};
   std::uint8_t diskType_{0};
   bool externalLatch_{true};
-  /** 启动画面的字符页特例：状态与自动切换的标志。 */
-  bool logoActive_{false};
+  /** 图形屏幕已装入自己的字符页表：背景与精灵共用图案表时改按那张表取页。 */
   bool autoBank_{false};
   /** 最近一次背景取指里名称表字节的地址。 */
   std::uint16_t lastNametableAddress_{0x2000};
@@ -422,6 +511,30 @@ class BungBoard final : public contracts::hardware::EventListener {
   bool counterDown_{false};
   contracts::hardware::EventId counterEvent_{contracts::hardware::NO_EVENT};
 
+  // 行计数器（$4182 位 1-0 为 1）：按可见行数，8 位计数回零时发 IRQ，保持到程序写 $41A3 为 0
+  std::uint8_t lineCounter_{0};
+  int lastIrqScanline_{-2};
+  bool lineIrqPending_{false};
+  contracts::hardware::EventId lineEvent_{contracts::hardware::NO_EVENT};
+
+  // 鼠标的行中断（$418F 位 3）：有位移或按键变化时置位，程序写 $41B6 应答
+  bool mouseLineIrq_{false};
+  std::uint8_t lastMouseButtons_{0};
+
+  // KW 的语音录放器：0 空闲、1 放音、2 录音；时钟每半个位周期翻转一次
+  hardware::VoiceMixer voiceMixer_;
+  std::uint8_t voiceMode_{0};
+  bool voiceClock_{false};
+  std::uint8_t voiceInBit_{0};
+  std::uint8_t voiceOutBit_{0};
+  double voiceBitTicks_{0};
+  double voiceNextEdge_{0};
+  double voiceNextDecay_{0};
+  std::int32_t voiceLevel_{0};
+  std::int32_t voiceLowPass1_{0};
+  std::int32_t voiceLowPass2_{0};
+  std::int32_t voiceDcLevel_{0};
+  std::int16_t voiceLastOutput_{0};
   contracts::hardware::EventId frameEvent_{contracts::hardware::NO_EVENT};
   contracts::hardware::MasterTime nextFrameTime_{0};
 };

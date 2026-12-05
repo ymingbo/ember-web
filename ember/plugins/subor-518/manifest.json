@@ -1,0 +1,42 @@
+{
+  "id": "subor-518",
+  "name": "小霸王 V13 学习卡",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "小霸王 V13.0 学习卡（mapper 518 的板子，头里写 mapper 168）：$5000 选程序页，$5200 位 2 为 1 时按 32K 分页，位 0 选镜像，位 1 为 1 时背景取自哪张图案表跟随名称表所在的页；$5300 是语音芯片。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 168, "crc32Prg": "5F693117" }
+  ],
+  "hardware": {
+    "timing": { "region": "dendy" },
+    "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "extended" } }, { "id": "mouse", "device": "mouse-subor24" }],
+    "bus": [
+      { "id": "speech", "device": "speech-lpc", "range": "$5300-$53FF", "options": { "variant": "subor" }, "map": [{ "address": "$0000", "mask": "$0000", "read": "status", "write": "data" }] }
+    ]
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr-ram", "kind": "ram", "size": 8192 },
+    { "id": "prg-ram", "kind": "ram", "size": 8192 }
+  ],
+  "windows": [
+    { "id": "prg-8000-16k", "bus": "cpu", "range": "$8000-$BFFF", "storage": "prg", "size": 16384, "initial": 0, "access": "r" },
+    { "id": "prg-c000-16k", "bus": "cpu", "range": "$C000-$FFFF", "storage": "prg", "size": 16384, "initial": 0, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr-ram", "size": 8192, "initial": 0, "access": "rw" },
+    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$5000-$52FF", "write": true }
+  ],
+  "state": [
+    { "name": "prgReg", "bits": 8, "description": "$5000：程序页号" },
+    { "name": "mode", "bits": 8, "description": "$5200：位 2 选 32K 分页，位 1 选背景图案表跟随名称表，位 0 选镜像" },
+    { "name": "mirrorH", "bits": 1, "description": "当前名称表镜像是否为水平" }
+  ],
+  "circuits": [
+    { "id": "pattern", "type": "nametable-pattern" }
+  ],
+  "nametable": "header"
+}

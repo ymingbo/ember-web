@@ -51,5 +51,9 @@ inline constexpr std::string_view ERROR_RECORDER_LIMIT = "hardware.recorderLimit
 inline constexpr std::string_view ERROR_NO_RECORDER = "hardware.noRecorder";
 /** 代码与数据标记已经在记录。 */
 inline constexpr std::string_view ERROR_CDL_ACTIVE = "hardware.cdlActive";
+/** 设备类型不在设备目录里。 */
+inline constexpr std::string_view ERROR_DEVICE_UNKNOWN = "hardware.deviceUnknown";
+/** 设备需要软驱，主机没有提供。 */
+inline constexpr std::string_view ERROR_FLOPPY_UNAVAILABLE = "hardware.floppyUnavailable";
 
-}  // namespace ember::contracts::hardware
+}  /* namespace ember::contracts::hardware */

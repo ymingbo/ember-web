@@ -1,0 +1,88 @@
+{
+  "id": "fk23-c",
+  "name": "FK23C",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "publisher": "Ember",
+  "description": "FK23C（mapper 176）：$5010-$5013 的外部寄存器与 $A001 的使能位选程序与图案的外层页、模式，$8000-$FFFF 是 MMC3 式的寄存器（含扩展模式）与按 PPU 地址线 A12 上升沿计数的扫描线 IRQ；子映射器 4 的学习卡在 $4800-$5FFF 里地址位 11 为 1 的地址上带语音芯片。",
+  "host": ["fc"],
+  "match": [
+    { "mapper": 176 },
+    { "mapper": 176, "variant": 4, "crc32Prg": "AD82BBEA", "profile": "speech" }
+  ],
+  "profiles": {
+    "speech": {
+      "timing": { "region": "dendy" },
+      "ports": [{ "id": "keyboard", "device": "keyboard-subor" }],
+      "bus": [
+        { "id": "speech", "device": "speech-lpc", "range": "$4800-$4FFF", "options": { "variant": "yuxing" }, "map": [{ "address": "$0000", "mask": "$0000", "read": "ready", "write": "pe" }] }
+      ]
+    }
+  },
+  "storage": [
+    { "id": "prg", "kind": "rom", "from": "file.prg" },
+    { "id": "chr", "kind": "rom", "from": "file.chr", "fallback": { "kind": "ram", "size": { "header": "chrRam", "default": 262144 } } },
+    { "id": "prg-ram", "kind": "ram", "size": 32768 },
+    { "id": "chr-ram", "kind": "ram", "size": { "header": "chrRam", "default": 0 } }
+  ],
+  "windows": [
+    { "id": "prg-8000", "bus": "cpu", "range": "$8000-$9FFF", "storage": "prg", "size": 8192, "initial": 0, "access": "r" },
+    { "id": "prg-a000", "bus": "cpu", "range": "$A000-$BFFF", "storage": "prg", "size": 8192, "initial": 1, "access": "r" },
+    { "id": "prg-c000", "bus": "cpu", "range": "$C000-$DFFF", "storage": "prg", "size": 8192, "initial": -2, "access": "r" },
+    { "id": "prg-e000", "bus": "cpu", "range": "$E000-$FFFF", "storage": "prg", "size": 8192, "initial": -1, "access": "r" },
+    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$03FF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-0400", "bus": "ppu", "range": "$0400-$07FF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-0800", "bus": "ppu", "range": "$0800-$0BFF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-0c00", "bus": "ppu", "range": "$0C00-$0FFF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-1000", "bus": "ppu", "range": "$1000-$13FF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-1400", "bus": "ppu", "range": "$1400-$17FF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-1800", "bus": "ppu", "range": "$1800-$1BFF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "chr-1c00", "bus": "ppu", "range": "$1C00-$1FFF", "storage": ["chr", "chr-ram"], "size": 1024, "initial": 0, "access": "rw" },
+    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+  ],
+  "registers": [
+    { "bus": "cpu", "range": "$5000-$5FFF", "read": true, "write": true },
+    { "bus": "cpu", "range": "$8000-$FFFF", "write": true }
+  ],
+  "state": [
+    { "name": "speech", "bits": 1, "description": "清单声明了语音芯片（上电时查一次）" },
+    { "name": "prgMode", "bits": 3, "description": "程序页的分页模式（$5000 位 2-0）" },
+    { "name": "outerChrSize", "bits": 1, "description": "图案外层页的大小（$5000 位 4）" },
+    { "name": "selectChrRam", "bits": 1, "description": "图案用 RAM（$5000 位 5）" },
+    { "name": "mmc3ChrMode", "bits": 1, "description": "图案按 MMC3 式分页（$5000 位 6 为 0）" },
+    { "name": "cnromMode", "bits": 1, "description": "图案按 CNROM 式分页（$5003 位 2 或 6）" },
+    { "name": "prgBase", "bits": 10, "description": "程序外层页的基址" },
+    { "name": "chrBase", "bits": 8, "description": "图案外层页的基址（$5002）" },
+    { "name": "extended", "bits": 1, "description": "扩展 MMC3 模式（$5003 位 1）" },
+    { "name": "wramBank", "bits": 2, "description": "$6000-$7FFF 的工作 RAM 页（$A001 位 1-0）" },
+    { "name": "allowSingle", "bits": 1, "description": "允许单屏镜像（$A001 位 3）" },
+    { "name": "chrRamFirst", "bits": 1, "description": "前 8 个 1K 图案页读图案 RAM（$A001 位 2，位 5 也为 1 时）" },
+    { "name": "fk23Regs", "bits": 1, "description": "$5000 的外部寄存器是否有效（$A001 位 6）" },
+    { "name": "wramConfig", "bits": 1, "description": "工作 RAM 分页设置有效（$A001 位 5）" },
+    { "name": "wramEnabled", "bits": 1, "description": "工作 RAM 是否映射" },
+    { "name": "wramProtect", "bits": 1, "description": "工作 RAM 写保护" },
+    { "name": "invertPrg", "bits": 1, "description": "程序页的 A14 反转（$8000 位 6）" },
+    { "name": "invertChr", "bits": 1, "description": "图案页的 A12 反转（$8000 位 7）" },
+    { "name": "curReg", "bits": 4, "description": "$8000 选中的寄存器" },
+    { "name": "mirroring", "bits": 2, "description": "镜像寄存器（$A000）" },
+    { "name": "cnromChr", "bits": 2, "description": "CNROM 模式的图案页" },
+    { "name": "latch", "bits": 8, "description": "最近一次写 $8000-$FFFF 的值" },
+    { "name": "irqLatch", "bits": 8, "description": "IRQ 的重载值" },
+    { "name": "irqCounter", "bits": 8, "description": "IRQ 计数器" },
+    { "name": "irqReload", "bits": 1, "description": "下一次计数时重载" },
+    { "name": "irqEnabled", "bits": 1, "description": "IRQ 允许" },
+    { "name": "r0", "bits": 8, "description": "MMC3 寄存器 0" },
+    { "name": "r1", "bits": 8, "description": "MMC3 寄存器 1" },
+    { "name": "r2", "bits": 8, "description": "MMC3 寄存器 2" },
+    { "name": "r3", "bits": 8, "description": "MMC3 寄存器 3" },
+    { "name": "r4", "bits": 8, "description": "MMC3 寄存器 4" },
+    { "name": "r5", "bits": 8, "description": "MMC3 寄存器 5" },
+    { "name": "r6", "bits": 8, "description": "MMC3 寄存器 6" },
+    { "name": "r7", "bits": 8, "description": "MMC3 寄存器 7" },
+    { "name": "r8", "bits": 8, "description": "扩展模式的寄存器 8" },
+    { "name": "r9", "bits": 8, "description": "扩展模式的寄存器 9" },
+    { "name": "r10", "bits": 8, "description": "扩展模式的寄存器 10" },
+    { "name": "r11", "bits": 8, "description": "扩展模式的寄存器 11" }
+  ],
+  "nametable": "header"
+}

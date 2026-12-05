@@ -169,6 +169,12 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
   /** 接上视频生成器，$C019 的垂直消隐位从它取；必须活到本对象销毁。 */
   void setVideo(const logic::hardware::VideoApple2& video) { video_ = &video; }
 
+  /**
+   * 拨动开关拨到彩色（true）或单色（false）：开关与 $C0B0 的位 4 都允许彩色时才显示彩色；
+   * 开关是硬件，复位不改变它。
+   */
+  void setColorSwitch(bool on) { colorSwitch_ = on; }
+
   /** 接入 Z80 协处理卡（槽 1）：写 $C100-$C1FF 翻转活动 CPU；不接时这些写忽略。 */
   void setZ80Card(Z80Card* card) { z80Card_ = card; }
 
@@ -237,6 +243,8 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
 
   /** 磁带输出线当前的电平。 */
   bool tapeOutput_{false};
+  /** 彩色/单色拨动开关的位置（硬件开关，复位不改变）。 */
+  bool colorSwitch_{true};
   /** 手柄按键：按键 0 到 2，以及四个模拟手柄的值（0 到 255）。 */
   bool button0_{false};
   bool button1_{false};
