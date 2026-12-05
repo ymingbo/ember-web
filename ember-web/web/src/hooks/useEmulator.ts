@@ -188,17 +188,36 @@ export function useEmulator() {
       hasTape,
     }));
 
-    // 初始化软驱状态数组
+    /* 软驱状态：**必须问核心**，不能凭空造空盘。
+       核心的机器对象里才有真实的 inserted / modified / motor / writeProtected，
+       旧实现每次都写成 inserted:false、name:'',
+       于是「换 ROM 后盘还在、但名字没了」—— 界面和核心对不上。
+
+       注意：换 ROM 时核心**不会**丢掉盘片（machine 重建，软驱里的镜像跟着机器走），
+       用户明确要求「盘没弹出就一直保留，切 ROM 不影响软盘状态」，
+       所以这里只从核心读真实值，绝不主动清空。
+
+       名字与大小只在前端留着（核心不存名字），按下标从旧状态带过来；
+       大小拿不到时问核心的 lastImageSize（floppyGetImage 会写它），
+       避免页面刷新后 size 变成 0。 */
+    const previous = floppyStatesRef.current;
     const drives: FloppyDriveState[] = [];
     for (let i = 0; i < driveCount; i++) {
+      const prev = previous[i];
+      const inserted = instance.floppyInserted(i);
+      let size = prev?.size ?? 0;
+      if (inserted && !size) {
+        const addr = instance.floppyGetImage(i);
+        if (addr) size = instance.lastImageSize;
+      }
       drives.push({
         index: i,
-        inserted: false,
-        modified: false,
-        name: '',
-        motor: false,
-        writeProtected: false,
-        size: 0,
+        inserted,
+        modified: instance.floppyModified(i),
+        name: prev?.name ?? '',
+        motor: instance.floppyMotorRunning(i),
+        writeProtected: instance.floppyWriteProtected(i),
+        size,
       });
     }
     floppyStatesRef.current = drives;
@@ -308,12 +327,6 @@ export function useEmulator() {
         const tmp = audioBufferRef.current;
         if (tmp) {
           const got = instance.getAudioSamples(addr, tmp.length);
-          /* 自检读数：确认灌入路径真的在跑、每帧拿到多少采样 */
-          (window as unknown as { __audioDiag?: Record<string, number> }).__audioDiag = {
-            got,
-            holds: ring.holds,
-            space: ring.space,
-          };
           if (got > 0) {
             const heapF32 = Module.HEAPF32;
             const floatOffset = addr / 4;

@@ -221,14 +221,19 @@ void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
   if (step->left) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_LEFT);
   if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_RIGHT);
 
-  /* 【Web 移植补丁】两条路按界面送来的内容分流：
-     · 未捕获 Pointer Lock 时，Web 端给的是画面绝对坐标（mouse.x / mouse.y），
-       dx/dy 留 0 —— 这时交给 setPointer，由 MouseYuxing 自己算向目标逼近的位移，
-       快速甩动不会因单帧位移超限丢步；
-     · 已捕获（Pointer Lock 生效）时，Web 端给的是真实位移 dx/dy，
-       走上游原本的 move()，语义与桌面版一致。
-     判据用「这一轮有没有位移」而不是「坐标是否为 0」—— 坐标 0 是画面的合法位置。 */
-  if (mouse.kind == hw::MouseKind::Move && step->dx == 0 && step->dy == 0) {
+  /* 【Web 移植补丁】两条路按界面送来的「有没有绝对坐标」分流：
+     · 未捕获 Pointer Lock 时，Web 端送画面绝对坐标（mouse.x / mouse.y，0..255）
+       外加自己算出来的 dx/dy —— 这时交给 setPointer，由 MouseYuxing 自己算
+       向目标逼近的位移，快速甩动不会因单帧位移超限丢步；
+     · 已捕获（Pointer Lock 生效）时，Web 端送 x=-1、y=-1 表示「本轮没有绝对坐标」，
+       只给真实位移 dx/dy —— 走上游原本的 move()，语义与桌面版一致。
+
+     判据必须用「绝对坐标是否存在」，不能用「本步位移是否为 0」：
+     MouseMotion::take() 会把界面送来的小数位移攒到够 1 个单位才吐出，
+     吐出时 dx/dy 基本都不为 0，用它当判据等于两条路只走位移那一条，
+     结果就是未捕获状态下画面里的鼠标一动不动。
+     另外 x=-1 是前端约定的哨兵值，画面坐标 0 是合法位置，不能用 x==0 判。 */
+  if (mouse.kind == hw::MouseKind::Move && mouse.x >= 0 && mouse.y >= 0) {
     mouse_.setPointer(static_cast<int>(std::lround(mouse.x)), static_cast<int>(std::lround(mouse.y)), buttons);
     return;
   }

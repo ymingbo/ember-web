@@ -104,7 +104,7 @@ const RELEASE_VERSION: string = '1.1.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '2.70.1';
+export const WORK_VERSION: string = '3.1.0';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。

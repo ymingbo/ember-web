@@ -125,9 +125,12 @@ void MouseYuxing::loadPacket() {
      如果 old 每帧都被刷新，两次装包之间积累的位移只剩最后一帧那一点 ——
      指针永远差一段，表现就是"有追的动作但追不到位置"。
 
-     纯位移模式（pointerActive_ 为假）下，pointerOld_ 与 pointerX_ 同步推进，
-     这段计算退化成 0，不影响上游原有行为 —— 位移仍取 syncFrame 锁存的 frameX_/frameY_。 */
-  if (pointerActive_) {
+     纯位移模式（pointerActive_ 为假）下，位移取 syncFrame 已累好的 pointerX_ 与
+    pointerOld_ 之差，pointerOld_ 同样按包推进 —— 与绝对值模式共用同一套
+    「当前 - 上次装包」结算，两条路的位移都来自 pointerX_，
+    不能只在绝对值模式里算，否则捕获态下 frameX_/frameY_ 永远是 0，
+    ROM 收到的位移一直是零，表现就是「捕获后点击有效但指针不动」。 */
+  {
     int dx = pointerX_ - pointerOldX_;
     int dy = pointerY_ - pointerOldY_;
     /* 7 位编码装不下大位移：每包最多报 MAX_STEP，剩下的留着下一包继续。 */
