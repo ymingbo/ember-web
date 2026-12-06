@@ -100,7 +100,7 @@ std::optional<std::uint8_t> Disk2::access(unsigned registerNumber, bool isWrite,
       } else if (spinning()) {
         // 检测写保护：锁存器饱和为全 1（写保护）或全 0，并清零移位寄存器与锁存保持；
         // 盘片没转时锁存器保持现状不动。
-        readLatch_ = drive_->inserted() && drive_->writeProtected() ? 0xFFU : 0x00U;
+        readLatch_ = drive_->inserted() && writeProtected() ? 0xFFU : 0x00U;
         readShift_ = 0;
         latchDelay_ = 0;
       }
@@ -186,6 +186,8 @@ bool Disk2::spinning() const { return motorOn_ && selected_ == 0 && drive_ != nu
 
 bool Disk2::hasDisk() const { return drive_ != nullptr && drive_->inserted() && format_.has_value(); }
 
+bool Disk2::writeProtected() const { return drive_->writeProtected() || (format_.has_value() && format_->locked); }
+
 bool Disk2::bitModel() const { return format_.has_value() && (format_->layout == disk2::Layout::woz || format_->bitRead); }
 
 unsigned Disk2::ringIndex() const { return format_.has_value() && format_->layout == disk2::Layout::woz ? halfTrack_ : track(); }
@@ -214,7 +216,7 @@ std::vector<std::uint8_t>& Disk2::trackBits(unsigned index) {
     makeNoise();
     return ring;
   }
-  const std::span<const std::uint8_t> image(drive_->image());
+  const std::span<const std::uint8_t> image = std::span<const std::uint8_t>(drive_->image()).subspan(format_->dataOffset);
   switch (format_->layout) {
     case disk2::Layout::sector:
       if (index < format_->trackCount) {
@@ -249,7 +251,7 @@ std::vector<std::uint8_t>& Disk2::trackBits(unsigned index) {
 std::vector<std::uint8_t>& Disk2::trackNibbles(unsigned index) {
   std::vector<std::uint8_t>& ring = nibbleRings_[std::min<unsigned>(index, static_cast<unsigned>(nibbleRings_.size() - 1))];
   if (!ring.empty()) return ring;
-  const std::span<const std::uint8_t> image(drive_->image());
+  const std::span<const std::uint8_t> image = std::span<const std::uint8_t>(drive_->image()).subspan(format_->dataOffset);
   if (format_->layout == disk2::Layout::nibble) {
     // .nib 镜像里存的就是整半字节，直接用，不展开成位也不截断。
     if (index < format_->trackCount) {
@@ -301,7 +303,7 @@ void Disk2::nibbleDataAccess() {
   }
   if (q7_) {
     // 写模式：把锁存器写到读头下的半字节，下标加一；写保护的盘不改。
-    if (drive_->writeProtected()) return;
+    if (writeProtected()) return;
     nibbles[nibblePos_] = latch_;
     if (!sessionDirty_) {
       sessionDirty_ = true;
@@ -343,7 +345,7 @@ void Disk2::advance() {
   }
   // 写模式下移位器自由逐位移出，与 Q6 无关：Q6H 只是并行装入新字节，不停止移位。
   // 装入态也照常移出（真机写磁头不停），否则每个字节装入窗口里的位被丢掉，写出的半字节缺尾、磁道读不回。
-  const bool writable = q7_ && hasDisk() && !drive_->writeProtected();
+  const bool writable = q7_ && hasDisk() && !writeProtected();
   for (; cursor_ < target; ++cursor_) {
     const auto position = static_cast<std::size_t>(cursor_ % ringBits);
     if (q7_) {
@@ -407,7 +409,7 @@ void Disk2::finishWrite() {
       const std::vector<std::uint8_t>& bits = nibbleModel ? nibbleBits : ring;
       for (const disk2::DecodedSector& sector : disk2::decodeTrack(*format_, bits)) {
         if (sector.track != sessionTrack_) continue;
-        const std::size_t base = (static_cast<std::size_t>(sessionTrack_) * format_->sectorsPerTrack + sector.logical) * disk2::SECTOR_SIZE;
+        const std::size_t base = format_->dataOffset + (static_cast<std::size_t>(sessionTrack_) * format_->sectorsPerTrack + sector.logical) * disk2::SECTOR_SIZE;
         for (std::size_t index = 0; index < disk2::SECTOR_SIZE; ++index) {
           if (drive_->readByte(base + index) != sector.data[index]) drive_->writeByte(base + index, sector.data[index]);
         }
@@ -419,7 +421,7 @@ void Disk2::finishWrite() {
       if (nibbleModel) {
         // .nib 的半字节序列就是磁道在镜像里的内容，整道写回。
         const std::vector<std::uint8_t>& nibbles = nibbleRings_[sessionTrack_];
-        const std::size_t base = static_cast<std::size_t>(sessionTrack_) * format_->trackBytes();
+        const std::size_t base = format_->dataOffset + static_cast<std::size_t>(sessionTrack_) * format_->trackBytes();
         for (std::size_t index = 0; index < nibbles.size(); ++index) {
           if (drive_->readByte(base + index) != nibbles[index]) drive_->writeByte(base + index, nibbles[index]);
         }
@@ -436,7 +438,7 @@ void Disk2::finishWrite() {
       nibbles.resize(std::max(nibbles.size(), disk2::NIBBLE_TRACK_BYTES > rest.size() ? disk2::NIBBLE_TRACK_BYTES - rest.size() : std::size_t{0}), 0xFF);
       nibbles.insert(nibbles.end(), rest.begin(), rest.end());
       nibbles.resize(disk2::NIBBLE_TRACK_BYTES, 0xFF);
-      const std::size_t base = static_cast<std::size_t>(sessionTrack_) * disk2::NIBBLE_TRACK_BYTES;
+      const std::size_t base = format_->dataOffset + static_cast<std::size_t>(sessionTrack_) * disk2::NIBBLE_TRACK_BYTES;
       for (std::size_t index = 0; index < nibbles.size(); ++index) {
         if (drive_->readByte(base + index) != nibbles[index]) drive_->writeByte(base + index, nibbles[index]);
       }

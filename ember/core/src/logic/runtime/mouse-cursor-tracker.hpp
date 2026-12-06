@@ -47,34 +47,44 @@ class MouseCursorTracker {
   void onFrame(std::span<const std::uint8_t> oam);
 
   /**
-   * 用户释放了鼠标（界面发来 Leave）：忘掉“连续几段移动都没有精灵跟着走”的记录，
-   * 下次捕获重新判断（程序可能已经从 DOS 换成带光标的程序）。
+   * 用户释放了鼠标（界面发来 Leave）：忘掉“连续几段移动都没有精灵跟着走”的记录和已认出的光标，
+   * 下次捕获重新判断（程序可能已经换了画面，光标换成别的精灵，或从 DOS 换成带光标的程序）。
    */
-  void onLeave() { failedBursts_ = 0; }
+  void onLeave() {
+    failedBursts_ = 0;
+    confirmed_ = false;
+    tracked_ = -1;
+    misses_ = 0;
+    visible_ = false;
+  }
 
   /** 已确认机器现在没有跟着鼠标走的光标：认出的光标这一帧不可见，或连续几段移动都找不到光标。 */
   [[nodiscard]] bool cursorLost() const { return (confirmed_ && !visible_) || failedBursts_ >= MAX_FAILED_BURSTS; }
 
   /** 用户停下后等多少帧再判断：机器收鼠标包、程序更新精灵都有延迟。 */
   static constexpr unsigned SETTLE_FRAMES = 10;
-  /** 一段移动的位移在任一轴上至少这么大才拿来判断。 */
-  static constexpr double MIN_MOTION = 6.0;
+  /**
+   * 一段移动的位移在任一轴上至少这么大才拿来判断；
+   * 有的机器对慢速移动的响应很弱，太小的位移精灵可能一点没动。
+   */
+  static constexpr double MIN_MOTION = 24.0;
   /** 精灵位移与鼠标位移允许的误差：固定部分，再加位移的百分之五；在这个误差里算“完全一致”。 */
   static constexpr double MATCH_TOLERANCE = 2.0;
   /** 位移不到这么大的轴不比比例，只要求没有走过头。 */
   static constexpr double MIN_AXIS_MOTION = 4.0;
   /**
    * 光标走的路与鼠标位移之比的范围：程序繁忙时机器会丢鼠标包，光标走得比位移少；
-   * 有的程序会把位移放大。在这个范围里且同向就算跟着鼠标走。
+   * 有的机器对慢速移动按很小的比例走（奔力鼠标卡慢移时约 0.08）；有的程序会把位移放大。
+   * 在这个范围里且同向就算跟着鼠标走。
    */
-  static constexpr double MIN_RATIO = 0.2;
+  static constexpr double MIN_RATIO = 0.04;
   static constexpr double MAX_RATIO = 4.0;
   /** 与位移相符的精灵多于这个数，当作整屏滚动而不是光标。 */
   static constexpr unsigned MAX_MATCHES = 8;
   /** 连续几段移动里光标精灵都对不上，就放弃它。 */
   static constexpr unsigned MAX_MISSES = 2;
   /** 还没认出光标时，连续这么多段移动都找不到跟着走的精灵，就确认没有光标。 */
-  static constexpr unsigned MAX_FAILED_BURSTS = 2;
+  static constexpr unsigned MAX_FAILED_BURSTS = 3;
 
  private:
   using Oam = std::array<std::uint8_t, MOUSE_CURSOR_OAM_SIZE>;

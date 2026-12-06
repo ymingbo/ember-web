@@ -82,12 +82,12 @@ void MousePs2::clearMovement() {
   releasedY_ = 0;
 }
 
-/** 新到的位移成为新的放出窗口，上一个窗口里还没放出的部分先并入累积。 */
+/** 新到的位移与上一个窗口里还没放出的部分合并，一起从现在起重新按时间放出，一帧里到达多个位移不会一下子全变成大块。 */
 void MousePs2::addMovement(int dx, int dy, std::uint64_t now) {
   if (dx == 0 && dy == 0) return;
-  accumulated_.add(windowX_ - releasedX_, windowY_ - releasedY_);
-  windowX_ = dx;
-  windowY_ = dy;
+  releaseMovement(now);
+  windowX_ = windowX_ - releasedX_ + dx;
+  windowY_ = windowY_ - releasedY_ + dy;
   releasedX_ = 0;
   releasedY_ = 0;
   windowStart_ = now;

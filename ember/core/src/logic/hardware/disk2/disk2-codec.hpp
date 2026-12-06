@@ -21,8 +21,8 @@
  *       磁盘上的扇区号是物理扇区号；
  *       已有三种格式族：金字塔 PEC-9588 的磁盘操作系统（每道 14 个扇区、40 道，
  *       对应表是 ROM 里 $BEB8 的交错表）、
- *       苹果 DOS 3.3 与 ProDOS 的磁盘（每道 16 个扇区、35 或 40 道，.dsk 按 DOS 顺序、
- *       .po 按 ProDOS 顺序排扇区，两种顺序由镜像内容认出）、
+ *       苹果 DOS 3.3 与 ProDOS 的磁盘（每道 16 个扇区、35 到 40 道，.dsk 按 DOS 顺序、
+ *       .po 按 ProDOS 顺序排扇区，两种顺序由镜像内容认出，镜像文件可以带 MacBinary 头或 2IMG 头）、
  *       苹果 DOS 3.2 的磁盘（每道 13 个扇区、35 道，镜像按物理扇区号排列，5 加 3 编码）；
  *       另有两种按磁道存放位序列的镜像：.nib 是 35 或 40 个磁道，每道 6656 个半字节（每个半字节
  *       8 位，同步字节只有 FF，没有多出来的 0 位；金字塔只认 40 个磁道的），
@@ -99,6 +99,10 @@ struct Format {
    * 金字塔学习机的 RWTS 靠锁存保持逐位读，要用位级模型（true）。.woz 不论此标志都用位级。
    */
   bool bitRead{false};
+  /** 盘片数据在镜像文件里的起始偏移（MacBinary 头、2IMG 头之后），以下的偏移都从这里算起。 */
+  std::size_t dataOffset{0};
+  /** 盘片被头里的标志锁定：按写保护处理。 */
+  bool locked{false};
 
   /** 一个磁道在镜像里的字节数。 */
   [[nodiscard]] constexpr std::size_t trackBytes() const { return sectorsPerTrack * SECTOR_SIZE; }
@@ -136,12 +140,18 @@ using FormatChooser = std::optional<Format> (*)(std::span<const std::uint8_t> im
 [[nodiscard]] std::optional<Format> pyramidFormatOf(std::span<const std::uint8_t> image);
 
 /**
- * 苹果：大小是 143360（35 道）或 163840（40 道）字节，再按内容认出扇区顺序：
- * 第 17 道第 0 扇区（DOS 顺序下的偏移 $11000）是 DOS 3.x 的卷目录表就是 DOS 顺序；
- * 块 2（偏移 $400）是 ProDOS 的卷目录头就是 ProDOS 顺序；两者都不是时按 DOS 顺序；
+ * 苹果：先认 .woz（开头是 WOZ1 或 WOZ2 且是 5.25 英寸盘）；
+ * 再去掉 MacBinary 头与 2IMG 头，剩下的盘片数据：
  * 大小是 116480 字节（35 道、每道 13 个扇区）的是 DOS 3.2 的盘；
  * 大小是 232960（35 道）或 266240（40 道）字节的是 .nib；
- * 开头是 WOZ1 或 WOZ2 且是 5.25 英寸盘的是 .woz。
+ * 大小是 35 到 40 个整磁道（4096 的整数倍）或 35 道的变体大小
+ * （143105 到 143364、143403、143488 字节）的是按扇区存放的盘，扇区顺序：
+ * 2IMG 头声明了就照它；否则看第 17 道：DOS 3.3 的目录扇区依次链接或
+ * ProDOS 的卷目录块依次相连，在哪种顺序下成立就是哪种；
+ * 都不成立时，卷目录表是 DOS 3.x 的按 DOS 顺序，块 2 是 ProDOS 卷目录头的按 ProDOS 顺序，
+ * 都不是时按 DOS 顺序；
+ * 2IMG 头里的卷号与锁定标志记进格式的 volume 与 locked，数据的起始位置记进 dataOffset；
+ * 大小不合格返回空。
  */
 [[nodiscard]] std::optional<Format> appleFormatOf(std::span<const std::uint8_t> image);
 

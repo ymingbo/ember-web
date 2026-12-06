@@ -153,7 +153,7 @@ std::unique_ptr<ProDosFileSystem> ProDosFileSystem::open(std::vector<std::uint8_
 }
 
 ProDosFileSystem::ProDosFileSystem(std::vector<std::uint8_t>& image, const AppleIdentity& identity, bool writable)
-    : image_(image), identity_(identity), writable_(writable), linear_(appleToLinear(image, identity.fileOrder, AppleOrder::ProDos, identity.tracks)) {
+    : image_(image), identity_(identity), writable_(writable), linear_(appleToLinear(image, identity.fileOrder, AppleOrder::ProDos, identity.tracks, APPLE_SECTORS, identity.dataOffset)) {
   totalBlocks_ = static_cast<std::uint32_t>(std::min<std::size_t>(readLe16(linear_.data() + KEY_BLOCK * BLOCK_SIZE + 0x29), linear_.size() / BLOCK_SIZE));
   traits_.formatId = "prodos";
   traits_.formatName = "ProDOS";
@@ -340,7 +340,7 @@ void ProDosFileSystem::requireWritable() const {
   if (!writable_) fail(api::ERROR_READ_ONLY, "这个镜像是只读的");
 }
 
-void ProDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::ProDos, identity_.tracks); }
+void ProDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::ProDos, identity_.tracks, APPLE_SECTORS, identity_.dataOffset); }
 
 api::FileSystemSpace ProDosFileSystem::space() {
   std::uint64_t freeBlocks = 0;

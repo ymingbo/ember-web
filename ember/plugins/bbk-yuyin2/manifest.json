@@ -9,6 +9,7 @@
   "match": [
     { "mapper": 171, "variant": 2, "crc32Prg": "0C17E09F", "profile": "bbk" },
     { "mapper": 171, "variant": 2, "crc32Prg": "C96BE89F", "profile": "bbk" },
+    { "mapper": 171, "variant": 2, "crc32Prg": "CC5B6FA4", "profile": "bbk" },
     { "mapper": 171, "variant": 2 }
   ],
   "hardware": {

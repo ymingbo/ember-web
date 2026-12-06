@@ -15,6 +15,8 @@
 #include <iterator>
 #include <string_view>
 
+#include "shared/disk/apple-image-container.hpp"
+
 namespace ember::logic::hardware::disk2 {
 
 namespace {
@@ -35,9 +37,6 @@ constexpr std::size_t GROUP53_COUNT = 51;
 /** 地址场之后最多隔多少个半字节必须出现数据场的起始标记。 */
 constexpr std::size_t DATA_SEARCH_LIMIT = 100;
 
-/** 苹果镜像的大小：35 道与 40 道，每道 16 个扇区。 */
-constexpr std::size_t APPLE_SIZE_35 = 35 * 16 * SECTOR_SIZE;
-constexpr std::size_t APPLE_SIZE_40 = 40 * 16 * SECTOR_SIZE;
 /** DOS 3.x 卷目录表在 DOS 顺序镜像里的偏移（第 17 道第 0 扇区）及其中的字段偏移。 */
 constexpr std::size_t DOS_VTOC_OFFSET = 17 * 16 * SECTOR_SIZE;
 constexpr std::size_t VTOC_CATALOG_TRACK = 0x01;
@@ -228,30 +227,53 @@ std::optional<Format> pyramidFormatOf(std::span<const std::uint8_t> image) {
   return std::nullopt;
 }
 
-std::optional<Format> appleFormatOf(std::span<const std::uint8_t> image) {
-  if (parseWoz(image).has_value()) return Format{TRACK_COUNT, 0, {}, 254, 0, 0, 0, 0, Layout::woz};
-  if (image.size() == appleDos32Format().imageSize()) return appleDos32Format();
+std::optional<Format> appleFormatOf(std::span<const std::uint8_t> file) {
+  if (parseWoz(file).has_value()) return Format{TRACK_COUNT, 0, {}, 254, 0, 0, 0, 0, Layout::woz};
+  // 去掉 MacBinary 头与 2IMG 头，后面的判断都只看盘片数据；头里的卷号与锁定标志记进格式
+  const shared::AppleContainer box = shared::parseAppleContainer(file);
+  const std::span<const std::uint8_t> image = file.subspan(box.dataOffset, box.dataSize);
+  const auto placed = [&box](Format format) {
+    format.volume = box.volume;
+    format.dataOffset = box.dataOffset;
+    format.locked = box.locked;
+    return format;
+  };
+  if (image.size() == appleDos32Format().imageSize()) return placed(appleDos32Format());
   // .nib 按第一个磁道的地址场认出是 13 还是 16 扇区盘。13 扇区盘一个磁道的内容展开后约 53000 位，
   // 比 16 扇区的一圈（51200 位）长，截到 51200 会切掉末尾的扇区；给足一圈的位数，多出的补成同步字节。
   if (image.size() == 35 * NIBBLE_TRACK_BYTES) {
     const bool thirteen = nibbleTrackIs13Sector(image.first(NIBBLE_TRACK_BYTES));
-    return nibbleFormat(35, thirteen ? 58000 : appleDosFormat(35).trackBits);
+    return placed(nibbleFormat(35, thirteen ? 58000 : appleDosFormat(35).trackBits));
   }
-  if (image.size() == 40 * NIBBLE_TRACK_BYTES) return nibbleFormat(40, appleDosFormat(40).trackBits);
-  unsigned trackCount = 0;
-  if (image.size() == APPLE_SIZE_35) trackCount = 35;
-  else if (image.size() == APPLE_SIZE_40) trackCount = 40;
-  else return std::nullopt;
+  if (image.size() == 40 * NIBBLE_TRACK_BYTES) return placed(nibbleFormat(40, appleDosFormat(40).trackBits));
+  const unsigned trackCount = shared::appleSectorTrackCount(image.size());
+  if (trackCount == 0) return std::nullopt;
 
+  // 2IMG 头声明了扇区顺序就照它办
+  if (box.declared == shared::AppleDeclaredFormat::DosOrder) return placed(appleDosFormat(trackCount));
+  if (box.declared == shared::AppleDeclaredFormat::ProDosOrder) return placed(appleProdosFormat(trackCount));
+
+  // 按第 17 道的目录链接认顺序：DOS 3.3 的盘存成 ProDOS 顺序（.po）时，
+  // 卷目录表在两种顺序下位置相同，只看卷目录表会把它当成 DOS 顺序，后面的扇区就读错了
+  switch (shared::detectAppleSectorOrder(image)) {
+    case shared::AppleSectorOrder::Dos:
+      return placed(appleDosFormat(trackCount));
+    case shared::AppleSectorOrder::ProDos:
+      return placed(appleProdosFormat(trackCount));
+    case shared::AppleSectorOrder::Unknown:
+      break;
+  }
+
+  // 目录链接认不出（目录被改过、盘还没格式化）时：
   // DOS 3.x：卷目录表里目录起始磁道是 17，每个扇区 122 对磁道扇区、磁道数与每道扇区数与镜像一致。
   const bool dosOrder = image[DOS_VTOC_OFFSET + VTOC_CATALOG_TRACK] == 17 && image[DOS_VTOC_OFFSET + VTOC_PAIRS_PER_SECTOR] == 122 && image[DOS_VTOC_OFFSET + VTOC_TRACKS] == trackCount &&
                         image[DOS_VTOC_OFFSET + VTOC_SECTORS] == 16;
-  if (dosOrder) return appleDosFormat(trackCount);
+  if (dosOrder) return placed(appleDosFormat(trackCount));
 
   // ProDOS：块 2 是卷目录头：前后块号为 0，存储类型（高半字节）是 $F。
   const bool prodosOrder = image[PRODOS_VOLUME_HEADER_OFFSET] == 0 && image[PRODOS_VOLUME_HEADER_OFFSET + 1] == 0 && (image[PRODOS_VOLUME_HEADER_OFFSET + 4] & 0xF0U) == 0xF0U;
-  if (prodosOrder) return appleProdosFormat(trackCount);
-  return appleDosFormat(trackCount);
+  if (prodosOrder) return placed(appleProdosFormat(trackCount));
+  return placed(appleDosFormat(trackCount));
 }
 
 std::vector<std::uint8_t> encodeTrack(const Format& format, unsigned track, std::span<const std::uint8_t> sectors) {

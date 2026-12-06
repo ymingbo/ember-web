@@ -23,6 +23,7 @@
 #include "logic/filemanager/pascal-file-system.hpp"
 #include "logic/filemanager/prodos-file-system.hpp"
 #include "logic/filemanager/pyramid-file-system.hpp"
+#include "shared/disk/apple-image-container.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::logic::filemanager {
@@ -137,11 +138,20 @@ std::vector<std::uint8_t> createFatBlank(const FatBlankParameters& parameters) {
 
 IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view extension, const api::FloppyBitstreamCodec* codec) {
   IdentifiedImage result;
-  if (extension == "nib" || extension == "woz") {
+  // 2IMG 头声明装的是 .nib 的文件，与带 MacBinary 头的 .nib 一样，去掉头后按 .nib 处理
+  const shared::AppleContainer box = shared::parseAppleContainer(image);
+  const bool nibble = extension == "nib" || box.declared == shared::AppleDeclaredFormat::Nibble;
+  if (nibble || extension == "woz") {
+    const std::string_view bitExtension = nibble ? "nib" : "woz";
+    std::vector<std::uint8_t> stripped;
+    if (nibble && (box.dataOffset != 0 || box.dataSize != image.size())) {
+      stripped.assign(image.begin() + static_cast<std::ptrdiff_t>(box.dataOffset), image.begin() + static_cast<std::ptrdiff_t>(box.dataOffset + box.dataSize));
+    }
+    const std::vector<std::uint8_t>& bitstream = stripped.empty() ? image : stripped;
     if (codec != nullptr) {
       // 先认金字塔的盘：它的扇区号都小于 16、卷目录表也像 DOS 3.3，按苹果格式解会误认成空目录的苹果盘
-      if (codec->isPyramidDisk(image, extension)) {
-        if (std::optional<std::vector<std::uint8_t>> decoded = codec->decodePyramid(image, extension)) {
+      if (codec->isPyramidDisk(bitstream, bitExtension)) {
+        if (std::optional<std::vector<std::uint8_t>> decoded = codec->decodePyramid(bitstream, bitExtension)) {
           auto owner = std::make_unique<OwningFileSystem>(std::move(*decoded));
           if (std::unique_ptr<PyramidFileSystem> inner = PyramidFileSystem::open(owner->bytes())) {
             result.formatId = inner->traits().formatId;
@@ -155,7 +165,7 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
         result.formatName = "金字塔 DOS（认不出目录）";
         return result;
       }
-      if (std::optional<std::vector<std::uint8_t>> decoded = codec->decode(image, extension)) {
+      if (std::optional<std::vector<std::uint8_t>> decoded = codec->decode(bitstream, bitExtension)) {
         const AppleIdentity identity = identifyApple(*decoded, "dsk");
         if (identity.kind != AppleKind::None) {
           auto owner = std::make_unique<OwningFileSystem>(std::move(*decoded));
@@ -168,7 +178,7 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
         }
       }
     }
-    describeUnopenable(image, result);
+    describeUnopenable(bitstream, result);
     return result;
   }
   const AppleIdentity apple = identifyApple(image, extension);

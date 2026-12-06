@@ -115,6 +115,8 @@ class Disk2 final : public contracts::hardware::EventListener {
   [[nodiscard]] bool spinning() const;
   /** 放着认得出格式的盘片（否则读头读到杂波）。 */
   [[nodiscard]] bool hasDisk() const;
+  /** 盘片按写保护处理：驱动器上贴了写保护，或镜像文件头里的锁定标志。 */
+  [[nodiscard]] bool writeProtected() const;
   /** 是否用位级模型（.woz 与 bitRead 的金字塔盘）；其余盘用半字节索引模型。 */
   [[nodiscard]] bool bitModel() const;
   /** .woz 磁道上一圈的位（按需编出）；磁道表里没有数据的位置是杂波。 */

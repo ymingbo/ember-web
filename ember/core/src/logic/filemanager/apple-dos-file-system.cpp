@@ -54,7 +54,7 @@ AppleDosFileSystem::AppleDosFileSystem(std::vector<std::uint8_t>& image, const A
       identity_(identity),
       sectors_(identity.kind == AppleKind::Dos32 ? APPLE_SECTORS_13 : APPLE_SECTORS),
       writable_(writable && identity.kind != AppleKind::Dos32),
-      linear_(appleToLinear(image, identity.fileOrder, AppleOrder::Dos, identity.tracks, sectors_)) {
+      linear_(appleToLinear(image, identity.fileOrder, AppleOrder::Dos, identity.tracks, sectors_, identity.dataOffset)) {
   traits_.formatId = identity.kind == AppleKind::Dos32 ? "appledos32" : "appledos33";
   traits_.formatName = identity.kind == AppleKind::Dos32 ? "Apple DOS 3.2" : "Apple DOS 3.3";
   traits_.writable = writable_;
@@ -170,7 +170,7 @@ void AppleDosFileSystem::requireWritable() const {
   if (!writable_) fail(api::ERROR_READ_ONLY, "这个镜像是只读的");
 }
 
-void AppleDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::Dos, identity_.tracks, sectors_); }
+void AppleDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::Dos, identity_.tracks, sectors_, identity_.dataOffset); }
 
 api::FileSystemSpace AppleDosFileSystem::space() {
   // DOS 3.2 的空闲位图布局与 DOS 3.3 不同，不解析它：把已占用的扇区数出来（引导道 0 到 2、

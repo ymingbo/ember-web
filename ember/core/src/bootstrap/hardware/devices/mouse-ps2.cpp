@@ -41,7 +41,10 @@ std::uint8_t mouseButtons(const MouseStep& step) {
 class MousePs2Device final : public hw::PortDevice {
  public:
   MousePs2Device(const hw::HardwareDevice& spec, const hw::DeviceEnvironment& environment)
-      : scheduler_(environment.scheduler), cpuClock_(environment.cpuClock), mouse_(option<bool>(spec, "xFirst", false)) {}
+      : scheduler_(environment.scheduler),
+        cpuClock_(environment.cpuClock),
+        mouse_(option<bool>(spec, "xFirst", false)),
+        speed_(static_cast<double>(option<std::int64_t>(spec, "speedPercent", 100)) / 100.0) {}
 
   void reset(bool power) override {
     static_cast<void>(power);
@@ -72,7 +75,10 @@ class MousePs2Device final : public hw::PortDevice {
 
   bool mouse(const hw::MouseInput& input) override {
     noteConnection(input, connected_);
-    const std::optional<MouseStep> step = motion_.take(input);
+    hw::MouseInput scaled = input;
+    scaled.dx *= speed_;
+    scaled.dy *= speed_;
+    const std::optional<MouseStep> step = motion_.take(scaled);
     if (!step) return false;
     mouse_.move(step->dx, step->dy, mouseButtons(*step), cycles());
     return true;
@@ -90,6 +96,8 @@ class MousePs2Device final : public hw::PortDevice {
   hw::Scheduler& scheduler_;
   hw::ClockDomain cpuClock_;
   logic::hardware::MousePs2 mouse_;
+  /** 界面位移换成鼠标计数时的倍数：有的卡对计数只走一部分，靠它补上。 */
+  double speed_;
   /** 界面的鼠标事件到整数位移的换算。 */
   MouseMotion motion_;
   /** 界面是否正捕获着鼠标。 */
@@ -98,10 +106,14 @@ class MousePs2Device final : public hw::PortDevice {
 
 }  /* namespace */
 
-/** 核对选项名与类型。 */
+/** 核对选项名与类型，speedPercent 只能是 10 到 1000。 */
 std::string checkMousePs2(const hw::HardwareDevice& spec) {
-  if (const std::string problem = checkOptionNames(spec, {"xFirst"}); !problem.empty()) return problem;
-  return checkOptionType<bool>(spec, "xFirst", "布尔值");
+  if (const std::string problem = checkOptionNames(spec, {"xFirst", "speedPercent"}); !problem.empty()) return problem;
+  if (const std::string problem = checkOptionType<bool>(spec, "xFirst", "布尔值"); !problem.empty()) return problem;
+  if (const std::string problem = checkOptionType<std::int64_t>(spec, "speedPercent", "整数"); !problem.empty()) return problem;
+  const std::int64_t speed = option<std::int64_t>(spec, "speedPercent", 100);
+  if (speed < 10 || speed > 1000) return "选项 speedPercent 只能是 10 到 1000";
+  return {};
 }
 
 /** 创建 PS/2 鼠标设备。 */

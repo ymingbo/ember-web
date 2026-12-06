@@ -295,6 +295,8 @@ void SimulationRuntime::publishSnapshot() {
   snapshot.maxSpeed = maxSpeed_;
   mouse_ = mouseAvailable();
   snapshot.mouse = mouse_;
+  keyboard_ = machine_ != nullptr && machine_->keyboardIsMachineInput();
+  snapshot.keyboard = keyboard_;
   snapshot.colorSwitch = machine_ != nullptr && machine_->hasColorSwitch();
   snapshot.colorSwitchOn = colorSwitch_;
   padOccupancies_ = machine_ != nullptr ? machine_->padOccupancies() : std::vector<hw::PadOccupancy>{};
@@ -307,9 +309,10 @@ void SimulationRuntime::publishSnapshot() {
 
 void SimulationRuntime::refreshInputDevices() {
   const bool mouseBefore = mouse_;
+  const bool keyboardBefore = keyboard_;
   const std::vector<hw::PadOccupancy> occupanciesBefore = padOccupancies_;
   publishSnapshot();
-  if (mouse_ != mouseBefore || padOccupancies_ != occupanciesBefore) publishState("inputChanged");
+  if (mouse_ != mouseBefore || keyboard_ != keyboardBefore || padOccupancies_ != occupanciesBefore) publishState("inputChanged");
 }
 
 bool SimulationRuntime::mouseAvailable() const {
@@ -624,8 +627,9 @@ void SimulationRuntime::setFamilyKeyboard(bool connected) {
     familyKeyboard_ = connected;
     if (machine_ == nullptr) return;
     machine_->connectFamilyKeyboard(connected);
-    /* 键盘归属变了：钩子里按着的键要松开。 */
+    /* 键盘归属变了：钩子里按着的键要松开，状态里的键盘归属也要刷新。 */
     if (inputHook_ != nullptr) inputHook_->machineChanged();
+    refreshInputDevices();
   });
 }
 

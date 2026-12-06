@@ -5,81 +5,457 @@
   "apiVersion": 1,
   "publisher": "Ember",
   "description": "合集卡（mapper 241）：$8000-$FFFF 写入值整个作为 32K 的 PRG bank 号（超过 bank 数取模）；CHR 固定 8K。",
-  "host": ["fc"],
+  "host": [
+    "fc"
+  ],
   "match": [
-    { "mapper": 241 },
-    { "mapper": 241, "crc32Prg": "24DC1303", "profile": "reduced-ps2" },
-    { "mapper": 241, "crc32Prg": "2A330088", "profile": "full" },
-    { "mapper": 241, "crc32Prg": "2B74253D", "profile": "reduced-lpc" },
-    { "mapper": 241, "crc32Prg": "33A93F6E", "profile": "kingwon-lpc" },
-    { "mapper": 241, "crc32Prg": "34D9C9F2", "profile": "reduced-ser24-inv" },
-    { "mapper": 241, "crc32Prg": "45A9F4E5", "profile": "full" },
-    { "mapper": 241, "crc32Prg": "488482C0", "profile": "reduced-ps2" },
-    { "mapper": 241, "crc32Prg": "5C422ED2", "profile": "altend" },
-    { "mapper": 241, "crc32Prg": "5CE9864D", "profile": "altend-ps2-x" },
-    { "mapper": 241, "crc32Prg": "5DD45CFA", "profile": "reduced-ps2" },
-    { "mapper": 241, "crc32Prg": "5F2FA921", "profile": "altend" },
-    { "mapper": 241, "crc32Prg": "6058DB1C", "profile": "reduced-ser24" },
-    { "mapper": 241, "crc32Prg": "6A21D8F8", "profile": "full" },
-    { "mapper": 241, "crc32Prg": "6AA52ED1", "profile": "reduced-ps2" },
-    { "mapper": 241, "crc32Prg": "6B03AC00", "profile": "altend" },
-    { "mapper": 241, "crc32Prg": "6DAD612B", "profile": "reduced-ps2-x" },
-    { "mapper": 241, "crc32Prg": "8B23F1AA", "profile": "reduced-ps2" },
-    { "mapper": 241, "crc32Prg": "900D9E00", "profile": "ext" },
-    { "mapper": 241, "crc32Prg": "903EADB8", "profile": "reduced-lpc" },
-    { "mapper": 241, "crc32Prg": "935CE367", "profile": "reduced-ser24" },
-    { "mapper": 241, "crc32Prg": "9D91BF0F", "profile": "family-long" },
-    { "mapper": 241, "crc32Prg": "BACB4CDE", "profile": "reduced-ps2" },
-    { "mapper": 241, "crc32Prg": "CC330906", "profile": "reduced" },
-    { "mapper": 241, "crc32Prg": "D5D6EAC4", "profile": "reduced-lpc" },
-    { "mapper": 241, "crc32Prg": "E406218A", "profile": "reduced" },
-    { "mapper": 241, "crc32Prg": "E475D89A", "profile": "ext" },
-    { "mapper": 241, "crc32Prg": "E90A6AEB", "profile": "reduced" }
+    {
+      "mapper": 241
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "24DC1303",
+      "profile": "reduced-ps2"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "2A330088",
+      "profile": "full"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "2B74253D",
+      "profile": "reduced-lpc"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "33A93F6E",
+      "profile": "kingwon-lpc"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "34D9C9F2",
+      "profile": "reduced-ser24-inv"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "45A9F4E5",
+      "profile": "full"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "488482C0",
+      "profile": "reduced-ps2"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "5C422ED2",
+      "profile": "altend"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "5CE9864D",
+      "profile": "altend-ps2-x"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "5DD45CFA",
+      "profile": "reduced-ps2"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "5F2FA921",
+      "profile": "altend"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "6058DB1C",
+      "profile": "reduced-ser24"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "6A21D8F8",
+      "profile": "full"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "6AA52ED1",
+      "profile": "reduced-ps2"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "6B03AC00",
+      "profile": "altend"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "6DAD612B",
+      "profile": "reduced-ps2-x"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "8B23F1AA",
+      "profile": "reduced-ps2"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "900D9E00",
+      "profile": "ext"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "903EADB8",
+      "profile": "reduced-lpc"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "935CE367",
+      "profile": "reduced-ser24"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "9D91BF0F",
+      "profile": "family-long"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "BACB4CDE",
+      "profile": "reduced-ps2"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "CC330906",
+      "profile": "reduced"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "E406218A",
+      "profile": "reduced"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "E475D89A",
+      "profile": "ext"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "E90A6AEB",
+      "profile": "reduced"
+    },
+    {
+      "mapper": 241,
+      "crc32Prg": "D5D6EAC4",
+      "profile": "reduced-lpc"
+    }
   ],
   "profiles": {
-    "full": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor" }] },
-    "reduced": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }] },
+    "full": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor"
+        }
+      ]
+    },
+    "reduced": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced"
+          }
+        }
+      ]
+    },
     "reduced-lpc": {
-      "timing": { "region": "dendy" },
-      "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }],
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced"
+          }
+        }
+      ],
       "bus": [
-        { "id": "speech", "device": "speech-lpc", "range": "$5000-$5FFF", "options": { "variant": "yuxing" }, "map": [{ "address": "$0000", "mask": "$0000", "read": "ready", "write": "pe" }] }
+        {
+          "id": "speech",
+          "device": "speech-lpc",
+          "range": "$5000-$5FFF",
+          "options": {
+            "variant": "yuxing"
+          },
+          "map": [
+            {
+              "address": "$0000",
+              "mask": "$0000",
+              "read": "ready",
+              "write": "pe"
+            }
+          ]
+        }
       ]
     },
-    "reduced-ps2": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }, { "id": "mouse", "device": "mouse-ps2" }] },
-    "reduced-ps2-x": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }, { "id": "mouse", "device": "mouse-ps2", "options": { "xFirst": true } }] },
-    "reduced-ser24": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }, { "id": "mouse", "device": "mouse-subor24" }] },
-    "reduced-ser24-inv": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced" } }, { "id": "mouse", "device": "mouse-subor24", "options": { "invertCounts": true } }] },
-    "altend": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced", "altAtEnd": true } }] },
+    "reduced-ps2": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced"
+          }
+        },
+        {
+          "id": "mouse",
+          "device": "mouse-ps2"
+        }
+      ]
+    },
+    "reduced-ps2-x": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced"
+          }
+        },
+        {
+          "id": "mouse",
+          "device": "mouse-ps2",
+          "options": {
+            "xFirst": true
+          }
+        }
+      ]
+    },
+    "reduced-ser24": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced"
+          }
+        },
+        {
+          "id": "mouse",
+          "device": "mouse-subor24"
+        }
+      ]
+    },
+    "reduced-ser24-inv": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced"
+          }
+        },
+        {
+          "id": "mouse",
+          "device": "mouse-subor24",
+          "options": {
+            "invertCounts": true
+          }
+        }
+      ]
+    },
+    "altend": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced",
+            "altAtEnd": true
+          }
+        }
+      ]
+    },
     "altend-ps2-x": {
-      "timing": { "region": "dendy" },
-      "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "reduced", "altAtEnd": true } }, { "id": "mouse", "device": "mouse-ps2", "options": { "xFirst": true } }]
-    },
-    "ext": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor", "options": { "layout": "extended" } }] },
-    "kingwon-lpc": {
-      "timing": { "region": "dendy" },
-      "ports": [{ "id": "keyboard", "device": "keyboard-pyramid", "options": { "protocol": "kingwon" } }],
-      "bus": [
-        { "id": "speech", "device": "speech-lpc", "range": "$5000-$5FFF", "options": { "variant": "yuxing" }, "map": [{ "address": "$0000", "mask": "$0000", "read": "ready", "write": "pe" }] }
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "reduced",
+            "altAtEnd": true
+          }
+        },
+        {
+          "id": "mouse",
+          "device": "mouse-ps2",
+          "options": {
+            "xFirst": true
+          }
+        }
       ]
     },
-    "family-long": { "timing": { "region": "dendy", "frameLines": 313 }, "ports": [{ "id": "keyboard", "device": "keyboard-fc" }] }
+    "ext": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-subor",
+          "options": {
+            "layout": "extended"
+          }
+        }
+      ]
+    },
+    "kingwon-lpc": {
+      "timing": {
+        "region": "dendy"
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-pyramid",
+          "options": {
+            "protocol": "kingwon"
+          }
+        }
+      ],
+      "bus": [
+        {
+          "id": "speech",
+          "device": "speech-lpc",
+          "range": "$5000-$5FFF",
+          "options": {
+            "variant": "yuxing"
+          },
+          "map": [
+            {
+              "address": "$0000",
+              "mask": "$0000",
+              "read": "ready",
+              "write": "pe"
+            }
+          ]
+        }
+      ]
+    },
+    "family-long": {
+      "timing": {
+        "region": "dendy",
+        "frameLines": 313
+      },
+      "ports": [
+        {
+          "id": "keyboard",
+          "device": "keyboard-fc"
+        }
+      ]
+    }
   },
   "storage": [
-    { "id": "prg", "kind": "rom", "from": "file.prg" },
-    { "id": "chr", "kind": "rom", "from": "file.chr", "fallback": { "kind": "ram", "size": { "header": "chrRam", "default": 8192 } } },
-    { "id": "prg-ram", "kind": "ram", "size": { "header": "prgAny", "default": 8192 } }
+    {
+      "id": "prg",
+      "kind": "rom",
+      "from": "file.prg"
+    },
+    {
+      "id": "chr",
+      "kind": "rom",
+      "from": "file.chr",
+      "fallback": {
+        "kind": "ram",
+        "size": {
+          "header": "chrRam",
+          "default": 8192
+        }
+      }
+    },
+    {
+      "id": "prg-ram",
+      "kind": "ram",
+      "size": {
+        "header": "prgAny",
+        "default": 8192
+      }
+    }
   ],
   "windows": [
-    { "id": "prg-8000-32k", "bus": "cpu", "range": "$8000-$FFFF", "storage": "prg", "size": 32768, "initial": 0, "access": "r" },
-    { "id": "chr-0000", "bus": "ppu", "range": "$0000-$1FFF", "storage": "chr", "size": 8192, "initial": 0, "access": "rw" },
-    { "id": "prg-ram", "bus": "cpu", "range": "$6000-$7FFF", "storage": "prg-ram", "size": 8192, "initial": 0, "access": "rw" }
+    {
+      "id": "prg-8000-32k",
+      "bus": "cpu",
+      "range": "$8000-$FFFF",
+      "storage": "prg",
+      "size": 32768,
+      "initial": 0,
+      "access": "r"
+    },
+    {
+      "id": "chr-0000",
+      "bus": "ppu",
+      "range": "$0000-$1FFF",
+      "storage": "chr",
+      "size": 8192,
+      "initial": 0,
+      "access": "rw"
+    },
+    {
+      "id": "prg-ram",
+      "bus": "cpu",
+      "range": "$6000-$7FFF",
+      "storage": "prg-ram",
+      "size": 8192,
+      "initial": 0,
+      "access": "rw"
+    }
   ],
   "registers": [
-    { "bus": "cpu", "range": "$8000-$FFFF", "write": { "state": "prgBank", "bank": [{ "window": "prg-8000-32k" }] } }
+    {
+      "bus": "cpu",
+      "range": "$8000-$FFFF",
+      "write": {
+        "state": "prgBank",
+        "bank": [
+          {
+            "window": "prg-8000-32k"
+          }
+        ]
+      }
+    }
   ],
   "state": [
-    { "name": "prgBank", "bits": 8, "description": "32K 的 PRG bank 号" }
+    {
+      "name": "prgBank",
+      "bits": 8,
+      "description": "32K 的 PRG bank 号"
+    }
   ],
   "nametable": "header"
 }

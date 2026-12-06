@@ -75,7 +75,7 @@ std::unique_ptr<PascalFileSystem> PascalFileSystem::open(std::vector<std::uint8_
 }
 
 PascalFileSystem::PascalFileSystem(std::vector<std::uint8_t>& image, const AppleIdentity& identity)
-    : linear_(appleToLinear(image, identity.fileOrder, AppleOrder::ProDos, identity.tracks)) {
+    : linear_(appleToLinear(image, identity.fileOrder, AppleOrder::ProDos, identity.tracks, APPLE_SECTORS, identity.dataOffset)) {
   totalBlocks_ = static_cast<std::uint32_t>(std::min<std::size_t>(readLe16(linear_.data() + KEY_BLOCK * BLOCK_SIZE + 0x0E), linear_.size() / BLOCK_SIZE));
   traits_.formatId = "pascal";
   traits_.formatName = "Apple Pascal";

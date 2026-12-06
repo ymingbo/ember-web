@@ -13,6 +13,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace ember::shared {
@@ -25,5 +26,18 @@ inline constexpr std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK> APPLE_DOS_ORD
 
 /** ProDOS 顺序：逻辑扇区号到物理扇区号。 */
 inline constexpr std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK> APPLE_PRODOS_ORDER = {0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15};
+
+/** 逆表：物理扇区号到逻辑扇区号。 */
+[[nodiscard]] constexpr std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK> invertAppleOrder(const std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK>& table) {
+  std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK> result{};
+  for (std::size_t logical = 0; logical < table.size(); ++logical) result[table[logical]] = static_cast<std::uint8_t>(logical);
+  return result;
+}
+
+/** DOS 3.3 顺序的逆表：物理扇区号到逻辑扇区号。 */
+inline constexpr std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK> APPLE_DOS_INVERSE = invertAppleOrder(APPLE_DOS_ORDER);
+
+/** ProDOS 顺序的逆表：物理扇区号到逻辑扇区号。 */
+inline constexpr std::array<std::uint8_t, APPLE_SECTORS_PER_TRACK> APPLE_PRODOS_INVERSE = invertAppleOrder(APPLE_PRODOS_ORDER);
 
 }  // namespace ember::shared

@@ -232,6 +232,8 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   contracts::runtime::MachineRomSource machineRomSource_;
   /** 最近一次发布的快照里机器是否带鼠标，用来发现运行中的变化（如学习机进入 FC 兼容模式）。 */
   bool mouse_{false};
+  /** 最近一次发布的快照里键盘是否属于机器，用来发现变化（接入 Family BASIC 键盘等）。 */
+  bool keyboard_{false};
   /** 最近一次发布的快照里被设备占用的手柄口，用来发现变化（换打印机型号、鼠标接通与断开）。 */
   std::vector<contracts::hardware::PadOccupancy> padOccupancies_;
   bool running_{false};
