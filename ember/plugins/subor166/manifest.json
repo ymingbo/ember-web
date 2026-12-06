@@ -10,6 +10,11 @@
     { "mapper": 166 },
     { "mapper": 167 }
   ],
+  "hardware": {
+    "ports": [
+      { "id": "keyboard", "device": "keyboard-subor", "options": { "keys": "subor" } }
+    ]
+  },
   "storage": [
     { "id": "prg", "kind": "rom", "from": "file.prg" },
     { "id": "chr", "kind": "rom", "from": "file.chr", "fallback": { "kind": "ram", "size": { "header": "chrRam", "default": 8192 } } },
