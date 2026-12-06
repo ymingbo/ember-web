@@ -130,6 +130,10 @@ export function useEmulator() {
     hasMouse: false,
     floppyDriveCount: 0,
     hasPrinter: false,
+    printerModel: 1,
+    printerPaper: 0,
+    printerPageHasContent: false,
+    printerPageSaved: false,
     hasTape: false,
   });
 
@@ -185,6 +189,12 @@ export function useEmulator() {
       hasMouse,
       floppyDriveCount: driveCount,
       hasPrinter,
+      /* 型号与纸张存在核心的 printerOutput 里，换 ROM 后要保持用户的选择，
+         所以这里只读、不重置。pageHasContent 决定「退纸」能不能点。 */
+      printerModel: hasPrinter ? instance.printerGetModel() : s.printerModel,
+      printerPaper: hasPrinter ? instance.printerGetPaper() : s.printerPaper,
+      printerPageHasContent: hasPrinter ? instance.printerPageHasContent() : false,
+      printerPageSaved: hasPrinter ? instance.printerPageSaved() : false,
       hasTape,
     }));
 
@@ -387,6 +397,17 @@ export function useEmulator() {
       if (pages !== lastPrinterPagesRef.current) {
         lastPrinterPagesRef.current = pages;
         setPrinterPages(Number(pages));
+      }
+      /* 当前页状态也每帧同步：「退纸」按钮的可用态、撕纸位置提示都跟着它，
+         只在换 ROM 时读一次会让界面停在旧状态。变化时才写 state，避免每帧重渲染。 */
+      if (instance.hasPrinter()) {
+        const hasContent = instance.printerPageHasContent();
+        const saved = instance.printerPageSaved();
+        setState((s) => (
+          s.printerPageHasContent === hasContent && s.printerPageSaved === saved
+            ? s
+            : { ...s, printerPageHasContent: hasContent, printerPageSaved: saved }
+        ));
       }
 
       // 检查磁带播放状态
@@ -763,6 +784,37 @@ export function useEmulator() {
     };
   }, []);
 
+  /* 退纸：把纸上全部内容输出（含越过撕纸孔落在下一张上的部分），
+     之后从新一张纸的页首打印。核心内部会递增页数，所以退完立刻把页数同步过来，
+     不要等下一帧 —— 用户可能马上就点「查看最后一页」。
+     退完 lastPage_ 一定是刚输出的那一张，视图里的 previewed_ 也被清掉。 */
+  const printerFlushPage = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance || !instance.hasPrinter()) return;
+    instance.printerFlushPage();
+    const pages = Number(instance.printerPagesOutput());
+    lastPrinterPagesRef.current = pages;
+    setPrinterPages(pages);
+    setState((s) => ({ ...s, printerPageHasContent: false, printerPageSaved: false }));
+  }, []);
+
+  /* 打印机型号：0 不接、1 九针、2 二十四针。
+     选「不接」时核心的 attached() 变 false，ROM 会读到没纸 —— 这是真实行为，不是 bug。 */
+  const printerSetModel = useCallback((model: number) => {
+    const instance = instanceRef.current;
+    if (!instance || !instance.hasPrinter()) return;
+    instance.printerSetModel(model);
+    setState((s) => ({ ...s, printerModel: model }));
+  }, []);
+
+  /* 纸张：0 窄行、1 宽行。核心在开始一张新纸时读取，所以改纸型要等下一张纸生效。 */
+  const printerSetPaper = useCallback((paper: number) => {
+    const instance = instanceRef.current;
+    if (!instance || !instance.hasPrinter()) return;
+    instance.printerSetPaper(paper);
+    setState((s) => ({ ...s, printerPaper: paper }));
+  }, []);
+
   // ------------------------------------------------------------------
   // 磁带机
   // ------------------------------------------------------------------
@@ -973,6 +1025,9 @@ export function useEmulator() {
     // 打印机
     printerPages,
     getPrinterLastPage,
+    printerFlushPage,
+    printerSetModel,
+    printerSetPaper,
     // 磁带机
     tapeLoaded,
     tapePlaying,

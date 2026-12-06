@@ -181,6 +181,20 @@ export interface EmberWasmInstance {
   readonly lastPageW: number;
   readonly lastPageH: number;
   readonly lastPageSize: number;
+  /** 当前页上是否已经有点 */
+  printerPageHasContent(): boolean;
+  /** 当前页有内容且都已输出（纸停在撕纸位置，之后没有新内容） */
+  printerPageSaved(): boolean;
+  /** 退纸：输出纸上全部内容，之后从新一张纸的页首打印；没有内容时无效果 */
+  printerFlushPage(): void;
+  /** 打印机型号：0 不接、1 九针、2 二十四针 */
+  printerGetModel(): number;
+  /** 设置打印机型号（选 0 时 ROM 会读到没纸） */
+  printerSetModel(model: number): void;
+  /** 纸张：0 窄行（80 列）、1 宽行（136 列，只有二十四针机认） */
+  printerGetPaper(): number;
+  /** 设置纸张（打印机在开始一张新纸时读取） */
+  printerSetPaper(paper: number): void;
 
   // ====================================================================
   // 磁带机
@@ -248,6 +262,14 @@ export interface EmulatorState {
   floppyDriveCount: number;
   /** 是否有打印机 */
   hasPrinter: boolean;
+  /** 打印机型号：0 不接、1 九针、2 二十四针 */
+  printerModel: number;
+  /** 纸张：0 窄行（80 列）、1 宽行（136 列，只有二十四针机认） */
+  printerPaper: number;
+  /** 当前页上是否已经有点（决定「退纸」按钮能不能点） */
+  printerPageHasContent: boolean;
+  /** 当前页有内容且都已输出，纸停在撕纸位置 */
+  printerPageSaved: boolean;
   /** 是否有磁带机 */
   hasTape: boolean;
 }

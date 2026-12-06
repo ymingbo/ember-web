@@ -14,7 +14,13 @@ function write(ctx, bus, addr, value) {
   const sub = value >> 7;
   let bank = (value & 0x7F) << 1;
   const mode = addr & 0x03;
-  ctx.window('chr-0000').setAccess(mode === 0 || mode === 3 ? 'r' : 'rw');
+  /* 这里不要加 chr-0000 的 setAccess 写保护。
+     参考实现（VirtuaNESex `Mapper015::Write()`）只切 PRG bank 与镜像，
+     从不改动 CHR 的访问权限；清单里 chr-0000 已声明 access:"rw"。
+     加了写保护会在 mode 0/3 时把 CHR RAM 锁成只读 ——
+     纯 CHR RAM 的卡（CHR 单元数 0）每次切 bank 后 STA $2007 全被丢弃，
+     CHR 保持全 0，表现为「画面全黑、声音和键盘都正常」。
+     小霸王 V20 的 mapper 15 版本就是栽在这里。 */
   const set = (slot, page) => ctx.window(PRG[slot]).setBank(page);
   switch (mode) {
     case 0:

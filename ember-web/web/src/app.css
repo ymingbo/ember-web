@@ -1243,6 +1243,51 @@ input[type='range'] {
   font-size: 11px;
 }
 
+/* 打印机型号/纸张的两个下拉：和 .periph-row 同高、占满剩余宽度。
+   这里不能靠 Tailwind，本项目大量工具类不生效，布局属性必须写实。 */
+.periph-row-label {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+
+.periph-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.periph-select:disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+/* 撕纸位置提示：弱化的说明文字，不抢按钮的注意力 */
+.periph-note {
+  padding: 3px 7px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--bg-inset);
+  border-radius: 4px;
+}
+
+/* 面板里的次要动作按钮（退纸）。项目里只定义了 btn-primary，
+   其余 btn-* 类不存在，所以这里显式写一套中性蓝，与主色区分但不抢眼。 */
+.periph-actions .btn-blue {
+  color: var(--accent-soft);
+  background: rgba(31, 111, 235, 0.16);
+  border: 1px solid rgba(88, 166, 255, 0.4);
+}
+
+.periph-actions .btn-blue:hover:not(:disabled) {
+  background: rgba(31, 111, 235, 0.28);
+  border-color: var(--accent-strong);
+}
+
 /* ------------------------------------------------------------------ 底部 */
 
 .bottombar {

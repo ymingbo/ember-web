@@ -21,6 +21,17 @@ interface PeripheralPanelProps {
   hasPrinter: boolean;
   printerPages: number;
   onGetPrinterPage: () => PrinterPageInfo | null;
+  /** 打印机型号：0 不接、1 九针、2 二十四针 */
+  printerModel: number;
+  /** 纸张：0 窄行、1 宽行 */
+  printerPaper: number;
+  /** 当前页上是否已经有点（决定「退纸」能不能点） */
+  printerPageHasContent: boolean;
+  /** 当前页已输出、纸停在撕纸位置 */
+  printerPageSaved: boolean;
+  onPrinterFlush: () => void;
+  onPrinterSetModel: (model: number) => void;
+  onPrinterSetPaper: (paper: number) => void;
   // 磁带机
   hasTape: boolean;
   tapeLoaded: boolean;
@@ -84,6 +95,13 @@ export function PeripheralPanel({
   hasPrinter,
   printerPages,
   onGetPrinterPage,
+  printerModel,
+  printerPaper,
+  printerPageHasContent,
+  printerPageSaved,
+  onPrinterFlush,
+  onPrinterSetModel,
+  onPrinterSetPaper,
   hasTape,
   tapeLoaded,
   tapePlaying,
@@ -276,6 +294,44 @@ export function PeripheralPanel({
             <span className="periph-label">🖨️ 打印机</span>
             <span className="periph-meta">已输出 {printerPages} 页</span>
           </div>
+
+          {/* 型号：不接 / 九针 / 二十四针。选「不接」时核心的并口上没有打印机，
+              ROM 读状态线会得到「没纸」，这是真机拔掉打印线的行为。 */}
+          <div className="periph-row">
+            <span className="periph-row-label">型号</span>
+            <select
+              className="periph-select"
+              value={printerModel}
+              onChange={(e) => onPrinterSetModel(Number(e.target.value))}
+            >
+              <option value={0}>不接</option>
+              <option value={1}>9 针</option>
+              <option value={2}>24 针</option>
+            </select>
+          </div>
+
+          {/* 纸张：宽行只有二十四针机认（核心是 `twentyFourPin() && paper()==Wide`），
+              九针机选了宽行也按窄行打。所以九针时这个下拉禁用，
+              并显示实际生效的窄行，避免「选了宽行却没变宽」的困惑。 */}
+          <div className="periph-row">
+            <span className="periph-row-label">纸张</span>
+            <select
+              className="periph-select"
+              value={printerModel === 2 ? printerPaper : 0}
+              onChange={(e) => onPrinterSetPaper(Number(e.target.value))}
+              disabled={printerModel !== 2}
+              title={printerModel !== 2 ? '宽行纸只有 24 针打印机认，9 针机按窄行打' : undefined}
+            >
+              <option value={0}>窄行 80 列</option>
+              <option value={1}>宽行 136 列</option>
+            </select>
+          </div>
+
+          {/* 纸停在撕纸位置时提示一句：真机上这时可以撕纸，再打会接着同一张。 */}
+          {printerPageSaved && (
+            <div className="periph-note">纸已停在撕纸位置，继续打印会接在同一张纸上</div>
+          )}
+
           <div className="periph-actions">
             <button
               className={btn('purple')}
@@ -283,6 +339,20 @@ export function PeripheralPanel({
               disabled={printerPages === 0}
             >
               {showPrinterView ? '隐藏打印预览' : '查看最后一页'}
+            </button>
+            {/* 退纸：当前页有内容才可点 —— 没内容时核心的 flushPage 什么都不做，
+                按钮点了没反应会让人以为坏了，所以直接禁用。 */}
+            <button
+              className={btn('blue')}
+              onClick={onPrinterFlush}
+              disabled={!printerPageHasContent}
+              title={
+                printerPageHasContent
+                  ? '输出纸上全部内容，之后从新一张纸的页首打印'
+                  : '当前纸上还没有内容'
+              }
+            >
+              退纸
             </button>
           </div>
           {showPrinterView && printerPages > 0 && (

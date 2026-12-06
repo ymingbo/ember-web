@@ -296,6 +296,42 @@ const uint8_t* ember_printer_get_last_page(EmberEmulator* emu,
                                            unsigned* out_height,
                                            size_t* out_size);
 
+/**
+ * 当前页上是否已经有点。
+ * @return 1 有内容，0 无内容或没有打印机。
+ */
+int ember_printer_page_has_content(EmberEmulator* emu);
+
+/**
+ * 当前页有内容且都已输出（纸停在撕纸位置，之后没有新内容）。
+ * @return 1 是，0 否。
+ */
+int ember_printer_page_saved(EmberEmulator* emu);
+
+/**
+ * 退纸：输出纸上的全部内容（含越过撕纸孔落在下一张上的部分），
+ * 之后从新一张纸的页首打印；没有内容时没有效果。
+ */
+void ember_printer_flush_page(EmberEmulator* emu);
+
+/**
+ * 用户选的打印机型号：0 不接、1 九针、2 二十四针。
+ * 选「不接」时主机的并口上没有打印机，ROM 会读到没纸。
+ */
+int ember_printer_get_model(EmberEmulator* emu);
+
+/** 设置打印机型号（取值同 ember_printer_get_model）。 */
+void ember_printer_set_model(EmberEmulator* emu, int model);
+
+/**
+ * 用户选的纸：0 窄行（80 列）、1 宽行（136 列，只有二十四针机认）。
+ * 打印机在开始一张新纸时读取，所以改纸型要等下一张纸生效。
+ */
+int ember_printer_get_paper(EmberEmulator* emu);
+
+/** 设置纸张（取值同 ember_printer_get_paper）。 */
+void ember_printer_set_paper(EmberEmulator* emu, int paper);
+
 // ============================================================================
 // 磁带机
 // ============================================================================

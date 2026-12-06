@@ -10,6 +10,7 @@
 
 #include "platform/web/ember_web_api.hpp"
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -55,22 +56,31 @@ class WebPrinterOutput final : public ember::contracts::hardware::PrinterOutput 
     return lastPage_.rows.empty() ? nullptr : &lastPage_;
   }
 
-  /* 上游 0.6.0 起 PrinterOutput 增加了两个纯虚函数：用户选的打印机型号与纸张。
-     Web 版没有打印机设置界面（上游那套是给 Windows 外壳的虚拟针式打印机做的），
-     所以固定报「接了 9 针窄行纸」—— 这是 FC 学习机最常见的打印配置，
-     保证核心那边判定为「有打印机」，输出页照常交给上面缓存的 lastPage_。
-     model()/paper() 可能被任意线程调用，这里返回常量，不需要加锁。 */
+  /* 用户选的打印机型号与纸张。核心在模拟线程上读（attached() 用 model() 判断有没有纸），
+     界面在主线程写，所以用原子量，不加锁。
+     默认九针窄行 —— FC 学习机最常见的打印配置，开机即可打印。 */
   [[nodiscard]] ember::contracts::hardware::PrinterModel model() const override {
-    return ember::contracts::hardware::PrinterModel::NinePin;
+    return model_.load(std::memory_order_relaxed);
   }
   [[nodiscard]] ember::contracts::hardware::PrinterPaper paper() const override {
-    return ember::contracts::hardware::PrinterPaper::Narrow;
+    return paper_.load(std::memory_order_relaxed);
+  }
+
+  void setModel(ember::contracts::hardware::PrinterModel model) {
+    model_.store(model, std::memory_order_relaxed);
+  }
+  void setPaper(ember::contracts::hardware::PrinterPaper paper) {
+    paper_.store(paper, std::memory_order_relaxed);
   }
 
  private:
   mutable std::mutex mutex_;
   ember::contracts::hardware::PrintedPage lastPage_;
   uint64_t pagesOutput_{0};
+  std::atomic<ember::contracts::hardware::PrinterModel> model_{
+      ember::contracts::hardware::PrinterModel::NinePin};
+  std::atomic<ember::contracts::hardware::PrinterPaper> paper_{
+      ember::contracts::hardware::PrinterPaper::Narrow};
 };
 
 // ------------------------------------------------------------------
@@ -657,6 +667,50 @@ const uint8_t* ember_printer_get_last_page(EmberEmulator* emu,
   *out_height = page->height;
   *out_size = page->rows.size();
   return page->rows.data();
+}
+
+/* PrinterControl 的三个查询与退纸：都走 machine->printer()，
+   没有打印机的机型返回空指针，统一按「无内容 / 无动作」处理。 */
+int ember_printer_page_has_content(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return 0;
+  auto* control = emu->machine->printer();
+  return control != nullptr && control->pageHasContent() ? 1 : 0;
+}
+
+int ember_printer_page_saved(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return 0;
+  auto* control = emu->machine->printer();
+  return control != nullptr && control->pageSaved() ? 1 : 0;
+}
+
+void ember_printer_flush_page(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return;
+  auto* control = emu->machine->printer();
+  if (control != nullptr) control->flushPage();
+}
+
+/* 型号与纸张存在 WebPrinterOutput 里（核心经 model()/paper() 读），
+   不是存在机型上 —— 机型只持有 PrinterControl，改不了这两个值。 */
+int ember_printer_get_model(EmberEmulator* emu) {
+  if (!emu || !emu->printerOutput) return 0;
+  return static_cast<int>(emu->printerOutput->model());
+}
+
+void ember_printer_set_model(EmberEmulator* emu, int model) {
+  if (!emu || !emu->printerOutput) return;
+  if (model < 0 || model > 2) return;
+  emu->printerOutput->setModel(static_cast<ember::contracts::hardware::PrinterModel>(model));
+}
+
+int ember_printer_get_paper(EmberEmulator* emu) {
+  if (!emu || !emu->printerOutput) return 0;
+  return static_cast<int>(emu->printerOutput->paper());
+}
+
+void ember_printer_set_paper(EmberEmulator* emu, int paper) {
+  if (!emu || !emu->printerOutput) return;
+  if (paper < 0 || paper > 1) return;
+  emu->printerOutput->setPaper(static_cast<ember::contracts::hardware::PrinterPaper>(paper));
 }
 
 // ============================================================================

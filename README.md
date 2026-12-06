@@ -212,7 +212,7 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 
 - `mapper-circuit-catalog.hpp` 从 `bootstrap/machines/common/` 迁到 `bootstrap/hardware/`
 - `StandardCircuitCatalog` 移入 `ember::bootstrap::hardware` 命名空间
-- `PrinterOutput` 新增 `model()` / `paper()` 两个纯虚函数（Web 版固定报 9 针窄行纸）
+- `PrinterOutput` 新增 `model()` / `paper()` 两个纯虚函数（Web 版存成原子量，界面可切换 9 针 / 24 针 / 不接、窄行 / 宽行）
 - `MachineCatalog` 构造第一个参数改成设备目录（`HardwareCatalog`）
 - `PluginRegistryOptions` 新增 `devices` 字段 —— **为空时声明了设备的插件根本无法安装**
 
@@ -667,7 +667,10 @@ for f in *.bin; do mv "$f" "${f%.bin}.rom"; done
 - **鼠标**：支持鼠标的机型自动启用画面捕获，坐标从屏幕映射到 256×240 帧坐标
 - **软驱**：支持 `.img` / `.dsk` / `.fdi` / `.td0` / `.86f` 镜像；可新建 1.44MB 空白盘；
   盘片可单独设写保护（FDC 层拦截，学习机收到「不可写」错误）；写盘后可下载保存镜像
-- **打印机**：捕获打印输出，1 位位图渲染
+- **打印机**：虚拟针式打印机，走 ESC/P 指令。可切换型号（不接 / 9 针 / 24 针）与纸张
+  （窄行 80 列 / 宽行 136 列）；1 位位图渲染预览；支持退纸（输出纸上全部内容，
+  含越过撕纸孔落在下一张上的部分）。空闲超时停在撕纸位置、继续打印接在同一张纸上、
+  空白页不输出、写满一张自动换下一张，均按真机行为实现
 - **磁带机**：支持 WAV / MP3 / OGG / FLAC，自动重采样到 96kHz
 
 ## 致谢

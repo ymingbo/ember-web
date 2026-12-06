@@ -186,6 +186,24 @@ class EmberWasm {
     lastPageSize = s;
     return data ? static_cast<WasmAddress>(reinterpret_cast<uintptr_t>(data)) : 0;
   }
+  /** 当前页上是否已经有点。 */
+  bool printerPageHasContent() const {
+    return emu_ && ember_printer_page_has_content(emu_) != 0;
+  }
+  /** 当前页有内容且都已输出（纸停在撕纸位置，之后没有新内容）。 */
+  bool printerPageSaved() const {
+    return emu_ && ember_printer_page_saved(emu_) != 0;
+  }
+  /** 退纸：输出纸上全部内容，之后从新一张纸的页首打印。 */
+  void printerFlushPage() {
+    if (emu_) ember_printer_flush_page(emu_);
+  }
+  /** 打印机型号：0 不接、1 九针、2 二十四针。 */
+  int printerGetModel() const { return emu_ ? ember_printer_get_model(emu_) : 0; }
+  void printerSetModel(int model) { if (emu_) ember_printer_set_model(emu_, model); }
+  /** 纸张：0 窄行、1 宽行。 */
+  int printerGetPaper() const { return emu_ ? ember_printer_get_paper(emu_) : 0; }
+  void printerSetPaper(int paper) { if (emu_) ember_printer_set_paper(emu_, paper); }
 
   // ====================================================================
   // 磁带机
@@ -265,6 +283,13 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       .function("hasPrinter", &EmberWasm::hasPrinter)
       .function("printerPagesOutput", &EmberWasm::printerPagesOutput)
       .function("printerGetLastPage", &EmberWasm::printerGetLastPage)
+      .function("printerPageHasContent", &EmberWasm::printerPageHasContent)
+      .function("printerPageSaved", &EmberWasm::printerPageSaved)
+      .function("printerFlushPage", &EmberWasm::printerFlushPage)
+      .function("printerGetModel", &EmberWasm::printerGetModel)
+      .function("printerSetModel", &EmberWasm::printerSetModel)
+      .function("printerGetPaper", &EmberWasm::printerGetPaper)
+      .function("printerSetPaper", &EmberWasm::printerSetPaper)
       .property("lastImageSize", &EmberWasm::lastImageSize)
       .property("lastPageW", &EmberWasm::lastPageW)
       .property("lastPageH", &EmberWasm::lastPageH)

@@ -31,6 +31,7 @@
     { "mapper": 241, "crc32Prg": "9D91BF0F", "profile": "family-long" },
     { "mapper": 241, "crc32Prg": "BACB4CDE", "profile": "reduced-ps2" },
     { "mapper": 241, "crc32Prg": "CC330906", "profile": "reduced" },
+    { "mapper": 241, "crc32Prg": "D5D6EAC4", "profile": "reduced-lpc" },
     { "mapper": 241, "crc32Prg": "E406218A", "profile": "reduced" },
     { "mapper": 241, "crc32Prg": "E475D89A", "profile": "ext" },
     { "mapper": 241, "crc32Prg": "E90A6AEB", "profile": "reduced" }

@@ -104,7 +104,7 @@ const RELEASE_VERSION: string = '1.1.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.1.0';
+export const WORK_VERSION: string = '3.3.0';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -253,6 +253,9 @@ export default function App() {
     floppySaveImage,
     printerPages,
     getPrinterLastPage,
+    printerFlushPage,
+    printerSetModel,
+    printerSetPaper,
     tapeLoaded,
     tapePlaying,
     tapeLoad,
@@ -1030,6 +1033,13 @@ export default function App() {
               hasPrinter={state.hasPrinter}
               printerPages={printerPages}
               onGetPrinterPage={getPrinterLastPage}
+              printerModel={state.printerModel}
+              printerPaper={state.printerPaper}
+              printerPageHasContent={state.printerPageHasContent}
+              printerPageSaved={state.printerPageSaved}
+              onPrinterFlush={printerFlushPage}
+              onPrinterSetModel={printerSetModel}
+              onPrinterSetPaper={printerSetPaper}
               hasTape={state.hasTape}
               tapeLoaded={tapeLoaded}
               tapePlaying={tapePlaying}
