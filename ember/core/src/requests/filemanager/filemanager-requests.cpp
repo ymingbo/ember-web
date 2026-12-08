@@ -63,6 +63,9 @@ void addFileManagerRequests(platform::RequestRouter& router, std::shared_ptr<con
   router.add("filemanager", contract::FILEMANAGER_COPY_ITEMS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->copyItems(contract::parseFilemanagerCopyItemsParams(params, "params")));
   });
+  router.add("filemanager", contract::FILEMANAGER_COPY_IN_FILES_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->copyInFiles(contract::parseFilemanagerCopyInFilesParams(params, "params")));
+  });
   router.add("filemanager", contract::FILEMANAGER_MAKE_FOLDER_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->makeFolder(contract::parseFilemanagerMakeFolderParams(params, "params")));
   });

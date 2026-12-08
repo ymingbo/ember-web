@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "contracts/hardware/button-input.hpp"
@@ -22,12 +23,14 @@
 #include "contracts/hardware/input-port-device.hpp"
 #include "contracts/hardware/cpu.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
+#include "contracts/hardware/hardware-error.hpp"
 #include "contracts/hardware/irq-output.hpp"
 #include "contracts/hardware/machine-debugger.hpp"
 #include "contracts/hardware/ppu.hpp"
 #include "contracts/hardware/printer-output.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "contracts/hardware/cartridge-host.hpp"
+#include "shared/errors/core-error.hpp"
 
 namespace ember::contracts::hardware {
 
@@ -160,6 +163,24 @@ class Machine : public CartridgeHost {
    *         hardware.floppyUnavailable：设备要软驱，主机没有。
    */
   virtual void applyCartridgeHardware(const CartridgeHardware& hardware) { static_cast<void>(hardware); }
+
+  /**
+   * 存档：把主机与插着的卡带的全部可变状态写成一个字节块（时钟、调度器事件、CPU、PPU、APU、各片 RAM、卡带）。
+   * 磁带机、软驱这类独立于主机的设备不在存档里。只在模拟线程使用。
+   * @throws shared::CoreError hardware.stateUnsupported：主机型号或卡带不支持（默认），或主机没有通电。
+   */
+  [[nodiscard]] virtual std::vector<std::uint8_t> saveState() const { throw shared::CoreError(ERROR_STATE_UNSUPPORTED, "这个主机型号不支持存档"); }
+
+  /**
+   * 读档：把 saveState 写出的状态恢复到这台主机，主机与卡带必须与存档时是同一种；
+   * 状态不完整或对不上时抛 hardware.stateCorrupt，抛出时主机的状态不再可信，调用方要重新上电或读另一个存档。
+   * 读档后磁带机重新接上主机并停止。
+   * @throws shared::CoreError hardware.stateUnsupported、hardware.stateCorrupt。
+   */
+  virtual void loadState(std::span<const std::uint8_t> state) {
+    static_cast<void>(state);
+    throw shared::CoreError(ERROR_STATE_UNSUPPORTED, "这个主机型号不支持读档");
+  }
 };
 
 }  /* namespace ember::contracts::hardware */

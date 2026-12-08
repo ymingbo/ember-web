@@ -83,6 +83,7 @@ void Cpu6502::reset(bool power) {
     --sp_;
   }
   setFlag(FLAG_INTERRUPT, true);
+  if (cmos_) setFlag(FLAG_DECIMAL, false);
   const std::uint8_t low = readCycle(RESET_VECTOR);
   const std::uint8_t high = readCycle(RESET_VECTOR + 1);
   pc_ = makeAddress(low, high);
@@ -180,7 +181,16 @@ std::uint8_t Cpu6502::pull() {
 
 void Cpu6502::executeInstruction() {
   const std::uint8_t opcode = fetch();
-  const OpcodeInfo info = OPCODES[opcode];
+  const OpcodeInfo info = (*opcodes_)[opcode];
+  // 65C02 的一字节一周期空操作：只取了操作码。
+  if (info.mode == Mode::Skip) return;
+  if (info.mode == Mode::AbsoluteSlow) {
+    // $5C：取两字节地址后再读五次，总线读的地址以 $FFFF 近似，只影响周期数。
+    fetch();
+    fetch();
+    for (int i = 0; i < 5; ++i) readCycle(0xFFFF);
+    return;
+  }
 
   switch (info.op) {
     case Op::Brk:
@@ -216,6 +226,29 @@ void Cpu6502::executeInstruction() {
       readCycle(pc_);
       readCycle(stackAddress(sp_));
       status_ = static_cast<std::uint8_t>(pull() & STORED_FLAGS);
+      return;
+    case Op::Phx:
+      readCycle(pc_);
+      push(x_);
+      return;
+    case Op::Phy:
+      readCycle(pc_);
+      push(y_);
+      return;
+    case Op::Plx:
+      readCycle(pc_);
+      readCycle(stackAddress(sp_));
+      x_ = pull();
+      setZeroNegative(x_);
+      return;
+    case Op::Ply:
+      readCycle(pc_);
+      readCycle(stackAddress(sp_));
+      y_ = pull();
+      setZeroNegative(y_);
+      return;
+    case Op::Bra:
+      branch(true);
       return;
     case Op::Bpl:
       branch(!flag(FLAG_NEGATIVE));
@@ -265,6 +298,7 @@ void Cpu6502::executeInstruction() {
     case Op::Stx:
     case Op::Sty:
     case Op::Sax:
+    case Op::Stz:
       writeCycle(effectiveAddress(info.mode, Access::Write), storeValue(info.op));
       return;
     case Op::Asl:
@@ -278,11 +312,20 @@ void Cpu6502::executeInstruction() {
     case Op::Sre:
     case Op::Rra:
     case Op::Dcp:
-    case Op::Isb: {
-      // 读改写：先写回原值（假写），再写新值。
-      const std::uint16_t address = effectiveAddress(info.mode, Access::Modify);
+    case Op::Isb:
+    case Op::Tsb:
+    case Op::Trb: {
+      // 读改写：NMOS 先写回原值（假写），65C02 改成再读一次，最后写新值；
+      // 65C02 的 ASL、LSR、ROL、ROR 在 abs,X 不跨页时没有修正高字节前的空读。
+      const bool shift = info.op == Op::Asl || info.op == Op::Lsr || info.op == Op::Rol || info.op == Op::Ror;
+      const Access access = cmos_ && shift && info.mode == Mode::AbsoluteX ? Access::Read : Access::Modify;
+      const std::uint16_t address = effectiveAddress(info.mode, access);
       const std::uint8_t value = readCycle(address);
-      writeCycle(address, value);
+      if (cmos_) {
+        readCycle(address);
+      } else {
+        writeCycle(address, value);
+      }
       writeCycle(address, modifyValue(info.op, value));
       return;
     }
@@ -314,6 +357,7 @@ void Cpu6502::interrupt(bool software) {
     vector = NMI_VECTOR;
   }
   setFlag(FLAG_INTERRUPT, true);
+  if (cmos_) setFlag(FLAG_DECIMAL, false);
   const std::uint8_t low = readCycle(vector);
   const std::uint8_t high = readCycle(static_cast<std::uint16_t>(vector + 1));
   pc_ = makeAddress(low, high);
@@ -356,6 +400,12 @@ std::uint16_t Cpu6502::effectiveAddress(Mode mode, Access access) {
       const std::uint8_t low = readCycle(zeroPage);
       const std::uint8_t high = readCycle(static_cast<std::uint8_t>(zeroPage + 1));
       return indexedAddress(makeAddress(low, high), y_, access);
+    }
+    case Mode::ZeroPageIndirect: {
+      const std::uint8_t zeroPage = fetch();
+      const std::uint8_t low = readCycle(zeroPage);
+      const std::uint8_t high = readCycle(static_cast<std::uint8_t>(zeroPage + 1));
+      return makeAddress(low, high);
     }
     default:
       // 其余寻址方式不经这里取地址。
@@ -482,6 +532,12 @@ void Cpu6502::executeImplied(Op op) {
     case Op::Ror:
       a_ = rotateRight(a_);
       break;
+    case Op::Inc:
+      setZeroNegative(++a_);
+      break;
+    case Op::Dec:
+      setZeroNegative(--a_);
+      break;
     default:
       // NOP 与表里没有实现的操作码：什么也不做。
       break;
@@ -521,9 +577,12 @@ void Cpu6502::executeRead(Op op, std::uint8_t value) {
       break;
     case Op::Adc:
       adc(value);
+      // 65C02 的十进制 ADC 与 SBC 多一个周期。
+      if (cmos_ && decimalMode_ && flag(FLAG_DECIMAL)) readCycle(static_cast<std::uint16_t>(pc_ - 1));
       break;
     case Op::Sbc:
       sbc(value);
+      if (cmos_ && decimalMode_ && flag(FLAG_DECIMAL)) readCycle(static_cast<std::uint16_t>(pc_ - 1));
       break;
     case Op::Cmp:
       compare(a_, value);
@@ -538,6 +597,9 @@ void Cpu6502::executeRead(Op op, std::uint8_t value) {
       setFlag(FLAG_ZERO, (a_ & value) == 0);
       setFlag(FLAG_OVERFLOW, (value & 0x40) != 0);
       setFlag(FLAG_NEGATIVE, (value & 0x80) != 0);
+      break;
+    case Op::BitImm:
+      setFlag(FLAG_ZERO, (a_ & value) == 0);
       break;
     case Op::Anc:
       a_ &= value;
@@ -605,6 +667,8 @@ std::uint8_t Cpu6502::storeValue(Op op) const {
       return y_;
     case Op::Sax:
       return static_cast<std::uint8_t>(a_ & x_);
+    case Op::Stz:
+      return 0;
     default:
       return a_;
   }
@@ -663,6 +727,12 @@ std::uint8_t Cpu6502::modifyValue(Op op, std::uint8_t value) {
       sbc(result);
       return result;
     }
+    case Op::Tsb:
+      setFlag(FLAG_ZERO, (a_ & value) == 0);
+      return static_cast<std::uint8_t>(value | a_);
+    case Op::Trb:
+      setFlag(FLAG_ZERO, (a_ & value) == 0);
+      return static_cast<std::uint8_t>(value & ~a_);
     default:
       return value;
   }
@@ -710,6 +780,22 @@ void Cpu6502::jmp(Mode mode) {
     pc_ = target;
     return;
   }
+  if (mode == Mode::AbsoluteXIndirect) {
+    readCycle(static_cast<std::uint16_t>(pc_ - 1));
+    const auto pointer = static_cast<std::uint16_t>(target + x_);
+    const std::uint8_t targetLow = readCycle(pointer);
+    const std::uint8_t targetHigh = readCycle(static_cast<std::uint16_t>(pointer + 1));
+    pc_ = makeAddress(targetLow, targetHigh);
+    return;
+  }
+  if (cmos_) {
+    // 65C02：多一个空读周期，指针在页尾时高字节取自下一页的页首。
+    readCycle(static_cast<std::uint16_t>(pc_ - 1));
+    const std::uint8_t targetLow = readCycle(target);
+    const std::uint8_t targetHigh = readCycle(static_cast<std::uint16_t>(target + 1));
+    pc_ = makeAddress(targetLow, targetHigh);
+    return;
+  }
   // 间接跳转的指针不跨页：指针在页尾时，高字节取自本页页首（真机的缺陷）。
   const std::uint8_t targetLow = readCycle(target);
   const std::uint8_t targetHigh = readCycle(static_cast<std::uint16_t>((target & 0xFF00) | ((target + 1) & 0x00FF)));
@@ -751,6 +837,10 @@ void Cpu6502::adc(std::uint8_t value) {
     addWithCarry(value);
     return;
   }
+  if (cmos_) {
+    adcCmosDecimal(value);
+    return;
+  }
   // NMOS 6502 的 BCD 加法：Z 标志取二进制和，N 与 V 取修正高半字节之前的值，C 取修正之后的进位。
   const unsigned carryIn = flag(FLAG_CARRY) ? 1U : 0U;
   unsigned low = (a_ & 0x0FU) + (value & 0x0FU) + carryIn;
@@ -769,6 +859,10 @@ void Cpu6502::sbc(std::uint8_t value) {
     addWithCarry(static_cast<std::uint8_t>(~value));
     return;
   }
+  if (cmos_) {
+    sbcCmosDecimal(value);
+    return;
+  }
   // NMOS 6502 的 BCD 减法：全部标志取二进制相减的结果，只有累加器的值按十进制修正。
   const unsigned borrow = flag(FLAG_CARRY) ? 0U : 1U;
   const unsigned difference = static_cast<unsigned>(a_) - value - borrow;
@@ -784,6 +878,33 @@ void Cpu6502::sbc(std::uint8_t value) {
   }
   if (high < 0) high -= 6;
   a_ = static_cast<std::uint8_t>(((high << 4) | (low & 0x0F)) & 0xFF);
+}
+
+void Cpu6502::adcCmosDecimal(std::uint8_t value) {
+  unsigned low = (a_ & 0x0FU) + (value & 0x0FU) + (flag(FLAG_CARRY) ? 1U : 0U);
+  if (low >= 0x0AU) low = ((low + 0x06U) & 0x0FU) + 0x10U;
+  // V：高半字节按有符号数相加，不含最后的 $60 修正。
+  const int signedSum = static_cast<std::int8_t>(a_ & 0xF0U) + static_cast<std::int8_t>(value & 0xF0U) + static_cast<int>(low);
+  setFlag(FLAG_OVERFLOW, signedSum < -128 || signedSum > 127);
+  unsigned sum = (a_ & 0xF0U) + (value & 0xF0U) + low;
+  if (sum >= 0xA0U) sum += 0x60U;
+  setFlag(FLAG_CARRY, sum >= 0x100U);
+  a_ = static_cast<std::uint8_t>(sum);
+  setZeroNegative(a_);
+}
+
+void Cpu6502::sbcCmosDecimal(std::uint8_t value) {
+  const int borrow = flag(FLAG_CARRY) ? 0 : 1;
+  // 进位与溢出取二进制相减的结果。
+  const unsigned binary = static_cast<unsigned>(a_) + static_cast<std::uint8_t>(~value) + (borrow == 0 ? 1U : 0U);
+  setFlag(FLAG_CARRY, binary > 0xFFU);
+  setFlag(FLAG_OVERFLOW, ((a_ ^ value) & (a_ ^ (binary & 0xFFU)) & 0x80U) != 0);
+  int low = (a_ & 0x0F) - (value & 0x0F) - borrow;
+  if (low < 0) low = ((low - 0x06) & 0x0F) - 0x10;
+  int result = (a_ & 0xF0) - (value & 0xF0) + low;
+  if (result < 0) result -= 0x60;
+  a_ = static_cast<std::uint8_t>(result);
+  setZeroNegative(a_);
 }
 
 void Cpu6502::compare(std::uint8_t reg, std::uint8_t value) {

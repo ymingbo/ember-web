@@ -217,11 +217,34 @@ class EmberWasm {
   void tapeRewind() { if (emu_) ember_tape_rewind(emu_); }
   bool tapeIsPlaying() const { return emu_ && ember_tape_is_playing(emu_) != 0; }
 
+  /* 存档：主机与卡带的完整可变状态。尺寸写在 lastStateSize 里
+     （Embind 不支持引用出参，与 floppyGetImage 同一套约定）。
+     拿到的是核心分配的堆内存，前端拷进 Uint8Array 之后要调本类的 freeState 释放。 */
+  WasmAddress saveState() {
+    if (!emu_) { lastStateSize = 0; return 0; }
+    size_t size = 0;
+    uint8_t* data = ember_save_state(emu_, &size);
+    lastStateSize = size;
+    return data ? static_cast<WasmAddress>(reinterpret_cast<uintptr_t>(data)) : 0;
+  }
+  /* 释放 saveState 分配的那块内存。 */
+  void freeState(WasmAddress address) {
+    if (address != 0) delete[] reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(address));
+  }
+  /* 读档：把存档字节块恢复到主机。主机与卡带必须与存档时是同一种，
+     对不上时返回 false（核心抛 hardware.stateCorrupt）。 */
+  bool loadState(WasmAddress address, size_t size) {
+    if (!emu_ || address == 0 || size == 0) return false;
+    return ember_load_state(emu_, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(address)), size) != 0;
+  }
+
   EmberEmulator* handle() const { return emu_; }
 
  public:
   /** 上一次 floppyGetImage 的镜像字节数（Embind 无引用出参，尺寸走这里）。 */
   size_t lastImageSize{0};
+  /** 上一次 saveState 的字节数。 */
+  size_t lastStateSize{0};
   /** 上一次 printerGetLastPage 的页面宽高与字节数。 */
   unsigned lastPageW{0};
   unsigned lastPageH{0};
@@ -277,6 +300,10 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       .function("floppyModified", &EmberWasm::floppyModified)
       .function("floppyMotorRunning", &EmberWasm::floppyMotorRunning)
       .function("floppyGetImage", &EmberWasm::floppyGetImage)
+      .property("lastStateSize", &EmberWasm::lastStateSize)
+      .function("saveState", &EmberWasm::saveState)
+      .function("freeState", &EmberWasm::freeState)
+      .function("loadState", &EmberWasm::loadState)
       .function("floppySetWriteProtected", &EmberWasm::floppySetWriteProtected)
       .function("floppyWriteProtected", &EmberWasm::floppyWriteProtected)
       // 打印机

@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/apu-2a03/apu-tables.hpp"
 
 namespace ember::logic::hardware::apu {
@@ -46,6 +47,24 @@ class LengthCounter {
   [[nodiscard]] bool enabled() const { return enabled_; }
   [[nodiscard]] std::uint8_t value() const { return counter_; }
 
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.boolean(enabled_);
+    out.boolean(halt_);
+    out.boolean(pendingHalt_);
+    out.u8(counter_);
+    out.u8(reloadValue_);
+    out.u8(previousValue_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    enabled_ = in.boolean();
+    halt_ = in.boolean();
+    pendingHalt_ = in.boolean();
+    counter_ = in.u8();
+    reloadValue_ = in.u8();
+    previousValue_ = in.u8();
+  }
+
  private:
   bool enabled_{false};
   bool halt_{false};
@@ -70,6 +89,22 @@ class Envelope {
   void clock(bool loop);
 
   [[nodiscard]] std::uint8_t volume() const { return constant_ ? period_ : decay_; }
+
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.boolean(start_);
+    out.boolean(constant_);
+    out.u8(period_);
+    out.u8(divider_);
+    out.u8(decay_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    start_ = in.boolean();
+    constant_ = in.boolean();
+    period_ = in.u8();
+    divider_ = in.u8();
+    decay_ = in.u8();
+  }
 
  private:
   bool start_{false};
@@ -104,6 +139,36 @@ class PulseChannel {
   [[nodiscard]] const LengthCounter& length() const { return length_; }
   [[nodiscard]] unsigned period() const { return period_; }
 
+  void saveState(contracts::hardware::StateWriter& out) const {
+    length_.saveState(out);
+    envelope_.saveState(out);
+    out.u32(duty_);
+    out.u32(sequence_);
+    out.u32(period_);
+    out.i32(timer_);
+    out.boolean(sweepEnabled_);
+    out.boolean(sweepNegate_);
+    out.boolean(sweepReload_);
+    out.u32(sweepPeriod_);
+    out.u32(sweepShift_);
+    out.u32(sweepDivider_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    length_.loadState(in);
+    envelope_.loadState(in);
+    duty_ = in.u32();
+    sequence_ = in.u32();
+    period_ = in.u32();
+    timer_ = in.i32();
+    sweepEnabled_ = in.boolean();
+    sweepNegate_ = in.boolean();
+    sweepReload_ = in.boolean();
+    sweepPeriod_ = in.u32();
+    sweepShift_ = in.u32();
+    sweepDivider_ = in.u32();
+  }
+
  private:
   [[nodiscard]] int targetPeriod() const;
   [[nodiscard]] bool sweepMuted() const;
@@ -133,6 +198,28 @@ class TriangleChannel {
 
   void clockTimer();
   void clockLinear();
+
+  void saveState(contracts::hardware::StateWriter& out) const {
+    length_.saveState(out);
+    out.boolean(control_);
+    out.boolean(linearReload_);
+    out.u8(linearReloadValue_);
+    out.u8(linear_);
+    out.u32(period_);
+    out.i32(timer_);
+    out.u32(sequence_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    length_.loadState(in);
+    control_ = in.boolean();
+    linearReload_ = in.boolean();
+    linearReloadValue_ = in.u8();
+    linear_ = in.u8();
+    period_ = in.u32();
+    timer_ = in.i32();
+    sequence_ = in.u32();
+  }
   void clockLength() { length_.clock(); }
   void endCycle() { length_.endCycle(); }
 
@@ -158,6 +245,24 @@ class NoiseChannel {
 
   /** 选择周期表：PAL 用 PAL 表，默认 NTSC。 */
   void setPal(bool pal) { table_ = pal ? &NOISE_PERIOD_TABLE_PAL : &NOISE_PERIOD_TABLE; }
+
+  void saveState(contracts::hardware::StateWriter& out) const {
+    length_.saveState(out);
+    envelope_.saveState(out);
+    out.boolean(shortMode_);
+    out.u32(period_);
+    out.i32(timer_);
+    out.u16(shift_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    length_.loadState(in);
+    envelope_.loadState(in);
+    shortMode_ = in.boolean();
+    period_ = in.u32();
+    timer_ = in.i32();
+    shift_ = in.u16();
+  }
 
   /** 写通道的寄存器 0、2、3（$400C、$400E、$400F）。 */
   void write(unsigned reg, std::uint8_t value);
@@ -220,6 +325,48 @@ class DmcChannel {
 
   /** 距离下一次取样请求还有多少个周期；没有预计的请求返回 -1。 */
   [[nodiscard]] std::int64_t cyclesUntilRequest() const;
+
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.boolean(irqEnabled_);
+    out.boolean(loop_);
+    out.boolean(irqFlag_);
+    out.u32(period_);
+    out.i32(timer_);
+    out.u16(sampleAddress_);
+    out.u16(sampleLength_);
+    out.u16(address_);
+    out.u16(bytesRemaining_);
+    out.u8(buffer_);
+    out.boolean(bufferEmpty_);
+    out.u8(shift_);
+    out.u32(bitsLeft_);
+    out.boolean(silence_);
+    out.u8(level_);
+    out.u32(startDelay_);
+    out.boolean(wantDma_);
+    out.boolean(dmaInFlight_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    irqEnabled_ = in.boolean();
+    loop_ = in.boolean();
+    irqFlag_ = in.boolean();
+    period_ = in.u32();
+    timer_ = in.i32();
+    sampleAddress_ = in.u16();
+    sampleLength_ = in.u16();
+    address_ = in.u16();
+    bytesRemaining_ = in.u16();
+    buffer_ = in.u8();
+    bufferEmpty_ = in.boolean();
+    shift_ = in.u8();
+    bitsLeft_ = in.u32();
+    silence_ = in.boolean();
+    level_ = in.u8();
+    startDelay_ = in.u32();
+    wantDma_ = in.boolean();
+    dmaInFlight_ = in.boolean();
+  }
 
  private:
   void restartSample();

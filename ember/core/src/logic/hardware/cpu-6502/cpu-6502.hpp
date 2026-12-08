@@ -2,7 +2,8 @@
  * ------------------------------------------------------------------------
  * 名称：cpu-6502.hpp
  * 说明：6502 CPU 核：全部官方指令与非官方指令（含 KIL 停机，只能复位解除），周期精确；
- *       十进制模式默认关闭（2A03 没有），主机型号用的是完整的 6502 时调用 setDecimalMode 打开。
+ *       十进制模式默认关闭（2A03 没有），主机型号用的是完整的 6502 时调用 setDecimalMode 打开；
+ *       setCmos(true) 切换成 65C02（新增指令、非官方操作码变空操作与若干时序和标志的差别，见 opcode-table.hpp）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
@@ -22,6 +23,7 @@
 #include "contracts/hardware/cpu.hpp"
 #include "contracts/hardware/irq-line.hpp"
 #include "contracts/hardware/rdy-line.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/cpu-6502/opcode-table.hpp"
 
 namespace ember::logic::hardware {
@@ -60,6 +62,17 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   void setDecimalMode(bool enabled) { decimalMode_ = enabled; }
 
   /**
+   * 切换成 65C02 或回到 NMOS 6502（默认）：65C02 用 CMOS 操作码表，
+   * 中断与复位清 D 标志，JMP (abs) 没有跨页缺陷，读改写指令的假写变成一次空读，
+   * ASL、LSR、ROL、ROR 的 abs,X 不跨页时少一个周期，十进制 ADC 与 SBC 多一个周期且 N、Z 取十进制结果。
+   * 应在复位之前设置。
+   */
+  void setCmos(bool enabled) {
+    cmos_ = enabled;
+    opcodes_ = enabled ? &CMOS_OPCODES : &OPCODES;
+  }
+
+  /**
    * 设置逐周期时长的提供者（每个总线周期开始时调一次，返回这个周期占的主时钟周期数）。
    * 苹果类机型用它实现每行末尾的拉长周期；传空函数恢复按时钟域固定分频。
    */
@@ -70,6 +83,41 @@ class Cpu6502 final : public contracts::hardware::Cpu {
    * 传空函数取消。
    */
   void setYield(std::function<bool()> predicate) { yield_ = std::move(predicate); }
+
+  /** 存档：寄存器、周期数、停机状态与中断采样；十进制模式、操作码表等配置由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("CPU_"));
+    out.u16(pc_);
+    out.u8(a_);
+    out.u8(x_);
+    out.u8(y_);
+    out.u8(sp_);
+    out.u8(status_);
+    out.u64(cycles_);
+    out.boolean(jammed_);
+    out.boolean(nmiLevel_);
+    out.boolean(needNmi_);
+    out.boolean(prevNeedNmi_);
+    out.boolean(runIrq_);
+    out.boolean(prevRunIrq_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("CPU_"));
+    pc_ = in.u16();
+    a_ = in.u8();
+    x_ = in.u8();
+    y_ = in.u8();
+    sp_ = in.u8();
+    status_ = in.u8();
+    cycles_ = in.u64();
+    jammed_ = in.boolean();
+    nmiLevel_ = in.boolean();
+    needNmi_ = in.boolean();
+    prevNeedNmi_ = in.boolean();
+    runIrq_ = in.boolean();
+    prevRunIrq_ = in.boolean();
+  }
 
  private:
   /** 内存操作的访问方式：决定带索引的寻址是否一定做一次修正前的空读。 */
@@ -112,6 +160,10 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   void adc(std::uint8_t value);
   /** SBC：十进制模式打开且 D 位为 1 时按 BCD 相减，否则按补码相加。 */
   void sbc(std::uint8_t value);
+  /** 65C02 的十进制 ADC：结果按十进制修正，N、Z 取修正后的结果，V 取修正高半字节之前的符号结果。 */
+  void adcCmosDecimal(std::uint8_t value);
+  /** 65C02 的十进制 SBC：C、V 取二进制相减的结果，累加器与 N、Z 取十进制结果。 */
+  void sbcCmosDecimal(std::uint8_t value);
   /** ARR：AND 后 ROR，C 取结果位 6、V 取位 6 异或位 5；十进制模式另按 NMOS 规则修正。 */
   void arr(std::uint8_t value);
   void compare(std::uint8_t reg, std::uint8_t value);
@@ -136,6 +188,10 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   std::uint8_t status_{0};
   std::uint64_t cycles_{0};
   bool decimalMode_{false};
+  /** 是 65C02 而不是 NMOS 6502。 */
+  bool cmos_{false};
+  /** 当前用的操作码表。 */
+  const std::array<OpcodeInfo, 256>* opcodes_{&OPCODES};
   /** KIL 停机：不再访问总线，时钟照常走，复位解除。 */
   bool jammed_{false};
   /** 逐周期时长的提供者，空时按时钟域固定分频。 */

@@ -13,6 +13,7 @@
 
 #include "bootstrap/modules/cartridges.hpp"
 #include "bootstrap/modules/debug.hpp"
+#include "bootstrap/modules/devices.hpp"
 #include "bootstrap/modules/filemanager.hpp"
 #include "bootstrap/modules/input.hpp"
 #include "bootstrap/modules/inspector.hpp"
@@ -35,6 +36,7 @@ constexpr ModuleRegistration MODULES[] = {
     {"mappers", registerMappers},
     {"output", registerOutput},
     {"runtime", registerRuntime},
+    {"devices", registerDevices},
     {"input", registerInput},
     {"inspector", registerInspector},
     {"cartridges", registerCartridges},

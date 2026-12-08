@@ -62,10 +62,30 @@ class BandLimitedSampler {
   /** 已输出的样本总数。 */
   [[nodiscard]] std::int64_t emittedSamples() const { return emitted_; }
 
+  /** 内部状态，存档用：循环缓冲、已输出样本数、积分器与直流阻断的前一个输入输出。 */
+  struct State {
+    std::array<double, 64> ring;
+    std::int64_t emitted;
+    double integral;
+    double previousInput;
+    double previousOutput;
+  };
+
+  [[nodiscard]] State state() const { return {ring_, emitted_, integral_, previousInput_, previousOutput_}; }
+
+  void setState(const State& state) {
+    ring_ = state.ring;
+    emitted_ = state.emitted;
+    integral_ = state.integral;
+    previousInput_ = state.previousInput;
+    previousOutput_ = state.previousOutput;
+  }
+
  private:
   static constexpr int TAPS = HALF_WIDTH * 2;
   /** 循环缓冲的大小：必须是 2 的幂且大于脉冲响应的跨度。 */
   static constexpr int RING_SIZE = 64;
+  static_assert(RING_SIZE == 64, "State::ring 的长度要与 RING_SIZE 一致");
 
   [[nodiscard]] std::int64_t quantize(std::int64_t tick) const;
 

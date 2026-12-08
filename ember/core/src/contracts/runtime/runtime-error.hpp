@@ -23,5 +23,13 @@ inline constexpr std::string_view ERROR_NOT_POWERED = "runtime.notPowered";
 inline constexpr std::string_view ERROR_HOST_UNSUPPORTED = "runtime.hostUnsupported";
 /** 当前主机型号不支持调试。 */
 inline constexpr std::string_view ERROR_DEBUG_UNSUPPORTED = "runtime.debugUnsupported";
+/** 当前主机型号或卡带不支持存档与读档。 */
+inline constexpr std::string_view ERROR_STATE_UNSUPPORTED = "runtime.stateUnsupported";
+/** 没有这个名字的存档。 */
+inline constexpr std::string_view ERROR_NO_STATE = "runtime.noState";
+/** 存档的个数达到上限。 */
+inline constexpr std::string_view ERROR_STATE_LIMIT = "runtime.stateLimit";
+/** 存档与现在的主机、卡带对不上（或数据不完整），主机已断电。 */
+inline constexpr std::string_view ERROR_STATE_INCOMPATIBLE = "runtime.stateIncompatible";
 
 }  // namespace ember::contracts::runtime

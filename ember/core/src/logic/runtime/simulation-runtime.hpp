@@ -32,6 +32,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -94,13 +95,15 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   [[nodiscard]] std::optional<contracts::runtime::CartridgeSummary> cartridge() const override;
   contracts::runtime::RuntimeState powerOn(bool resume) override;
   contracts::runtime::RuntimeState powerOff() override;
-  contracts::runtime::RuntimeState reset(contracts::runtime::ResetKind kind) override;
+  contracts::runtime::RuntimeState reset(contracts::runtime::ResetKind kind, const std::vector<std::string>& heldKeys = {}) override;
   contracts::runtime::RuntimeState pause() override;
   contracts::runtime::RuntimeState resume() override;
   contracts::runtime::CartridgeInsertionResult insertCartridge(contracts::runtime::CartridgeInsertion insertion) override;
   contracts::runtime::RuntimeState ejectCartridge() override;
   contracts::runtime::RuntimeState bootMachine(contracts::runtime::MachineBoot boot) override;
   bool useMachine(const std::function<void(contracts::hardware::Machine&)>& action) override;
+  void saveState(const std::string& name) override;
+  contracts::runtime::RuntimeState loadState(const std::string& name) override;
   void runOnSimulation(const std::function<void()>& action) override;
   void sendInput(contracts::hardware::InputEvent event) override;
   void setInputHook(std::shared_ptr<contracts::runtime::InputHook> hook) override;
@@ -165,6 +168,8 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   void publishSnapshot();
   /** 发布快照；主机的输入设备（有没有鼠标、手柄口的占用）变了时发 stateChanged（inputChanged）。 */
   void refreshInputDevices();
+  /** 松开软复位时按住的键。 */
+  void releaseHeldKeys();
   /** 机器现在是否带鼠标：主机自带，或卡带的 mapper 插件声明了 mouse 外设；没有主机时为 false。 */
   [[nodiscard]] bool mouseAvailable() const;
   void reportFailure(const std::string& module, const std::string& code, const std::string& message);
@@ -211,6 +216,9 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   bool familyKeyboard_{false};
   /** 彩色/单色拨动开关的位置（模拟线程读写）。 */
   bool colorSwitch_{true};
+  /** 软复位时按住的键，保持到 heldKeyFramesLeft_ 帧用完；只由模拟线程访问。 */
+  std::vector<std::string> heldKeys_;
+  int heldKeyFramesLeft_{0};
   /** 开机与复位后是否遮黑最初的几帧（任意线程设置，模拟线程在上电与复位时读取）。 */
   std::atomic<bool> hideStartupFrames_{false};
   /** 还要遮黑的帧数，只由模拟线程访问。 */
@@ -248,6 +256,13 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   /** 观察者（见 RuntimeService::setObserver）。 */
   std::function<void(contracts::runtime::DebugContext&)> observer_;
   std::uint64_t frame_{0};
+  /** 一个存档：主机与卡带的状态，以及存档时的帧号。 */
+  struct SavedState {
+    std::vector<std::uint8_t> machine;
+    std::uint64_t frame{0};
+  };
+  /** 按名字保存的存档，只在内存里；换主机时清空；只由模拟线程访问。 */
+  std::map<std::string, SavedState> states_;
   /** 从主机取出的采样，反复使用以免每帧分配内存。 */
   std::vector<float> audioBuffer_;
   /** 声音输出当前被设为“在播放”。 */

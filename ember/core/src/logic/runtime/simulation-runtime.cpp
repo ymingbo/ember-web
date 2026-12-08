@@ -19,6 +19,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "contracts/hardware/hardware-error.hpp"
 #include "contracts/runtime/runtime-error.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -33,8 +34,12 @@ namespace {
 constexpr int MAX_LAG_FRAMES = 5;
 /** 开机与复位后遮黑的帧数：中华学习机冷启动要到第 8 帧才清完屏。 */
 constexpr int kStartupMaskFrames = 12;
+/** 软复位时按住的键在复位后继续按住的帧数：让固件在复位程序里读到。 */
+constexpr int kHeldKeyFrames = 30;
 /** 不透明的黑色像素（内存顺序 R、G、B、A）。 */
 constexpr std::uint32_t kOpaqueBlack = 0xFF000000U;
+/** 最多同时保留的存档个数（每个存档约 0.5 MB）。 */
+constexpr std::size_t kMaxSavedStates = 32;
 /** 按周期、指令、扫描线授权时，每小块运行的最大量，块之间处理命令与发布画面。 */
 constexpr std::int64_t kChunkCycles = 20000;
 constexpr std::int64_t kChunkInstructions = 5000;
@@ -216,7 +221,9 @@ rt::RuntimeState SimulationRuntime::state() const {
 void SimulationRuntime::startMachine(bool resume) {
   /* 上电与硬复位会把帧号与周期数清零，正在进行的授权运行先结束。 */
   finishRun("interrupted");
+  releaseHeldKeys();
   machine_->powerOn();
+  if (inputHook_ != nullptr) inputHook_->machineChanged();
   cursorTracker_.reset();
   /* 上电与硬复位时清空声音缓冲，不让旧的采样接在新的后面。 */
   if (options_.audio != nullptr) options_.audio->flush();
@@ -228,7 +235,9 @@ void SimulationRuntime::startMachine(bool resume) {
 }
 
 void SimulationRuntime::stopMachine() {
+  releaseHeldKeys();
   machine_->powerOff();
+  if (inputHook_ != nullptr) inputHook_->machineChanged();
   running_ = false;
 }
 
@@ -240,6 +249,7 @@ bool SimulationRuntime::refreshMachineRom() {
   auto machine = options_.machines->createWithRom(host_, latest->rom, machineOptions_);
   finishRun("interrupted");
   machine_ = std::move(machine);
+  states_.clear();
   updateFramePeriod();
   machine_->connectFamilyKeyboard(familyKeyboard_);
   machine_->setColorSwitch(colorSwitch_);
@@ -315,6 +325,14 @@ void SimulationRuntime::refreshInputDevices() {
   if (mouse_ != mouseBefore || keyboard_ != keyboardBefore || padOccupancies_ != occupanciesBefore) publishState("inputChanged");
 }
 
+void SimulationRuntime::releaseHeldKeys() {
+  heldKeyFramesLeft_ = 0;
+  if (machine_ != nullptr) {
+    for (const std::string& code : heldKeys_) machine_->input(hw::KeyInput{code, false});
+  }
+  heldKeys_.clear();
+}
+
 bool SimulationRuntime::mouseAvailable() const {
   if (machine_ == nullptr) return false;
   if (machine_->hasMouse()) return true;
@@ -356,6 +374,7 @@ void SimulationRuntime::runFrame() {
     }
   }
   ++frame_;
+  if (heldKeyFramesLeft_ > 0 && --heldKeyFramesLeft_ == 0) releaseHeldKeys();
   if (inputHook_ != nullptr) inputHook_->frameCompleted(*machine_);
   const hw::FrameBuffer picture = machine_->frame();
   if (picture.width > 0 && picture.height > 0) publishPicture(picture);
@@ -450,11 +469,15 @@ rt::RuntimeState SimulationRuntime::powerOff() {
   });
 }
 
-rt::RuntimeState SimulationRuntime::reset(rt::ResetKind kind) {
-  return submit([this, kind] {
+rt::RuntimeState SimulationRuntime::reset(rt::ResetKind kind, const std::vector<std::string>& heldKeys) {
+  return submit([this, kind, heldKeys] {
     if (machine_ == nullptr) throw shared::CoreError(rt::ERROR_NO_CARTRIDGE, "还没有装入卡带，无法复位");
     if (kind == rt::ResetKind::Soft) {
       if (!powered()) throw shared::CoreError(rt::ERROR_NOT_POWERED, "主机没有通电，无法软复位");
+      releaseHeldKeys();
+      for (const std::string& code : heldKeys) machine_->input(hw::KeyInput{code, true});
+      heldKeys_ = heldKeys;
+      heldKeyFramesLeft_ = heldKeys.empty() ? 0 : kHeldKeyFrames;
       machine_->softReset();
       cursorTracker_.reset();
       if (options_.audio != nullptr) options_.audio->flush();
@@ -518,6 +541,7 @@ rt::CartridgeInsertionResult SimulationRuntime::insertCartridge(rt::CartridgeIns
     cartridge_.reset();
     machine_ = std::move(machine);
     cartridge_ = std::move(cartridge);
+    states_.clear();
     updateFramePeriod();
     machine_->connectFamilyKeyboard(familyKeyboard_);
     machine_->setColorSwitch(colorSwitch_);
@@ -544,6 +568,7 @@ rt::RuntimeState SimulationRuntime::bootMachine(rt::MachineBoot boot) {
     if (machine_ != nullptr) machine_->cartridgeSlot().eject();
     cartridge_.reset();
     machine_ = std::move(machine);
+    states_.clear();
     updateFramePeriod();
     machine_->connectFamilyKeyboard(familyKeyboard_);
     machine_->setColorSwitch(colorSwitch_);
@@ -572,6 +597,55 @@ bool SimulationRuntime::useMachine(const std::function<void(hw::Machine&)>& acti
   });
 }
 
+void SimulationRuntime::saveState(const std::string& name) {
+  submit([this, &name] {
+    if (machine_ == nullptr) throw shared::CoreError(rt::ERROR_NO_CARTRIDGE, "还没有装入卡带，无法存档");
+    if (!powered()) throw shared::CoreError(rt::ERROR_NOT_POWERED, "主机没有通电，无法存档");
+    if (!states_.contains(name) && states_.size() >= kMaxSavedStates) throw shared::CoreError(rt::ERROR_STATE_LIMIT, "存档最多 " + std::to_string(kMaxSavedStates) + " 个，先用同名覆盖或换卡带清空");
+    SavedState saved;
+    try {
+      saved.machine = machine_->saveState();
+    } catch (const shared::CoreError& error) {
+      if (error.code() == hw::ERROR_STATE_UNSUPPORTED) throw shared::CoreError(rt::ERROR_STATE_UNSUPPORTED, error.what());
+      throw;
+    }
+    saved.frame = frame_;
+    states_[name] = std::move(saved);
+    return true;
+  });
+}
+
+rt::RuntimeState SimulationRuntime::loadState(const std::string& name) {
+  return submit([this, &name] {
+    if (machine_ == nullptr) throw shared::CoreError(rt::ERROR_NO_CARTRIDGE, "还没有装入卡带，无法读档");
+    const auto found = states_.find(name);
+    if (found == states_.end()) throw shared::CoreError(rt::ERROR_NO_STATE, "没有名为 " + name + " 的存档");
+    finishRun("interrupted");
+    releaseHeldKeys();
+    try {
+      machine_->loadState(found->second.machine);
+    } catch (const shared::CoreError& error) {
+      if (error.code() == hw::ERROR_STATE_UNSUPPORTED) throw shared::CoreError(rt::ERROR_STATE_UNSUPPORTED, error.what());
+      if (error.code() != hw::ERROR_STATE_CORRUPT) throw;
+      /* 读到一半出错，主机的状态不再可信：断电，由调用方重新上电或读另一个存档。 */
+      stopMachine();
+      publishState("powerOff");
+      publishSnapshot();
+      throw shared::CoreError(rt::ERROR_STATE_INCOMPATIBLE, error.what());
+    }
+    frame_ = found->second.frame;
+    cursorTracker_.reset();
+    if (options_.audio != nullptr) options_.audio->flush();
+    if (inputHook_ != nullptr) inputHook_->stateRestored(*machine_);
+    failureReported_ = false;
+    resync_ = true;
+    maskFramesLeft_ = 0;
+    publishState("loadState");
+    publishSnapshot();
+    return state();
+  });
+}
+
 void SimulationRuntime::runOnSimulation(const std::function<void()>& action) {
   submit([&action] {
     action();
@@ -586,6 +660,7 @@ rt::RuntimeState SimulationRuntime::ejectCartridge() {
       machine_->cartridgeSlot().eject();
       cartridge_.reset();
       machine_.reset();
+      states_.clear();
       if (inputHook_ != nullptr) inputHook_->machineChanged();
       summary_.reset();
       host_.clear();
@@ -762,6 +837,10 @@ void SimulationRuntime::runQuotaChunk() {
   else run_->remaining -= chunk;
   frame_ += done.frames;
   if (done.frames > 0) {
+    if (heldKeyFramesLeft_ > 0) {
+      heldKeyFramesLeft_ -= static_cast<int>(std::min<std::uint64_t>(done.frames, static_cast<std::uint64_t>(heldKeyFramesLeft_)));
+      if (heldKeyFramesLeft_ == 0) releaseHeldKeys();
+    }
     if (inputHook_ != nullptr) inputHook_->frameCompleted(*machine_);
     const hw::FrameBuffer picture = machine_->frame();
     if (picture.width > 0 && picture.height > 0) publishPicture(picture);

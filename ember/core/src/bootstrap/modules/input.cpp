@@ -14,6 +14,7 @@
 #include <string>
 #include <variant>
 
+#include "contracts/input/generated/input.hpp"
 #include "contracts/input/input-binding-service.hpp"
 #include "contracts/input/input-service.hpp"
 #include "contracts/input/input-settings.hpp"
@@ -23,6 +24,7 @@
 #include "infra/input/input-binding-registry.hpp"
 #include "logic/input/local-input-service.hpp"
 #include "logic/input/pad-input-router.hpp"
+#include "logic/input/text-typist.hpp"
 #include "requests/input/input-requests.hpp"
 
 namespace ember::bootstrap {
@@ -65,8 +67,16 @@ void registerInput(ModuleRegistry& registry) {
   bindingOptions.errors = registry.errors;
   auto bindings = std::make_shared<infra::input::InputBindingRegistry>(std::move(bindingOptions));
   registry.services.provide<contracts::input::InputBindingService>(bindings);
-  runtime->setInputHook(std::make_shared<logic::input::PadInputRouter>(bindings));
-  auto service = std::make_shared<logic::input::LocalInputService>(std::move(runtime), registry.events);
+  // 文字输入器由输入钩子每帧推进，输入服务负责开始与停止，结束时发事件。
+  auto typist = std::make_shared<logic::input::TextTypist>([events = registry.events](const logic::input::TypingReport& report) {
+    contracts::input::InputTypingFinishedData data;
+    data.typed = static_cast<std::int64_t>(report.typed);
+    data.skipped = static_cast<std::int64_t>(report.skipped);
+    data.aborted = report.aborted;
+    events->publish(contracts::input::INPUT_TYPING_FINISHED_EVENT, nlohmann::json(data));
+  });
+  runtime->setInputHook(std::make_shared<logic::input::PadInputRouter>(bindings, typist));
+  auto service = std::make_shared<logic::input::LocalInputService>(std::move(runtime), registry.events, typist);
   registry.services.provide<contracts::input::InputService>(service);
   requests::input::addInputRequests(registry.requests, service, bindings);
 }

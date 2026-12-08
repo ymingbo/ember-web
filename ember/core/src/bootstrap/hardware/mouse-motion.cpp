@@ -23,6 +23,11 @@ namespace {
 constexpr std::uint8_t HOST_LEFT = 0x01;
 constexpr std::uint8_t HOST_RIGHT = 0x02;
 constexpr std::uint8_t HOST_MIDDLE = 0x04;
+/** 取整前补的微小量：10 次 0.3 累加出 2.9999999999999996，不补会少走一步。 */
+constexpr double WHOLE_EPSILON = 1e-9;
+
+/** 朝 0 取整，累加的浮点误差不让差一点点的整数少一步。 */
+double wholePart(double value) { return std::trunc(value + std::copysign(WHOLE_EPSILON, value)); }
 
 }  /* namespace */
 
@@ -35,8 +40,8 @@ std::optional<MouseStep> MouseMotion::take(const hw::MouseInput& input) {
   }
   remainderX_ += input.dx;
   remainderY_ += input.dy;
-  const double wholeX = std::trunc(remainderX_);
-  const double wholeY = std::trunc(remainderY_);
+  const double wholeX = wholePart(remainderX_);
+  const double wholeY = wholePart(remainderY_);
   remainderX_ -= wholeX;
   remainderY_ -= wholeY;
   return MouseStep{static_cast<int>(wholeX), static_cast<int>(wholeY), (input.buttons & HOST_LEFT) != 0,

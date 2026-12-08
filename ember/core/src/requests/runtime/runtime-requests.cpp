@@ -35,7 +35,19 @@ void addRuntimeRequests(platform::RequestRouter& router, std::shared_ptr<contrac
   router.add("runtime", contract::RUNTIME_RESET_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     const auto parsed = contract::parseRuntimeResetParams(params, "params");
     const auto kind = parsed.kind == "soft" ? contract::ResetKind::Soft : contract::ResetKind::Hard;
-    return nlohmann::json(contract::RuntimeResetResult{service->reset(kind)});
+    if (kind == contract::ResetKind::Hard && parsed.holdKeys.has_value() && !parsed.holdKeys->empty()) {
+      throw shared::CoreError(shared::ERROR_INVALID_PARAMS, "holdKeys 只能用于软复位");
+    }
+    return nlohmann::json(contract::RuntimeResetResult{service->reset(kind, parsed.holdKeys.value_or(std::vector<std::string>{}))});
+  });
+  router.add("runtime", contract::RUNTIME_SAVE_STATE_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    const auto parsed = contract::parseRuntimeSaveStateParams(params, "params");
+    service->saveState(parsed.name);
+    return nlohmann::json(contract::RuntimeSaveStateResult{});
+  });
+  router.add("runtime", contract::RUNTIME_LOAD_STATE_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    const auto parsed = contract::parseRuntimeLoadStateParams(params, "params");
+    return nlohmann::json(contract::RuntimeLoadStateResult{service->loadState(parsed.name)});
   });
   router.add("runtime", contract::RUNTIME_PAUSE_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     static_cast<void>(contract::parseRuntimePauseParams(params, "params"));

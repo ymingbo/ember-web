@@ -84,6 +84,13 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
   [[nodiscard]] bool watchesVideoAddress() const override { return !circuits_.empty() || (script_ != nullptr && script_->hasA12()); }
   void onVideoAddress(std::uint16_t ppuAddress) override;
 
+  /**
+   * 存档与读档：RAM 类存储区的内容、窗口的页号与状态、已声明的状态值、名称表连法、IRQ 来源、计时、随机数、按键与手柄掩码；
+   * 用到电路、设备或磁带的插件暂不支持（hardware.stateUnsupported）。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const override;
+  void loadState(contracts::hardware::StateReader& in) override;
+
   /* MapperCartridge */
   [[nodiscard]] const std::string& pluginId() const override { return plugin_->manifest.id; }
   [[nodiscard]] std::vector<contracts::mappers::StorageSummary> storageList() const override;
@@ -251,7 +258,7 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
   /** 查表：按索引来源拼出索引，命中缓存直接返回，否则调脚本计算一次并缓存；脚本失败时返回空。 */
   [[nodiscard]] std::optional<std::uint32_t> lookup(std::size_t table, std::uint16_t address, std::uint8_t value);
   /** 磁带数据线翻转：先做清单声明的边沿计时，再通知脚本。 */
-  void onTapeEdge(bool level, std::uint32_t samples);
+  void onTapeEdge(bool level, std::uint32_t units);
   /** 声明的设备发生了事件：回调脚本的 onDevice。 */
   void onDeviceEvent(std::size_t device, std::string_view event);
   /** 复位时执行清单声明的部分：写了 initial 的状态回到初值、边沿计时撤销 IRQ、设置比较器。 */
@@ -301,6 +308,17 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
     void clear() {
       sources_.assign(sources_.size(), false);
       output_.set(false);
+    }
+
+    /** 存档：各来源的电平（引脚的电平在主机的 IRQ 线状态里，不在这里重新设置）。 */
+    void saveState(contracts::hardware::StateWriter& out) const {
+      out.u32(static_cast<std::uint32_t>(sources_.size()));
+      for (const bool source : sources_) out.boolean(source);
+    }
+
+    void loadState(contracts::hardware::StateReader& in) {
+      if (in.u32() != sources_.size()) throw contracts::hardware::StateReader::corrupt("卡带的 IRQ 来源数量与存档不同");
+      for (std::size_t index = 0; index < sources_.size(); ++index) sources_[index] = in.boolean();
     }
 
    private:

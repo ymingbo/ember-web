@@ -5,15 +5,20 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-15
- * 备注：播放的时间都是模拟时间：位置 = 播放起点的帧号 + 经过的主时钟周期按 96 kHz 换算出的帧数；读数据线、读位置、取声音时才把磁带处理到现在，
+ * 备注：播放的时间都是模拟时间：位置 = 播放起点的帧号 + 经过的主时钟周期按内部帧率（来源采样率的 OVERSAMPLE 倍）换算出的帧数；
+ *       内部帧由来源相邻两个采样之间线性插值得到，数据线的翻转时刻不被锁在来源的采样格上，机器程序按周期计数读数据线时读到的半周期长度不随播放时刻的相位偏移；
+ *       读数据线、读位置、取声音时才把磁带处理到现在，
  *       所以没有人读时不占调度；设置了边沿通知时，向前扫描找到下一次翻转，在翻转的时刻登记一个调度器事件，事件里再回调；
- *       数据线取立体声磁带的右声道（单声道磁带的唯一声道），经施密特比较器转成 1 位信号；声音取左声道（单声道磁带的唯一声道），降采样后混进机器的声音，
+ *       数据线取立体声磁带的右声道（单声道磁带的唯一声道），先经隔直滤波（真机录音机输入端有耦合电容，数字化时带进来的直流偏置不影响解调），比较器要求时再按最近几毫秒的正负峰值居中并归一（门限跟着录音的幅度与偏置走，漂移与掉幅不会让半个周期漏掉），再经施密特比较器转成 1 位信号；声音取左声道（单声道磁带的唯一声道），降采样后混进机器的声音，
  *       不论主机型号有没有接数据线；
  *       录音记的是主机的声音（每次取声音时由 mixAudio 交来）加数据线：每次翻转前，把上一个电平按经过的时间补成 32 kHz 的方波采样（±20000），
  *       数据线只在主机第一次把它拉高之后才叠加（游戏每次写手柄口都会拉低它，不能让一路直流偏置进到录音里），再按时间对齐叠加主机的声音，交给录音去向；
  *       磁带放完后自动停止，再按播放时回到开头；定位（seek）清掉缓冲与声音，从新位置重新开始处理（播放时重新锚定时间并重新扫描边沿，数据线回到静音对应的状态）；
  *       磁带机是独立的设备，不属于主机：主机通电时把自己的调度器绑定给它（bind），断电或被替换时解绑（unbind，先停止，录音在这里写完）；
- *       没绑定时磁带仍然可以载入与取出，位置保持不变，只是不能播放与录音；来源可能阻塞（外部程序解码的管道），读取发生在模拟线程。
+ *       没绑定时磁带仍然可以载入与取出，位置保持不变，只是不能播放与录音；来源可能阻塞（外部程序解码的管道），读取发生在模拟线程；
+ *       实时接入：设置了实时输入时，绑定（主机通电）时打开声音输入，把磁带机里原有的磁带收起（stash_），换上实时来源并马上播放，解绑时关闭并放回；
+ *       实时来源没有总时长也不会放完，边沿扫描只向前看一小段（LIVE_SCAN_FRAMES），免得提前取走还没有到来的采样；
+ *       设置了实时输出时，绑定时打开声音输出，按时间把数据线的电平补成 32 kHz 的方波送出（首次拉高数据线之前是静音），不含机器的声音；实时接入期间载入、取出、播放、停止、定位与录音都没有效果。
  * ------------------------------------------------------------------------
  */
 
@@ -34,14 +39,22 @@
 namespace ember::logic::hardware {
 
 /** 磁带机。 */
-class TapeDeck final : public contracts::hardware::TapeControl, public contracts::hardware::TapeLine, public contracts::hardware::EventListener {
+class TapeDeck final : public contracts::hardware::TapeControl, public contracts::hardware::TapeLine, public contracts::hardware::TapeLiveControl, public contracts::hardware::EventListener {
  public:
   /** 录音时一个电平的采样幅度。 */
   static constexpr std::int16_t RECORD_AMPLITUDE = 20000;
   /** 一次从来源取的帧数。 */
   static constexpr std::size_t CHUNK_FRAMES = 4096;
-  /** 向前扫描翻转的最大距离（帧，1 秒）；超过时在扫描终点再登记一次扫描。 */
-  static constexpr std::uint64_t SCAN_FRAMES = contracts::hardware::TapeSource::SAMPLE_RATE;
+  /** 内部帧是来源采样的几分之一：来源的相邻两个采样之间线性插值，数据线的翻转时刻才不被锁在来源的采样格上。 */
+  static constexpr std::uint32_t OVERSAMPLE = EDGE_UNITS_PER_SAMPLE;
+  /** 内部帧率（赫兹）。 */
+  static constexpr std::uint64_t FRAME_RATE = static_cast<std::uint64_t>(contracts::hardware::TapeSource::SAMPLE_RATE) * OVERSAMPLE;
+  /** 向前扫描翻转的最大距离（内部帧，1 秒）；超过时在扫描终点再登记一次扫描。 */
+  static constexpr std::uint64_t SCAN_FRAMES = FRAME_RATE;
+  /** 实时来源向前扫描翻转的最大距离（内部帧，5 毫秒）：实时来源里还没有到来的采样不能提前取走。 */
+  static constexpr std::uint64_t LIVE_SCAN_FRAMES = FRAME_RATE / 200;
+  /** 实时输出攒到这么多采样就先交给去向（采样）。 */
+  static constexpr std::size_t LIVE_FLUSH_SAMPLES = 2048;
 
   /** 没有绑定调度器的磁带机：只能载入与取出磁带，等主机通电时绑定。 */
   TapeDeck() = default;
@@ -86,10 +99,23 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   [[nodiscard]] bool level() override;
   void drive(bool high) override;
   void setComparator(const contracts::hardware::TapeComparator& comparator) override;
-  void setEdgeListener(std::function<void(bool level, std::uint32_t samplesSincePrevious)> listener) override;
+  void setEdgeListener(std::function<void(bool level, std::uint32_t unitsSincePrevious)> listener) override;
 
   // EventListener
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
+
+  // TapeLiveControl
+  void setLiveInput(InputOpener opener, std::string name) override;
+  void setLiveOutput(OutputOpener opener) override;
+  void stopVirtual() override;
+  bool startLiveRecording(std::unique_ptr<contracts::hardware::TapeCaptureSink> sink) override;
+  void stopLiveRecording() override;
+  [[nodiscard]] bool liveRecording() const override { return liveCapture_ != nullptr; }
+  [[nodiscard]] double liveRecordedSeconds() const override { return static_cast<double>(liveRecordedFrames_) / contracts::hardware::TapeSource::SAMPLE_RATE; }
+  [[nodiscard]] bool liveInputConfigured() const override { return static_cast<bool>(liveInputOpener_); }
+  [[nodiscard]] bool liveInputActive() const override { return live_; }
+  [[nodiscard]] bool liveOutputConfigured() const override { return static_cast<bool>(liveOutputOpener_); }
+  [[nodiscard]] bool liveOutputActive() const override { return liveOutput_ != nullptr; }
 
   /** 设置声音的输出采样率（赫兹）；0 表示不产生声音。 */
   void setAudioRate(unsigned rate);
@@ -127,6 +153,16 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   void finishPlayback();
   /** 清掉缓冲，回到开头（来源倒带）。 */
   void rewindSource();
+  /** 交流耦合：滤波状态与插值用的上一个来源采样清零（定位、倒带、换带时调用）。 */
+  void resetDcBlock() {
+    dcPreviousIn_ = 0;
+    dcPreviousOut_ = 0;
+    peakPositive_ = 0;
+    peakNegative_ = 0;
+    hasPreviousSource_ = false;
+  }
+  /** 交流耦合：数据声道的一个采样经过隔直滤波，滤掉直流偏置；比较器要求自适应时再按峰值居中并归一。 */
+  [[nodiscard]] std::int16_t blockDc(std::int16_t sample);
   /** 重新向前扫描下一次翻转并登记事件。 */
   void scheduleNextEdge();
   void cancelEvent();
@@ -136,6 +172,29 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   void mixRecordedAudio(const std::vector<float>& samples);
   /** 把已经混好的采样交给去向；all 为真时连没有混入声音的也一起交出。 */
   void flushRecording(bool all);
+
+  /** 开始播放：从 processed_ 处锚定时间并扫描边沿。 */
+  void startPlayback();
+  /** 停止播放：先把播放处理到现在。 */
+  void stopPlayback();
+  /** 边沿扫描一次向前看的最大距离（帧）。 */
+  [[nodiscard]] std::uint64_t scanLimit() const { return live_ ? LIVE_SCAN_FRAMES : SCAN_FRAMES; }
+  /** 清空播放状态：缓冲、位置、滤波与声音（来源与名字不动）。 */
+  void resetPlayback();
+  /** 实时输入：主机通电时打开来源，把原有的磁带收起并开始播放；没有设置或打不开时什么都不做。 */
+  void beginLiveInput();
+  /** 实时输入：关闭来源，放回收起的磁带。 */
+  void endLiveInput();
+  /** 把实时录音的去向写完并关闭（写不完时抛出异常，状态已经回到没在录）。 */
+  void finishLiveRecording();
+  /** 实时输出：主机通电时打开去向。 */
+  void beginLiveOutput();
+  /** 实时输出：把没有交出的采样交出并关闭去向。 */
+  void endLiveOutput();
+  /** 实时输出：把数据线的电平按时间补成采样。 */
+  void renderLive(contracts::hardware::MasterTime now);
+  /** 实时输出：把已经补好的采样交给去向。 */
+  void flushLive();
 
   /** 主机的调度器；没有接在通电的主机上时为空。 */
   contracts::hardware::Scheduler* scheduler_{nullptr};
@@ -161,6 +220,15 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   std::uint64_t endFrame_{0};
   contracts::hardware::TapeComparator comparator_;
   bool schmittState_{false};
+  /** 隔直滤波的上一个输入与输出。 */
+  double dcPreviousIn_{0};
+  double dcPreviousOut_{0};
+  /** 自适应门限跟踪的正、负峰值。 */
+  double peakPositive_{0};
+  double peakNegative_{0};
+  /** 插值用的上一个来源采样（已隔直）；还没有时为假。 */
+  Frame previousSource_{};
+  bool hasPreviousSource_{false};
 
   // 声音
   unsigned audioRate_{0};
@@ -191,6 +259,35 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   /** 已按数据线渲染、等待交给去向的采样；前 recordMixed_ 个已经叠加了机器的声音。 */
   std::vector<std::int16_t> recordBuffer_;
   std::size_t recordMixed_{0};
+
+  // 实时接入
+  /** 实时输入是否已经打开（来源是实时来源，原有的磁带收在 stash_ 里）。 */
+  bool live_{false};
+  InputOpener liveInputOpener_;
+  std::string liveInputName_;
+  OutputOpener liveOutputOpener_;
+  std::unique_ptr<contracts::hardware::TapeSink> liveOutput_;
+  /** 实时输入的录音去向与已录的帧数：磁带机从实时来源读到的每一帧都会同时写进去。 */
+  std::unique_ptr<contracts::hardware::TapeCaptureSink> liveCapture_;
+  std::uint64_t liveRecordedFrames_{0};
+  double liveStartTick_{0};
+  std::uint64_t liveRendered_{0};
+  bool liveLevel_{false};
+  /** 实时输出以来主机是否拉高过数据线：没有拉高过时输出静音。 */
+  bool liveLineUsed_{false};
+  std::vector<std::int16_t> liveBuffer_;
+  /** 实时输入打开期间收起的虚拟磁带：来源、名字与播放位置。 */
+  struct Stash {
+    bool valid{false};
+    std::unique_ptr<contracts::hardware::TapeSource> source;
+    std::string name;
+    std::deque<Frame> buffer;
+    std::uint64_t bufferBase{0};
+    std::uint64_t processed{0};
+    bool endOfSource{false};
+    std::uint64_t endFrame{0};
+  };
+  Stash stash_;
 };
 
 }  // namespace ember::logic::hardware

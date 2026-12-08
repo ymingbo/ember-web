@@ -1,0 +1,99 @@
+{
+  "$comment": "devices 模块：设备接入（磁带机的声音输入与声音输出接到电脑的声卡）。每个设备槽位只有一种接入：虚拟，或物理；设置保存在用户数据目录的 config/devices.json，不是首选项的设置项。物理接入时，该槽位全部虚拟专用的请求在 media 模块被拒绝（media.physicalAttached）。目前只有磁带机；软驱与打印机以后加入。规则见 docs/11-物理设备接入.md。",
+  "module": "devices",
+  "types": {
+    "AudioEndpoint": {
+      "type": "object",
+      "description": "所选的一个声音设备：标识用来在设备重新出现时找回它，名称是保存时系统里显示的设备名（设备不在时界面用它显示“未连接”）。",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 512, "description": "设备标识，由系统的声音设备决定，界面不解读" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "设备名称" }
+      },
+      "required": ["id", "name"]
+    },
+    "AudioDevice": {
+      "type": "object",
+      "description": "系统里的一个声音设备（已启用的，或已禁用、没有插入的）。",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 512, "description": "设备标识" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "设备名称，取系统里显示的名字，如“麦克风 (Realtek High Definition Audio)”" },
+        "isDefault": { "type": "boolean", "description": "是否是系统默认的设备" },
+        "available": { "type": "boolean", "description": "设备此刻是否可用：false 是系统里已禁用或没有插入的设备，可以选中保存，启用或插上后自动接上；也可能是当前系统用不了的功能（见 unavailableReason）" },
+        "unavailableReason": { "type": "string", "minLength": 1, "maxLength": 256, "description": "当前系统用不了这个设备的原因，如“需要 Windows 11”；已禁用或没有插入的设备没有这一项" }
+      },
+      "required": ["id", "name", "isDefault", "available"]
+    },
+    "TapeAttachmentSetting": {
+      "type": "object",
+      "description": "磁带机的接入设置。",
+      "properties": {
+        "source": { "type": "string", "enum": ["virtual", "physical"], "description": "virtual 虚拟磁带机（默认）：载入声音文件当磁带；physical 物理设备：磁带接口直接连到电脑的声音输入与声音输出" },
+        "input": { "$ref": "#/types/AudioEndpoint", "description": "物理接入时的声音输入设备（真录音机放音进机器）；省略表示不接；虚拟时可以保留，切回物理时沿用" },
+        "output": { "$ref": "#/types/AudioEndpoint", "description": "物理接入时的声音输出设备（机器的磁带信号送给真录音机录音）；省略表示不接；虚拟时可以保留，切回物理时沿用" }
+      },
+      "required": ["source"]
+    },
+    "TapeAttachment": {
+      "type": "object",
+      "description": "磁带机的接入设置与当前状态。",
+      "properties": {
+        "source": { "type": "string", "enum": ["virtual", "physical"], "description": "接入哪一类设备" },
+        "input": { "$ref": "#/types/AudioEndpoint", "description": "声音输入设备；没有选时没有这一项" },
+        "output": { "$ref": "#/types/AudioEndpoint", "description": "声音输出设备；没有选时没有这一项" },
+        "inputConnected": { "type": "boolean", "description": "所选的声音输入设备此刻是否在系统里（没有选时为 false）" },
+        "outputConnected": { "type": "boolean", "description": "所选的声音输出设备此刻是否在系统里（没有选时为 false）" }
+      },
+      "required": ["source", "inputConnected", "outputConnected"]
+    }
+  },
+  "requests": {
+    "getAttachments": {
+      "description": "读取设备的接入设置与当前状态。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": { "tape": { "$ref": "#/types/TapeAttachment" } },
+        "required": ["tape"]
+      },
+      "errors": []
+    },
+    "setAttachment": {
+      "description": "整体替换磁带机的接入设置：核心校验后保存到文件并立即切换（接在通电的主机上时马上打开声音设备）；内容没有变化时不发事件。所选设备此刻不在系统里时照样保存，设备出现后自动接上。切到物理接入前，虚拟磁带机先停止；虚拟磁带机里的磁带原样保留，切回后继续使用。",
+      "params": {
+        "type": "object",
+        "properties": { "tape": { "$ref": "#/types/TapeAttachmentSetting" } },
+        "required": ["tape"]
+      },
+      "result": {
+        "type": "object",
+        "properties": { "tape": { "$ref": "#/types/TapeAttachment", "description": "保存之后的接入设置与状态" } },
+        "required": ["tape"]
+      },
+      "errors": ["devices.invalidAttachment"]
+    },
+    "list": {
+      "description": "列出系统里的声音设备：每次调用都重新枚举，不用缓存；包括集成声卡、USB 声卡等全部已启用的设备（available 为 true），以及系统里已禁用或没有插入的设备（available 为 false，排在后面）。",
+      "params": {
+        "type": "object",
+        "properties": { "kind": { "type": "string", "enum": ["audioInput", "audioOutput"], "description": "audioInput 声音输入设备（麦克风、线路输入），audioOutput 声音输出设备（扬声器、耳机、线路输出）" } },
+        "required": ["kind"]
+      },
+      "result": {
+        "type": "object",
+        "properties": { "devices": { "type": "array", "items": { "$ref": "#/types/AudioDevice" }, "description": "可用的设备，按系统给出的顺序排列" } },
+        "required": ["devices"]
+      },
+      "errors": ["devices.enumerationFailed"]
+    }
+  },
+  "events": {
+    "attachmentsChanged": {
+      "description": "接入设置变了（界面或调试服务设置后发出，内容没有变化时不发）。",
+      "data": {
+        "type": "object",
+        "properties": { "tape": { "$ref": "#/types/TapeAttachment", "description": "新的接入设置与状态" } },
+        "required": ["tape"]
+      }
+    }
+  }
+}

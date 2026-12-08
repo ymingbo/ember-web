@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
- * 名称：hanzi-card.cpp
- * 说明：苹果类机型汉卡的实现（见 hanzi-card.hpp）。
+ * 名称：ram-card.cpp
+ * 说明：苹果类机型汉卡的实现（见 ram-card.hpp）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-12-03
@@ -9,7 +9,7 @@
  * ------------------------------------------------------------------------
  */
 
-#include "bootstrap/machines/common/hanzi-card.hpp"
+#include "bootstrap/machines/common/ram-card.hpp"
 
 #include <algorithm>
 
@@ -28,21 +28,22 @@ constexpr std::uint8_t BANK_SELECT_BIT = 0x08;
 
 }  // namespace
 
-HanziCard::HanziCard(unsigned slot) : slot_(slot), memory_(MEMORY_SIZE, 0) {}
+RamCard128::RamCard128(unsigned slot) : slot_(slot), memory_(MEMORY_SIZE, 0) {}
 
-void HanziCard::powerOn() {
+void RamCard128::powerOn() {
   std::fill(memory_.begin(), memory_.end(), 0);
   std::copy(hanzi_library::LIBRARY.begin(), hanzi_library::LIBRARY.end(), memory_.begin());
   reset();
 }
 
-void HanziCard::reset() {
+void RamCard128::reset() {
   block_ = 0;
   bank2_ = true;
   driveWindow_ = false;
+  writeRam_ = false;
 }
 
-void HanziCard::access(std::uint8_t reg) {
+void RamCard128::access(std::uint8_t reg) {
   const std::uint8_t low = reg & 0x0FU;
   if ((low & BLOCK_SELECT_BIT) != 0) {
     // 块号：地址位 1..0 是低两位，地址位 3 是最高位。
@@ -53,9 +54,11 @@ void HanziCard::access(std::uint8_t reg) {
   // 位 1..0 为 00 与 11 时卡驱动窗口，01 与 10 时窗口回到主板。
   const unsigned mode = low & 3U;
   driveWindow_ = mode == 0 || mode == 3;
+  // 奇数地址允许写，偶数地址禁止写。
+  writeRam_ = (low & 1U) != 0;
 }
 
-std::size_t HanziCard::offset(std::uint16_t address) const {
+std::size_t RamCard128::offset(std::uint16_t address) const {
   const std::size_t inBlock = address < BANK_SPLIT ? (bank2_ ? BANK_SIZE : 0U) + (address - HIGH_FIRST) : UPPER_FIRST + (address - BANK_SPLIT);
   return static_cast<std::size_t>(block_) * BLOCK_SIZE + inBlock;
 }

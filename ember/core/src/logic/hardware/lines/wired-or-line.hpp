@@ -15,6 +15,7 @@
 #include "contracts/hardware/hardware-error.hpp"
 #include "contracts/hardware/irq-line.hpp"
 #include "contracts/hardware/rdy-line.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::logic::hardware {
@@ -41,6 +42,19 @@ class WiredOrLine final : public Interface {
   }
 
   [[nodiscard]] bool active() const override { return state_ != 0; }
+
+  /** 存档：来源数量（装配决定，读档时核对）与各来源的电平。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("LINE"));
+    out.u32(sourceCount_);
+    out.u32(state_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("LINE"));
+    if (in.u32() != sourceCount_) throw contracts::hardware::StateReader::corrupt("信号线的来源数量与存档不同");
+    state_ = in.u32();
+  }
 
  private:
   contracts::hardware::SignalSource sourceCount_{0};

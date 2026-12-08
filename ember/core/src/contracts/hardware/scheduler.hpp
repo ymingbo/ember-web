@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "contracts/hardware/clock.hpp"
 
@@ -22,6 +23,12 @@ using EventId = std::uint64_t;
 
 /** 没有事件。 */
 inline constexpr EventId NO_EVENT = 0;
+
+/** 一个还在等待的事件：触发的时间点与登记时给出的标记。 */
+struct PendingEvent {
+  MasterTime when;
+  std::uint32_t tag;
+};
 
 /** 事件的接收方。 */
 class EventListener {
@@ -53,6 +60,24 @@ class Scheduler : public Clock {
    * @return 事件仍在等待并已取消返回 true；事件已触发或不存在返回 false。
    */
   virtual bool cancel(EventId id) = 0;
+
+  /** 查询还没有触发的事件；已触发、已取消或不存在时返回空。存档用。 */
+  [[nodiscard]] virtual std::optional<PendingEvent> pending(EventId id) const = 0;
+
+  /** 下一个登记的事件会得到的编号。存档用。 */
+  [[nodiscard]] virtual EventId nextEventId() const = 0;
+
+  /**
+   * 读档：把时钟设为 now、下一个事件编号设为 nextId，并丢弃全部等待中的事件；
+   * 之后各部件用 restoreEvent 把自己的事件按原编号登记回来。
+   */
+  virtual void restoreClock(MasterTime now, EventId nextId) = 0;
+
+  /**
+   * 读档：按原来的编号登记一个事件，时间点早于当前时间也照样登记；
+   * 同一时间点的事件按编号先后触发，所以保持原编号就保持了原来的触发顺序。
+   */
+  virtual void restoreEvent(EventId id, MasterTime when, EventListener& listener, std::uint32_t tag) = 0;
 };
 
 }  // namespace ember::contracts::hardware

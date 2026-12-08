@@ -68,14 +68,47 @@ const KeyEntry* findSymbol(std::string_view code) {
   return found == SYMBOL_KEYS.end() ? nullptr : &*found;
 }
 
+/** 重复事件的标记：起始延迟到期，与每次重复的时刻。 */
+constexpr std::uint32_t TAG_DELAY_ELAPSED = 0;
+constexpr std::uint32_t TAG_REPEAT = 1;
+
 }  // namespace
+
+void KeyboardApple2::attachRepeatTimer(contracts::hardware::Scheduler& scheduler, contracts::hardware::MasterTime frameTicks) {
+  scheduler_ = &scheduler;
+  frameTicks_ = frameTicks;
+}
+
+void KeyboardApple2::restartRepeat() {
+  stopRepeat();
+  // 1/4 秒周期的边沿随视频计数自由运行：按下后的第一个边沿开始计，到第 3 个边沿重复开始
+  const contracts::hardware::MasterTime quarter = frameTicks_ * QUARTER_SECOND_FRAMES;
+  pending_ = scheduler_->scheduleAt((scheduler_->now() / quarter + REPEAT_DELAY_EDGES) * quarter, *this, TAG_DELAY_ELAPSED);
+}
+
+void KeyboardApple2::stopRepeat() {
+  if (pending_ == contracts::hardware::NO_EVENT) return;
+  scheduler_->cancel(pending_);
+  pending_ = contracts::hardware::NO_EVENT;
+}
+
+void KeyboardApple2::onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) {
+  pending_ = contracts::hardware::NO_EVENT;
+  if (down_.empty()) return;
+  // 起始延迟到期时只是进入重复状态，第一次重新锁存在下一个重复边沿
+  if (tag == TAG_REPEAT) strobe_ = true;
+  const contracts::hardware::MasterTime interval = frameTicks_ * REPEAT_INTERVAL_FRAMES;
+  pending_ = scheduler_->scheduleAt((when / interval + 1) * interval, *this, TAG_REPEAT);
+}
 
 int KeyboardApple2::asciiFor(std::string_view code) const {
   const bool control = controlLeft_ || controlRight_;
   const bool appleII = model_ == Apple2KeyboardModel::AppleII;
-  if (!appleII) {
+  if (model_ == Apple2KeyboardModel::CecI) {
     if (const FunctionKey* function = findFunction(code)) return function->value;
   }
+  // 苹果 IIe 的 Delete 键在 PC 键盘的 Backspace 位置。
+  if (model_ == Apple2KeyboardModel::AppleIIe && code == "Backspace") return 0x7F;
   const int letter = letterIndex(code);
   if (letter >= 0) {
     if (control) return letter + 1;
@@ -135,11 +168,15 @@ bool KeyboardApple2::setKey(std::string_view code, bool down) {
   const auto position = std::find(down_.begin(), down_.end(), code);
   if (!down) {
     if (position != down_.end()) down_.erase(position);
+    if (down_.empty() && scheduler_ != nullptr) stopRepeat();
     return true;
   }
+  // 接了调度器的键盘自己重复，输入事件的重复不再重新锁存
+  if (position != down_.end() && scheduler_ != nullptr) return true;
   if (position == down_.end()) down_.emplace_back(code);
   latch_ = static_cast<std::uint8_t>(value & 0x7F);
   strobe_ = true;
+  if (scheduler_ != nullptr) restartRepeat();
   return true;
 }
 
@@ -147,6 +184,7 @@ bool KeyboardApple2::westernKeyDown() const { return std::find(down_.begin(), do
 
 void KeyboardApple2::releaseAll() {
   down_.clear();
+  if (scheduler_ != nullptr) stopRepeat();
   shiftLeft_ = false;
   shiftRight_ = false;
   controlLeft_ = false;
@@ -156,6 +194,8 @@ void KeyboardApple2::releaseAll() {
 }
 
 void KeyboardApple2::powerOn() {
+  // 时钟归零时旧事件已被丢弃，旧编号不能再用来取消
+  pending_ = contracts::hardware::NO_EVENT;
   releaseAll();
   latch_ = 0;
   strobe_ = false;

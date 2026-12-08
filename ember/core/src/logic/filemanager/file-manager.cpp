@@ -57,6 +57,12 @@ std::string baseNameOf(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+/** Windows 路径（反斜杠或斜杠分隔）最后一级的名称。 */
+std::string hostNameOf(const std::string& path) {
+  const std::size_t slash = path.find_last_of("/\\");
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
 /** 非软盘文件在树里的种类名称：NES 卡带、PNG 图片、MP3 音频。 */
 std::string fileLabel(api::FileKind kind, const std::string& extension) {
   std::string upper = extension;
@@ -383,7 +389,7 @@ FileManager::Source FileManager::loadSource(const std::string& root, const std::
 
 std::unique_ptr<api::DiskFileSystem> FileManager::openFileSystem(std::vector<std::uint8_t>& bytes, const std::string& image) {
   IdentifiedImage identified = identifyImage(bytes, extensionOf(image), codec_.get());
-  if (identified.fileSystem == nullptr) fail(api::ERROR_UNKNOWN_FORMAT, "不认识这个镜像的格式（" + identified.formatName + "），无法查看");
+  if (identified.fileSystem == nullptr) fail(api::ERROR_UNKNOWN_FORMAT, "无法查看这个镜像的内容：" + identified.formatName);
   return std::move(identified.fileSystem);
 }
 
@@ -691,6 +697,22 @@ api::FilemanagerCopyItemsResult FileManager::copyItems(const api::FilemanagerCop
   std::lock_guard edit(editMutex_);
   api::FilemanagerCopyItemsResult result;
   result.paths = storage_->copyItems(currentRoot(), params.paths, params.target);
+  requestScan();
+  return result;
+}
+
+api::FilemanagerCopyInFilesResult FileManager::copyInFiles(const api::FilemanagerCopyInFilesParams& params) {
+  std::lock_guard edit(editMutex_);
+  const std::string root = currentRoot();
+  api::FilemanagerCopyInFilesResult result;
+  for (const std::string& path : params.paths) {
+    try {
+      const std::string copied = storage_->copyIn(root, path, params.directory);
+      result.outcomes.push_back(api::ImportOutcome{baseNameOf(copied), true, {}});
+    } catch (const shared::CoreError& error) {
+      result.outcomes.push_back(api::ImportOutcome{hostNameOf(path), false, error.what()});
+    }
+  }
   requestScan();
   return result;
 }

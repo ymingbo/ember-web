@@ -24,8 +24,8 @@ namespace ember::contracts::runtime {
 struct MachineOptions {
   /** 是否装 Z80 协处理卡（只有苹果类机型有这种卡）。 */
   bool z80Card{false};
-  /** 是否装汉卡（槽 4，128K 字库卡，只有苹果类机型有这种卡）。 */
-  bool hanziCard{false};
+  /** 是否装汉卡（槽 4，128K 内存卡，只有苹果类机型有这种卡）。 */
+  bool ramCard128{false};
 };
 
 /** 主机型号目录。 */

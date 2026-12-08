@@ -5,10 +5,15 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：256 个操作码全部实现：官方指令，非官方指令（LAX、SAX、DCP、ISB、SLO、RLA、SRE、RRA、
+ * 备注：NMOS 表（OPCODES）256 个操作码全部实现：官方指令，非官方指令（LAX、SAX、DCP、ISB、SLO、RLA、SRE、RRA、
  *       ANC、ALR、ARR、XAA、AXS、SHA、SHX、SHY、TAS、LAS 与各种 NOP 变体、$EB 的 SBC），
  *       $AB 的 LAX 立即数（A 与 X 都取立即数，学习机的引导程序用到它），以及 12 个 KIL（停机，只能复位解除）。
  *       十进制模式由 CPU 核按设置决定。
+ *       CMOS 表（CMOS_OPCODES）是 65C02：在 NMOS 的官方指令上增加 BRA、PHX、PHY、PLX、PLY、STZ、TRB、TSB、
+ *       INC A、DEC A、BIT 的立即数与 zp,X 与 abs,X 寻址、八条 ALU 指令与 STA 的 (zp) 寻址、JMP (abs,X)；
+ *       NMOS 的非官方操作码全部是空操作：$x2 是两字节两周期，$x3、$x7、$xB、$xF 与 $EB 是一字节一周期（Skip），
+ *       $DC、$FC 是三字节四周期（读一个绝对地址），$5C 是三字节八周期（AbsoluteSlow）；
+ *       Rockwell 的位指令（RMB、SMB、BBR、BBS）与 WAI、STP 不实现，按一字节空操作处理。
  * ------------------------------------------------------------------------
  */
 
@@ -26,11 +31,19 @@ enum class Op : std::uint8_t {
   // 非官方
   Lax, Sax, Dcp, Isb, Slo, Rla, Sre, Rra, Anc, Alr, Arr, Xaa, Axs, Sha, Shx, Shy, Tas, Las,
   /** 停机：总线不再访问，只能复位解除。 */
-  Kil
+  Kil,
+  // 65C02 新增：BIT 立即数只改 Z 标志
+  Bra, Phx, Phy, Plx, Ply, Stz, Trb, Tsb, BitImm
 };
 
-/** 寻址方式。 */
-enum class Mode : std::uint8_t { Implied, Accumulator, Immediate, ZeroPage, ZeroPageX, ZeroPageY, Absolute, AbsoluteX, AbsoluteY, IndirectX, IndirectY, Indirect, Relative };
+/**
+ * 寻址方式。ZeroPageIndirect 与 AbsoluteXIndirect 只有 65C02 有；
+ * Skip 是只取操作码、不再访问总线的一字节一周期空操作；
+ * AbsoluteSlow 只有 65C02 的 $5C 用：取两字节地址后再读五次，共八周期。
+ */
+enum class Mode : std::uint8_t {
+  Implied, Accumulator, Immediate, ZeroPage, ZeroPageX, ZeroPageY, Absolute, AbsoluteX, AbsoluteY, IndirectX, IndirectY, Indirect, Relative, ZeroPageIndirect, AbsoluteXIndirect, Skip, AbsoluteSlow
+};
 
 /** 一个操作码的操作与寻址方式。 */
 struct OpcodeInfo {
@@ -96,9 +109,65 @@ constexpr std::array<OpcodeInfo, 256> makeOpcodeTable() {
   }};
 }
 
+/** 是不是 NMOS 的非官方操作（65C02 里这些操作码都是空操作）。 */
+constexpr bool isUnofficial(Op op) {
+  switch (op) {
+    case Op::Lax: case Op::Sax: case Op::Dcp: case Op::Isb: case Op::Slo: case Op::Rla: case Op::Sre: case Op::Rra: case Op::Anc: case Op::Alr: case Op::Arr: case Op::Xaa:
+    case Op::Axs: case Op::Sha: case Op::Shx: case Op::Shy: case Op::Tas: case Op::Las: case Op::Kil:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** 生成 65C02 的操作码表：以 NMOS 表为底，非官方操作码改成空操作，再覆盖 65C02 新增与改变的操作码。 */
+constexpr std::array<OpcodeInfo, 256> makeCmosOpcodeTable() {
+  using enum Op;
+  using enum Mode;
+  std::array<OpcodeInfo, 256> table = makeOpcodeTable();
+  for (std::size_t code = 0; code < table.size(); ++code) {
+    if (!isUnofficial(table[code].op) && code != 0xEB) continue;
+    table[code] = (code & 0x0F) == 0x02 ? OpcodeInfo{Nop, Immediate} : OpcodeInfo{Nop, Skip};
+  }
+  table[0x04] = {Tsb, ZeroPage};
+  table[0x0C] = {Tsb, Absolute};
+  table[0x14] = {Trb, ZeroPage};
+  table[0x1C] = {Trb, Absolute};
+  table[0x1A] = {Inc, Accumulator};
+  table[0x3A] = {Dec, Accumulator};
+  table[0x34] = {Bit, ZeroPageX};
+  table[0x3C] = {Bit, AbsoluteX};
+  table[0x89] = {BitImm, Immediate};
+  table[0x5A] = {Phy, Implied};
+  table[0x7A] = {Ply, Implied};
+  table[0xDA] = {Phx, Implied};
+  table[0xFA] = {Plx, Implied};
+  table[0x64] = {Stz, ZeroPage};
+  table[0x74] = {Stz, ZeroPageX};
+  table[0x9C] = {Stz, Absolute};
+  table[0x9E] = {Stz, AbsoluteX};
+  table[0x7C] = {Jmp, AbsoluteXIndirect};
+  table[0x80] = {Bra, Relative};
+  table[0x12] = {Ora, ZeroPageIndirect};
+  table[0x32] = {And, ZeroPageIndirect};
+  table[0x52] = {Eor, ZeroPageIndirect};
+  table[0x72] = {Adc, ZeroPageIndirect};
+  table[0x92] = {Sta, ZeroPageIndirect};
+  table[0xB2] = {Lda, ZeroPageIndirect};
+  table[0xD2] = {Cmp, ZeroPageIndirect};
+  table[0xF2] = {Sbc, ZeroPageIndirect};
+  table[0x5C] = {Nop, AbsoluteSlow};
+  table[0xDC] = {Nop, Absolute};
+  table[0xFC] = {Nop, Absolute};
+  return table;
+}
+
 }  // namespace detail
 
-/** 操作码表，下标是操作码。 */
+/** NMOS 6502 的操作码表，下标是操作码。 */
 inline constexpr std::array<OpcodeInfo, 256> OPCODES = detail::makeOpcodeTable();
+
+/** 65C02 的操作码表，下标是操作码。 */
+inline constexpr std::array<OpcodeInfo, 256> CMOS_OPCODES = detail::makeCmosOpcodeTable();
 
 }  // namespace ember::logic::hardware

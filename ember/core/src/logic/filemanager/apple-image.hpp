@@ -39,7 +39,7 @@ inline constexpr std::size_t APPLE_SECTORS = 16;
 inline constexpr std::size_t APPLE_SECTORS_13 = 13;
 
 /** 镜像里文件系统的种类。 */
-enum class AppleKind { None, Dos33, Dos32, ProDos, Pascal };
+enum class AppleKind { None, Dos33, Dos32, ProDos, Pascal, CpM };
 
 /** 识别结果。 */
 struct AppleIdentity {
@@ -56,7 +56,8 @@ struct AppleIdentity {
  * 116480 字节先按 DOS 3.2 的卷目录表认；16 扇区的盘片数据（35 到 40 个整磁道，
  * 或 35 道的变体大小）按扇区顺序试 ProDOS、DOS 3.3 与 Apple Pascal，
  * 顺序先取 2IMG 头的声明，没有声明就按第 17 道的目录链接认，认不出时按扩展名偏好，
- * 再试另一种顺序；都不是时 kind 为 None。
+ * 再试另一种顺序；都不是时再试 Apple CP/M（第 3 道起的64 个目录项全部合法才认，
+ * 全部是 0xE5 的空目录也认）；都不是时 kind 为 None。
  * @param extension 小写扩展名，不带点；认不出顺序时 po 偏好 ProDOS 顺序，其余偏好 DOS 顺序。
  */
 [[nodiscard]] AppleIdentity identifyApple(const std::vector<std::uint8_t>& image, std::string_view extension);

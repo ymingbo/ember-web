@@ -153,8 +153,8 @@ std::uint16_t VideoApple2::floatingBusAddress() const {
   if (hires && mode.mixed && v4 != 0 && v2 != 0) hires = false;
   const int sum = (0x0D + ((h5 << 2) | (h4 << 1) | h3) + ((v4 << 3) | (v3 << 2) | (v4 << 1) | v3)) & 0x0F;
   auto address = static_cast<std::uint16_t>(h0 | (h1 << 1) | (h2 << 2) | (sum << 3));
-  // 苹果 II 的文本/低分辨率在水平消隐期地址加 $1000（高分辨率不加）。
-  if (!hires && h5 == 0 && (h4 == 0 || h3 == 0)) address |= 1U << 12;
+  // 苹果 II 的文本/低分辨率在水平消隐期地址加 $1000（高分辨率不加）；苹果 IIe 不加。
+  if (blankingAddressOffset_ && !hires && h5 == 0 && (h4 == 0 || h3 == 0)) address |= 1U << 12;
   address |= static_cast<std::uint16_t>((v0 << 7) | (v1 << 8) | (v2 << 9));
   if (hires) {
     address |= static_cast<std::uint16_t>((vA << 10) | (vB << 11) | (vC << 12));
@@ -185,15 +185,21 @@ void VideoApple2::renderColumn(int line, int column, bool last) {
   colorEnabled_ = mode.colorEnabled;
   const std::uint16_t textPage = mode.page2 ? TEXT_PAGE_2 : TEXT_PAGE_1;
   const bool text = mode.text || (mode.mixed && line >= MIXED_FIRST_TEXT_ROW * GLYPH_HEIGHT);
+  const bool doubleHires = !text && mode.hires && mode.column80 && mode.doubleHires;
   if (text) {
-    renderTextByte(line, column, textPage);
+    if (mode.column80) renderText80Byte(line, column, textPage);
+    else renderTextByte(line, column, textPage);
+  } else if (doubleHires) {
+    renderDoubleHiresByte(line, column, mode.page2 ? HIRES_PAGE_2 : HIRES_PAGE_1);
   } else if (mode.hires) {
     hiresAppend(column, source_.readVideoByte(static_cast<std::uint16_t>((mode.page2 ? HIRES_PAGE_2 : HIRES_PAGE_1) + hiresLineOffset(line) + column)));
+  } else if (mode.column80 && (!mode.strictDoubleLores || mode.doubleHires)) {
+    renderDoubleLoresByte(line, column, textPage);
   } else {
     renderLoresByte(line, column, textPage);
   }
   // 非高分辨率的字节也要推进信号（补 0），模式切回高分辨率时相位与延迟才接得上。
-  if (text || !mode.hires) hiresAppend(column, 0);
+  if (text || doubleHires || !mode.hires) hiresAppend(column, 0);
   // 一行的最后一列要把最后一个字节也结算完（结算范围到行尾），否则它里面孤立的亮点画不出来。
   hiresFlush(line, last ? HALF_DOTS_PER_LINE : column * HALF_DOTS_PER_BYTE, last);
 }
@@ -206,32 +212,63 @@ void VideoApple2::putDot(int x, int y, std::uint32_t color) {
   pixels_[index + FRAME_WIDTH + 1] = color;
 }
 
-void VideoApple2::renderTextByte(int line, int column, std::uint16_t pageBase) {
+void VideoApple2::putPixel(int x, int y, std::uint32_t color) {
+  const std::size_t index = static_cast<std::size_t>(y) * 2 * FRAME_WIDTH + static_cast<std::size_t>(x);
+  pixels_[index] = color;
+  pixels_[index + FRAME_WIDTH] = color;
+}
+
+std::uint8_t VideoApple2::glyphBits(std::uint8_t value, int glyphLine, bool& inverted) const {
   const bool flashOff = ((frameCount_ / FLASH_FRAMES) & 1U) != 0;
-  const int row = line / GLYPH_HEIGHT;
-  const int glyphLine = line % GLYPH_HEIGHT;
-  const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column));
-  const bool inverted = value < 0x40 || (value < 0x80 && flashOff);
-  std::uint8_t bits = 0;
+  if (!fullCharset_.empty()) {
+    // 反相已含在字模里；主字符集的闪烁字符（$40-$7F）在闪烁周期里整个取反。
+    const bool alt = source_.videoMode().altCharset;
+    inverted = false;
+    const std::uint8_t bits = fullCharset_[((alt ? 256U : 0U) + value) * apple2::FONT_GLYPH_HEIGHT + static_cast<std::size_t>(glyphLine)];
+    return !alt && (value & 0xC0U) == 0x40U && flashOff ? static_cast<std::uint8_t>(bits ^ 0x7FU) : bits;
+  }
+  inverted = value < 0x40 || (value < 0x80 && flashOff);
   if (!characterRom_.empty()) {
     // $80 以上（正常显示）取低 7 位；$80 以下（反相、闪烁）取低 6 位，和 $00-$3F 用同一批字模。
     const std::size_t index = value >= 0x80 ? (value & 0x7F) : (value & 0x3F);
-    bits = characterRom_[index * apple2::FONT_GLYPH_HEIGHT + static_cast<std::size_t>(glyphLine)];
-  } else {
-    // 字符码：$E0 以上显示小写字母与符号，其余取低 6 位显示成 $20-$5F 的字符。
-    std::uint8_t ascii = 0;
-    if (value >= 0xE0) {
-      ascii = value & 0x7F;
-    } else {
-      const std::uint8_t index = value & 0x3F;
-      ascii = index < 0x20 ? static_cast<std::uint8_t>(index + 0x40) : index;
-    }
-    const std::size_t glyph = static_cast<std::size_t>(std::clamp<int>(ascii, 0x20, 0x7F) - 0x20) * apple2::FONT_GLYPH_HEIGHT;
-    bits = apple2::TEXT_FONT[glyph + static_cast<std::size_t>(glyphLine)];
+    return characterRom_[index * apple2::FONT_GLYPH_HEIGHT + static_cast<std::size_t>(glyphLine)];
   }
+  // 字符码：$E0 以上显示小写字母与符号，其余取低 6 位显示成 $20-$5F 的字符。
+  std::uint8_t ascii = 0;
+  if (value >= 0xE0) {
+    ascii = value & 0x7F;
+  } else {
+    const std::uint8_t index = value & 0x3F;
+    ascii = index < 0x20 ? static_cast<std::uint8_t>(index + 0x40) : index;
+  }
+  const std::size_t glyph = static_cast<std::size_t>(std::clamp<int>(ascii, 0x20, 0x7F) - 0x20) * apple2::FONT_GLYPH_HEIGHT;
+  return apple2::TEXT_FONT[glyph + static_cast<std::size_t>(glyphLine)];
+}
+
+void VideoApple2::renderTextByte(int line, int column, std::uint16_t pageBase) {
+  const int row = line / GLYPH_HEIGHT;
+  const int glyphLine = line % GLYPH_HEIGHT;
+  const std::uint8_t value = source_.readVideoByte(static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column));
+  bool inverted = false;
+  const std::uint8_t bits = glyphBits(value, glyphLine, inverted);
   for (int dot = 0; dot < GLYPH_WIDTH; ++dot) {
     const bool lit = (((bits >> dot) & 1U) != 0) != inverted;
     putDot(column * GLYPH_WIDTH + dot, line, lit ? WHITE : BLACK);
+  }
+}
+
+void VideoApple2::renderText80Byte(int line, int column, std::uint16_t pageBase) {
+  const int row = line / GLYPH_HEIGHT;
+  const int glyphLine = line % GLYPH_HEIGHT;
+  const auto address = static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column);
+  const std::uint8_t values[2] = {source_.readVideoAuxByte(address), source_.readVideoByte(address)};
+  for (int half = 0; half < 2; ++half) {
+    bool inverted = false;
+    const std::uint8_t bits = glyphBits(values[half], glyphLine, inverted);
+    for (int dot = 0; dot < GLYPH_WIDTH; ++dot) {
+      const bool lit = (((bits >> dot) & 1U) != 0) != inverted;
+      putPixel(column * 2 * GLYPH_WIDTH + half * GLYPH_WIDTH + dot, line, lit ? WHITE : BLACK);
+    }
   }
 }
 
@@ -242,6 +279,35 @@ void VideoApple2::renderLoresByte(int line, int column, std::uint16_t pageBase) 
   const std::uint8_t index = upperHalf ? (value & 0x0F) : (value >> 4);
   const std::uint32_t color = colorEnabled_ ? LORES_COLORS[index] : grayOf(LORES_COLORS[index]);
   for (int dot = 0; dot < GLYPH_WIDTH; ++dot) putDot(column * GLYPH_WIDTH + dot, line, color);
+}
+
+void VideoApple2::renderDoubleLoresByte(int line, int column, std::uint16_t pageBase) {
+  const int row = line / GLYPH_HEIGHT;
+  const bool upperHalf = line % GLYPH_HEIGHT < 4;
+  const auto address = static_cast<std::uint16_t>(pageBase + textRowOffset(row) + column);
+  const std::uint8_t values[2] = {source_.readVideoAuxByte(address), source_.readVideoByte(address)};
+  for (int half = 0; half < 2; ++half) {
+    const std::uint8_t index = upperHalf ? (values[half] & 0x0F) : (values[half] >> 4);
+    const std::uint32_t color = colorEnabled_ ? LORES_COLORS[index] : grayOf(LORES_COLORS[index]);
+    for (int dot = 0; dot < GLYPH_WIDTH; ++dot) putPixel(column * 2 * GLYPH_WIDTH + half * GLYPH_WIDTH + dot, line, color);
+  }
+}
+
+void VideoApple2::renderDoubleHiresByte(int line, int column, std::uint16_t pageBase) {
+  // 一对列（偶数列与它后面的奇数列）的辅存、主存字节依次排成 28 位（位 0 在最左），到奇数列时一起画出。
+  if ((column & 1) == 0) return;
+  const auto address = static_cast<std::uint16_t>(pageBase + hiresLineOffset(line) + column - 1);
+  const std::uint8_t bytes[4] = {source_.readVideoAuxByte(address), source_.readVideoByte(address), source_.readVideoAuxByte(static_cast<std::uint16_t>(address + 1)),
+                                 source_.readVideoByte(static_cast<std::uint16_t>(address + 1))};
+  std::uint32_t bits = 0;
+  for (int index = 0; index < 4; ++index) bits |= static_cast<std::uint32_t>(bytes[index] & 0x7F) << (index * GLYPH_WIDTH);
+  const int first = (column - 1) * 2 * GLYPH_WIDTH;
+  for (int cell = 0; cell < 7; ++cell) {
+    const std::uint32_t nibble = (bits >> (cell * 4)) & 0x0F;
+    // 四位一个色块，位序循环左移一位后取低分辨率的 16 色；不允许彩色时每位一个点，只有黑白。
+    const std::uint32_t color = LORES_COLORS[((nibble & 7U) << 1) | (nibble >> 3)];
+    for (int dot = 0; dot < 4; ++dot) putPixel(first + cell * 4 + dot, line, colorEnabled_ ? color : (((nibble >> dot) & 1U) != 0 ? WHITE : BLACK));
+  }
 }
 
 void VideoApple2::hiresAppend(int column, std::uint8_t value) {

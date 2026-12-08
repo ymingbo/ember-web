@@ -81,12 +81,14 @@ FcMachine::~FcMachine() {
 }
 
 void FcMachine::powerOn() {
-  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
-  tapeDeck_->bind(scheduler_, masterClockHz_);
-  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  /* 磁带机先从旧时钟上解除（先停止，录音在这里写完）。 */
+  tapeDeck_->unbind(scheduler_);
   keyboard_.reset();
   /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
+  /* 磁带机在时钟归零之后再接上，它的时间基准才随时钟一起归零。 */
+  tapeDeck_->bind(scheduler_, masterClockHz_);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
   for (auto& device : portDevices_) {
     device->reset(true);
     device->releaseAll();
@@ -261,6 +263,85 @@ hw::PrinterControl* FcMachine::printer() { return printer_.get(); }
 hw::CartridgeDevice* FcMachine::cartridgeDevice(std::string_view id) {
   const auto found = std::find_if(deviceIds_.begin(), deviceIds_.end(), [&](const auto& item) { return item.first == id; });
   return found == deviceIds_.end() ? nullptr : found->second;
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view FC_STATE_MACHINE = "fc";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的制式与时钟，再是信号线、总线、各片存储与芯片、卡带，最后是 CPU；
+ * 每个部件以自己的段标记开头，顺序错位时读档立即报错。
+ */
+std::vector<std::uint8_t> FcMachine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  if (!portDevices_.empty() || !busDevices_.empty() || printer_ != nullptr) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "卡带声明了设备，暂不支持存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("FCMC"));
+  out.text(std::string(FC_STATE_MACHINE));
+  out.f64(masterClockHz_);
+  out.i32(frameLines_);
+  out.boolean(oddFrameSkip_);
+  out.boolean(familyKeyboardConnected_);
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  ppuBus_.saveState(out);
+  ram_.saveState(out);
+  nametableRam_.saveState(out);
+  apu_.saveState(out);
+  ppu_.saveState(out);
+  dma_.saveState(out);
+  for (const logic::hardware::Joypad& joypad : joypads_) joypad.saveState(out);
+  keyboard_.saveState(out);
+  tapePort_.saveState(out);
+  slot_.saveState(out);
+  cpu_.saveState(out);
+  return out.take();
+}
+
+void FcMachine::loadState(std::span<const std::uint8_t> state) {
+  if (!portDevices_.empty() || !busDevices_.empty() || printer_ != nullptr) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "卡带声明了设备，暂不支持读档");
+  hw::StateReader in(state);
+  in.section(hw::stateTag("FCMC"));
+  if (in.text() != FC_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是经典 FC 的存档");
+  /* 制式与键盘接入由装配决定，必须与存档时一致；这些检查在改动任何状态之前。 */
+  if (in.f64() != masterClockHz_ || in.i32() != frameLines_ || in.boolean() != oddFrameSkip_) throw hw::StateReader::corrupt("主机的制式与存档不同");
+  if (in.boolean() != familyKeyboardConnected_) throw hw::StateReader::corrupt("Family BASIC 键盘的接入状态与存档不同");
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
+  tapeDeck_->unbind(scheduler_);
+  scheduler_.restoreClock(now, nextEventId);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  ppuBus_.loadState(in);
+  ram_.loadState(in);
+  nametableRam_.loadState(in);
+  apu_.loadState(in);
+  ppu_.loadState(in);
+  dma_.loadState(in);
+  for (logic::hardware::Joypad& joypad : joypads_) joypad.loadState(in);
+  keyboard_.loadState(in);
+  tapePort_.loadState(in);
+  slot_.loadState(in);
+  cpu_.loadState(in);
+  in.finish();
+  tapeDeck_->bind(scheduler_, masterClockHz_);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 /* ---------------------------------------------------------------- 调试接口 */

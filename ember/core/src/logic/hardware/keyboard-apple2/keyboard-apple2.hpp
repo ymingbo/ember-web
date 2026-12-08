@@ -7,20 +7,24 @@
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
- * 备注：键盘有两种机型（构造时选定）：中华学习机（Apple2KeyboardModel::CecI）与
- *       苹果 II/II+（Apple2KeyboardModel::AppleII）。
- *       字母键：中华学习机的大小写锁定打开时（上电默认打开）总是大写，关闭时按住 Shift 为大写；
+ * 备注：键盘有三种机型（构造时选定）：中华学习机（Apple2KeyboardModel::CecI）、
+ *       苹果 II/II+（Apple2KeyboardModel::AppleII）与苹果 IIe（Apple2KeyboardModel::AppleIIe）。
+ *       字母键：中华学习机与苹果 IIe 的大小写锁定打开时（上电默认打开）总是大写，关闭时按住 Shift 为大写；
  *       苹果 II/II+ 没有小写字形，字母总是大写，也没有大小写锁定键；
- *       Ctrl 与字母组合产生控制码；符号与数字：中华学习机的 Ctrl 与 6、[ \ ] 和 Shift 的减号
+ *       Ctrl 与字母组合产生控制码；符号与数字：中华学习机与苹果 IIe 的 Ctrl 与 6、[ \ ] 和 Shift 的减号
  *       产生 $1E、$1B-$1D、$1F，其余数字与符号不变；苹果 II/II+ 的 Ctrl 把字符码的高两位清掉
  *       （与 $1F 相与）；
- *       Backspace 与左方向键都是 $08，右方向键 $15，上 $0B、下 $0A，Delete $7F，Enter $0D，
- *       Esc $1B，Tab $09；
+ *       Backspace 与左方向键都是 $08（苹果 IIe 的 Backspace 是 Delete 键，产生 $7F），右方向键 $15，
+ *       上 $0B、下 $0A，Delete $7F，Enter $0D，Esc $1B，Tab $09；
  *       中华学习机的功能键键码固定：F1 $01（字母方式）、F2 $0C（拼音）、F3 $17（区位）、F4 $14、
  *       F5 $06（用户扩充）、F6 $1F（中文）、F7 $11（西文）、F8 $16（自检 TEST）、Pause $03（QUIT）；
- *       F7 也可以经 westernKeyDown 读到；苹果 II/II+ 没有这些功能键，F1 到 F8 与 Pause 不是机器按键；
+ *       F7 也可以经 westernKeyDown 读到；苹果 II/II+ 与苹果 IIe 没有这些功能键，F1 到 F8 与 Pause 不是机器按键；
  *       Alt（左）与 Alt（右）是按键输入 0 与 1（开苹果与关苹果），Shift 也可以经 shiftDown 读到；
- *       按键按着不放时，输入事件重复到来，每次都重新锁存一次，起到自动重复的作用；
+ *       苹果 IIe 的自动重复由 IOU 芯片完成：键按下后等 2 到 3 个 1/4 秒周期（约 534 到 801 ms，
+ *       取决于按下时刻在周期里的位置）开始重复，之后每 4 帧（约 15 次/秒）重新锁存一次；
+ *       周期由视频扫描器的计数决定，按下别的键则重新计时，全部松开则停止。
+ *       只有接上调度器（attachRepeatTimer）的键盘按这个逻辑重复，并忽略输入事件的重复；
+ *       没有接的键盘靠输入事件重复到来，每次都重新锁存一次，起到自动重复的作用；
  *       本模块不挂总线，由主机装配里的主板接到 $C000 一带。
  * ------------------------------------------------------------------------
  */
@@ -32,16 +36,34 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/hardware/scheduler.hpp"
+
 namespace ember::logic::hardware {
 
-/** 键盘的机型：中华学习机，或苹果 II/II+（没有小写与中文功能键）。 */
-enum class Apple2KeyboardModel : std::uint8_t { CecI, AppleII };
+/** 键盘的机型：中华学习机、苹果 II/II+（没有小写与中文功能键）或苹果 IIe（有小写，没有中文功能键）。 */
+enum class Apple2KeyboardModel : std::uint8_t { CecI, AppleII, AppleIIe };
 
 /** 苹果 II 类机器的键盘。 */
-class KeyboardApple2 final {
+class KeyboardApple2 final : public contracts::hardware::EventListener {
  public:
   /** @param model 键盘的机型。 */
   explicit KeyboardApple2(Apple2KeyboardModel model = Apple2KeyboardModel::CecI) : model_(model) {}
+
+  /** 自动重复的计时单位：视频扫描器每隔 16 帧给出一个 1/4 秒周期。 */
+  static constexpr int QUARTER_SECOND_FRAMES = 16;
+  /** 起始延迟：按下后经过这么多个 1/4 秒周期的边沿才开始重复。 */
+  static constexpr int REPEAT_DELAY_EDGES = 3;
+  /** 重复的间隔：每隔这么多帧重新锁存一次。 */
+  static constexpr int REPEAT_INTERVAL_FRAMES = 4;
+
+  /**
+   * 接上调度器，键盘从此按苹果 IIe 的自动重复运行。
+   * @param scheduler 调度器，必须活得比键盘长。
+   * @param frameTicks 视频一帧的主时钟拍数（计数从时钟归零起自由运行）。
+   */
+  void attachRepeatTimer(contracts::hardware::Scheduler& scheduler, contracts::hardware::MasterTime frameTicks);
+
+  void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
 
   /**
    * 按下或松开一个键。
@@ -98,6 +120,16 @@ class KeyboardApple2 final {
   bool solidApple_{false};
   /** 按着的非修饰键。 */
   std::vector<std::string> down_;
+  /** 自动重复用的调度器；空表示不按真机重复。 */
+  contracts::hardware::Scheduler* scheduler_{nullptr};
+  contracts::hardware::MasterTime frameTicks_{0};
+  /** 等待中的重复事件。 */
+  contracts::hardware::EventId pending_{contracts::hardware::NO_EVENT};
+
+  /** 按下新键：从现在起重新计起始延迟。 */
+  void restartRepeat();
+  /** 停止重复并取消等待中的事件。 */
+  void stopRepeat();
 };
 
 }  // namespace ember::logic::hardware

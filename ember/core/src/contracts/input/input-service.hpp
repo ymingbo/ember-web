@@ -41,6 +41,13 @@ class InputService {
   /** 松开注入的全部键、手柄口清零、注入的手柄断开。 */
   virtual void releaseAll() = 0;
 
+  /**
+   * 把文字当作按键敲进机器；正在输入时调用就停止输入。结束或停止时发出 input.typingFinished。
+   * @return 调用之后是否正在输入。
+   * @throws shared::CoreError input.noKeyboard：没有开机，或键盘不属于机器。
+   */
+  virtual bool typeText(const std::string& text) = 0;
+
   /** 是否给经典 FC 接上了 Family BASIC 键盘；每次启动都是未接入，不保存。 */
   [[nodiscard]] virtual bool familyKeyboard() const = 0;
 

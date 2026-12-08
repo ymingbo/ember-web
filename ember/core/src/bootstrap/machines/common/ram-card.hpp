@@ -1,17 +1,17 @@
 /*
  * ------------------------------------------------------------------------
- * 名称：hanzi-card.hpp
- * 说明：苹果类机型的汉卡：槽 4 的 128K 字库卡，字库是只读的，经设备选择地址切块后
- *       在 $D000-$FFFF 窗口里把字模读给 CPU。
+ * 名称：ram-card.hpp
+ * 说明：苹果类机型的汉卡：槽 4 的 128K 内存卡（土星式，8 个 16K 内存块），出厂预装汉字字库，经设备选择地址切块后
+ *       在 $D000-$FFFF 窗口里把字模读给 CPU，读写方式与语言卡相同。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-12-03
  * 备注：寻址按中西文 dBASE II 的汉字程序（CD128）的用法实现，卡本身的资料没有收集到：
  *       设备选择地址 $C0n0-$C0nF（n 为 8 加槽号）：
- *       $C0n4-$C0n7、$C0nC-$C0nF 选字库块（块号 = 地址位 1..0 加地址位 3 左移一位，共 8 块）；
- *       $C0n0-$C0n3、$C0n8-$C0nB 里地址位 1..0 为 00、11 时卡驱动窗口，01、10 时窗口回到主板，
+ *       $C0n4-$C0n7、$C0nC-$C0nF 选内存块（块号 = 地址位 1..0 加地址位 3 左移一位，共 8 块）；
+ *       $C0n0-$C0n3、$C0n8-$C0nB 里地址位 1..0 为 00、11 时卡驱动窗口（读 RAM），01、10 时窗口回到主板，
  *       地址位 3 选 bank 2/bank 1（与语言卡的窗口布局相同：bank 1 的 4K、bank 2 的 4K
- *       与 $E000-$FFFF 的 8K）。卡驱动窗口时对窗口的写不进卡里。
+ *       与 $E000-$FFFF 的 8K）；奇数地址允许写、偶数地址禁止写，写允许打开时卡接收这段空间的写。
  * ------------------------------------------------------------------------
  */
 
@@ -23,8 +23,8 @@
 
 namespace ember::bootstrap {
 
-/** 汉卡；上电时装入字库，之后只读。 */
-class HanziCard final {
+/** 汉卡：128K 内存卡，上电时装入字库，之后可读可写。 */
+class RamCard128 final {
  public:
   /** 一个字库块的大小。 */
   static constexpr std::size_t BLOCK_SIZE = 16 * 1024;
@@ -34,12 +34,12 @@ class HanziCard final {
   static constexpr std::size_t MEMORY_SIZE = BLOCK_SIZE * BLOCK_COUNT;
 
   /** @param slot 槽号（1-7）。 */
-  explicit HanziCard(unsigned slot);
+  explicit RamCard128(unsigned slot);
 
-  /** 上电：装入字库，复位开关。 */
+  /** 上电：内存清零后装入字库，并复位开关。 */
   void powerOn();
 
-  /** 复位：回到窗口归主板、块 0、bank 2。 */
+  /** 复位：开关回到窗口归主板、禁止写、块 0、bank 2，内存内容保留。 */
   void reset();
 
   /** 偏移（$C000 起）是否是本卡的设备选择地址。 */
@@ -51,13 +51,20 @@ class HanziCard final {
   /** 卡是否正在驱动 $D000-$FFFF 的读。 */
   [[nodiscard]] bool drivesWindow() const { return driveWindow_; }
 
-  /** $D000-$FFFF 的地址在当前块与 bank 下对应的字库偏移。 */
+  /** 卡是否接收 $D000-$FFFF 的写。 */
+  [[nodiscard]] bool writesRam() const { return writeRam_; }
+
+  /** 写 $D000-$FFFF 在当前块与 bank 下的内容。 */
+  void write(std::uint16_t address, std::uint8_t value) { memory_[offset(address)] = value; }
+
+  /** $D000-$FFFF 的地址在当前块与 bank 下对应的卡上内存偏移。 */
   [[nodiscard]] std::size_t offset(std::uint16_t address) const;
 
-  /** 卡上的字库（只读）。 */
+  /** 卡上全部内存，调试读写用。 */
+  [[nodiscard]] std::vector<std::uint8_t>& memory() { return memory_; }
   [[nodiscard]] const std::vector<std::uint8_t>& memory() const { return memory_; }
 
-  /** 当前选中的字库块（0-7）。 */
+  /** 当前选中的内存块（0-7）。 */
   [[nodiscard]] unsigned block() const { return block_; }
 
  private:
@@ -66,6 +73,7 @@ class HanziCard final {
   unsigned block_{0};
   bool bank2_{true};
   bool driveWindow_{false};
+  bool writeRam_{false};
 };
 
 }  // namespace ember::bootstrap

@@ -79,13 +79,14 @@ api::TapeStatus tapeStatusOf(hw::TapeControl& deck) {
 MediaManager::MediaManager(std::shared_ptr<api::FloppyImageStore> store, std::shared_ptr<api::TapeStore> tapeStore, std::shared_ptr<contracts::runtime::RuntimeService> runtime,
                            std::shared_ptr<platform::EventSink> events, std::shared_ptr<api::PrinterRecord> printerRecord, std::shared_ptr<hw::TapeControl> deck,
                            std::vector<std::shared_ptr<hw::FloppyDrive>> floppyDrives, std::shared_ptr<platform::ErrorLog> errors, std::shared_ptr<platform::FileWatchFactory> watchFactory, bool autoSave,
-                           std::chrono::milliseconds retryInterval)
+                           std::chrono::milliseconds retryInterval, std::shared_ptr<contracts::devices::DeviceService> devices)
     : store_(std::move(store)),
       tapeStore_(std::move(tapeStore)),
       runtime_(std::move(runtime)),
       events_(std::move(events)),
       printerRecord_(std::move(printerRecord)),
       deck_(std::move(deck)),
+      devices_(std::move(devices)),
       drives_(std::move(floppyDrives)),
       errors_(std::move(errors)),
       watchFactory_(std::move(watchFactory)),
@@ -466,6 +467,7 @@ api::MediaPrinterSetPaperResult MediaManager::printerSetPaper(const api::MediaPr
 void MediaManager::motorChanged(unsigned drive, bool /*on*/) { publishChanged(static_cast<std::int64_t>(drive)); }
 
 api::MediaTapeLoadResult MediaManager::tapeLoad(const api::MediaTapeLoadParams& params) {
+  rejectIfPhysical();
   auto source = tapeStore_->open(params.path);
   auto status = withDeck([&](hw::TapeControl& deck) {
     if (deck.mode() != hw::TapeMode::Stopped) throw shared::CoreError(api::ERROR_TAPE_BUSY, "磁带机正在播放或录音，请先停止");
@@ -478,6 +480,7 @@ api::MediaTapeLoadResult MediaManager::tapeLoad(const api::MediaTapeLoadParams& 
 }
 
 api::MediaTapeEjectResult MediaManager::tapeEject() {
+  rejectIfPhysical();
   bool hadTape = false;
   auto status = withDeck([&](hw::TapeControl& deck) {
     hadTape = deck.loaded();
@@ -490,6 +493,7 @@ api::MediaTapeEjectResult MediaManager::tapeEject() {
 }
 
 api::MediaTapePlayResult MediaManager::tapePlay() {
+  rejectIfPhysical();
   auto status = withDeck([](hw::TapeControl& deck) {
     if (!deck.loaded()) throw shared::CoreError(api::ERROR_NO_TAPE, "磁带机里没有磁带");
     if (!deck.connected()) throw shared::CoreError(api::ERROR_TAPE_NOT_CONNECTED, "主机没有通电，磁带机不能播放");
@@ -500,6 +504,7 @@ api::MediaTapePlayResult MediaManager::tapePlay() {
 }
 
 api::MediaTapeRecordResult MediaManager::tapeRecord(const api::MediaTapeRecordParams& params) {
+  if (devices_ != nullptr && devices_->tapePhysical()) return recordLiveInput(params);
   if (!params.path) return recordOverLoadedTape();
   const std::string& path = *params.path;
   auto status = withDeck([&](hw::TapeControl& deck) {
@@ -511,6 +516,24 @@ api::MediaTapeRecordResult MediaManager::tapeRecord(const api::MediaTapeRecordPa
   restartAnalysis({}, status.serial);
   publishTapeChanged();
   return api::MediaTapeRecordResult{std::move(status)};
+}
+
+api::MediaTapeRecordResult MediaManager::recordLiveInput(const api::MediaTapeRecordParams& params) {
+  if (!params.path) throw shared::CoreError(api::ERROR_PHYSICAL_ATTACHED, "磁带机接入了物理设备，录音需要先选择保存声音的 WAV 文件");
+  const auto capture = devices_->tapeCapture();
+  if (capture.recording) throw shared::CoreError(api::ERROR_TAPE_BUSY, "正在把声音输入录成文件，请先停止");
+  constexpr const char* kNotOpen = "主机没有通电或声音输入没有连接，不能录音";
+  if (!capture.inputOpen) throw shared::CoreError(api::ERROR_TAPE_NOT_CONNECTED, kNotOpen);
+  if (!devices_->startTapeCapture(tapeStore_->createCapture(*params.path))) throw shared::CoreError(api::ERROR_TAPE_NOT_CONNECTED, kNotOpen);
+  publishTapeChanged();
+  return api::MediaTapeRecordResult{currentTape()};
+}
+
+api::TapeStatus MediaManager::currentTape() {
+  api::TapeStatus status;
+  runtime_->runOnSimulation([&] { status = readTape(); });
+  fillPhysical(status);
+  return status;
 }
 
 api::MediaTapeRecordResult MediaManager::recordOverLoadedTape() {
@@ -539,6 +562,17 @@ api::MediaTapeRecordResult MediaManager::recordOverLoadedTape() {
 }
 
 api::MediaTapeStopResult MediaManager::tapeStop() {
+  if (devices_ != nullptr && devices_->tapePhysical()) {
+    // 物理接入时只结束声音输入的录音，文件写完就行，不载入磁带机
+    try {
+      devices_->stopTapeCapture();
+    } catch (...) {
+      publishTapeChanged();
+      throw;
+    }
+    publishTapeChanged();
+    return api::MediaTapeStopResult{currentTape()};
+  }
   std::string recordedPath;
   double stopPosition = 0;
   auto status = withDeck([&](hw::TapeControl& deck) {
@@ -567,13 +601,28 @@ api::MediaTapeStopResult MediaManager::tapeStop() {
   return api::MediaTapeStopResult{std::move(status)};
 }
 
-api::MediaTapeStatusResult MediaManager::tapeStatus() {
-  api::TapeStatus status;
-  runtime_->runOnSimulation([&] { status = readTape(); });
-  return api::MediaTapeStatusResult{std::move(status)};
+api::MediaTapeStatusResult MediaManager::tapeStatus() { return api::MediaTapeStatusResult{currentTape()}; }
+
+void MediaManager::rejectIfPhysical() const {
+  if (devices_ != nullptr && devices_->tapePhysical()) throw shared::CoreError(api::ERROR_PHYSICAL_ATTACHED, "磁带机已接入物理设备，载入、取出、播放和定位都不可用；在“设置→设备接入”里改回虚拟磁带机后使用");
+}
+
+void MediaManager::fillPhysical(api::TapeStatus& status) const {
+  status.physical = api::TapePhysicalStatus{};
+  if (devices_ == nullptr || !devices_->tapePhysical()) return;
+  const auto tape = devices_->getAttachments().tape;
+  status.physical.attached = true;
+  if (tape.input) status.physical.inputName = tape.input->name;
+  if (tape.output) status.physical.outputName = tape.output->name;
+  status.physical.inputConnected = tape.inputConnected;
+  status.physical.outputConnected = tape.outputConnected;
+  const auto capture = devices_->tapeCapture();
+  status.physical.recording = capture.recording;
+  status.physical.recordedSeconds = capture.recording ? capture.seconds : 0;
 }
 
 api::MediaTapeSeekResult MediaManager::tapeSeek(const api::MediaTapeSeekParams& params) {
+  rejectIfPhysical();
   auto status = withDeck([&](hw::TapeControl& deck) {
     if (!deck.loaded()) throw shared::CoreError(api::ERROR_NO_TAPE, "磁带机里没有磁带");
     if (deck.mode() == hw::TapeMode::Recording) throw shared::CoreError(api::ERROR_TAPE_BUSY, "磁带机正在录音，不能定位");
@@ -584,6 +633,7 @@ api::MediaTapeSeekResult MediaManager::tapeSeek(const api::MediaTapeSeekParams& 
 }
 
 api::MediaTapeTimelineResult MediaManager::tapeTimeline() {
+  rejectIfPhysical();
   std::lock_guard lock(timelineMutex_);
   return api::MediaTapeTimelineResult{timeline_};
 }

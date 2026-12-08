@@ -105,7 +105,7 @@ const RELEASE_VERSION: string = '1.2.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.15.100';
+export const WORK_VERSION: string = '3.16.0';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -261,7 +261,15 @@ export default function App() {
     tapePlaying,
     tapeLoad,
     tapeRewind,
+    saveState,
+    loadState,
   } = useEmulator();
+
+  /* 即时存档放在内存里：存档字节块通常几百 KB，刷新页面即失效。
+     用 ref 不用 state —— 它只被读档按钮的 disabled 判断用到一次，
+     塞进 state 会让整个界面在每次存档后重渲染一遍。 */
+  const savedStateRef = useRef<Uint8Array | null>(null);
+  const [hasSavedState, setHasSavedState] = useState(false);
 
   /* ---- 界面音效 ----
      一次事件委托搞定全站：所有 <button> 按下时自动发声，不用在每个
@@ -623,6 +631,9 @@ export default function App() {
         if (ok) {
           // 换成内置机型了，下拉框回到「内置机型」语义
           setLoadedFromLocal(false);
+          /* 换了机型，旧存档的机型与卡带都对不上，读回去必然抛 stateCorrupt —— 直接作废。 */
+          savedStateRef.current = null;
+          setHasSavedState(false);
           powerOn();
           /* 开机了就把面板让开 —— 面板盖着画面没法操作机器。
              只在真的盖住画面时才收，没盖住就保持原样（用户可能还在面板里调设置）。 */
@@ -637,6 +648,33 @@ export default function App() {
     },
     [loadRom, powerOn, collapseDrawerIfCoveringScreen],
   );
+
+  /* 即时存档与读档。
+     存档字节块放内存里，不落盘 —— 刷新页面即失效，要长期留着得另外做下载功能。
+     读档要求主机与卡带和存档时是同一种，换过机型就得重新存。 */
+  const handleSaveState = useCallback(() => {
+    const data = saveState();
+    if (!data) {
+      /* 上游到 0.10.7 只有 FC 卡带机型实现了存档，学习机（裕兴、步步高、
+         小霸王、邦谷、金字塔、中华学习机、苹果）都还没实现，会抛
+         hardware.stateUnsupported。这不是移植缺漏，是上游的功能边界。 */
+      setRenderError('这台机型还不支持存档（目前只有普通 FC 卡带可以存）');
+      return;
+    }
+    savedStateRef.current = data;
+    setHasSavedState(true);
+    uiSfx.relay();
+  }, [saveState]);
+
+  const handleLoadState = useCallback(() => {
+    const data = savedStateRef.current;
+    if (!data) return;
+    if (!loadState(data)) {
+      setRenderError('读档失败：存档与当前机型或卡带对不上');
+      return;
+    }
+    uiSfx.relay();
+  }, [loadState]);
 
   /* 下拉框选择：选中内置机型就加载并开机。
      浏览本地 ROM 由下拉框旁边的按钮负责，不占选项；
@@ -965,6 +1003,17 @@ export default function App() {
                 disabled={state.status !== 'running' && state.status !== 'paused'}
               >
                 {state.status === 'paused' ? '继续' : '暂停'}
+              </button>
+            </div>
+            {/* 即时存档：存的是主机与卡带的完整可变状态（时钟、CPU、PPU、APU、各片 RAM、卡带），
+                不含磁带机与软驱 —— 那两个是独立设备，上游的存档约定如此。
+                存下来的字节块放内存里，刷新页面就没了；要长期保存得靠浏览器下载。 */}
+            <div className="panel-row">
+              <button className="btn" onClick={handleSaveState} disabled={!running}>
+                存档
+              </button>
+              <button className="btn" onClick={handleLoadState} disabled={!running || !hasSavedState}>
+                读档
               </button>
             </div>
           </div>

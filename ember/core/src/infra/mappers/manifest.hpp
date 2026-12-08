@@ -217,11 +217,12 @@ struct TableDecl {
   std::uint32_t bits{0};
 };
 
-/** 磁带数据线的比较器。 */
+/** 磁带数据线的比较器；adaptiveMs 不为 0 时比较之前先按最近这么多毫秒的峰值居中并归一。 */
 struct TapeComparatorDecl {
   std::int32_t low{0};
   std::int32_t high{0};
   bool invert{false};
+  std::uint32_t adaptiveMs{0};
 };
 
 /**

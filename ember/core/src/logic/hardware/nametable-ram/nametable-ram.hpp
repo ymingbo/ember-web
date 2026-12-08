@@ -18,6 +18,7 @@
 
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/cartridge-slot.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -52,6 +53,17 @@ class NametableRam final : public contracts::hardware::BusDevice {
 
   /** 全部清为指定的值（上电或测试用）。 */
   void fill(std::uint8_t value) { ram_.fill(value); }
+
+  /** 存档：2K 显存的全部字节。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("NTRM"));
+    out.bytes(ram_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("NTRM"));
+    in.bytes(ram_);
+  }
 
   /** 调试写入：直接改 2K 显存的一个字节。 */
   void poke(std::size_t index, std::uint8_t value) { ram_.at(index) = value; }

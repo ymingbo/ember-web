@@ -442,6 +442,47 @@ class WavTapeSink final : public hw::TapeSink {
   bool finished_{false};
 };
 
+/** 实时输入的录音文件：立体声、16 位、96 kHz，与磁带的声音来源同一种格式。 */
+class WavCaptureSink final : public hw::TapeCaptureSink {
+ public:
+  WavCaptureSink(const fs::path& file, const std::string& display) : stream_(file, std::ios::binary | std::ios::trunc), display_(display) {
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法创建录音文件：" + display);
+    const auto header = wavHeader(hw::TapeSource::SAMPLE_RATE, 2);
+    stream_.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法写入录音文件：" + display);
+  }
+
+  ~WavCaptureSink() override {
+    try {
+      finish();
+    } catch (...) {
+      // 析构时无法再报告，文件头保留占位的大小。
+    }
+  }
+
+  void write(const std::int16_t* interleaved, std::size_t frames) override {
+    if (finished_) return;
+    writeSamples(stream_, interleaved, frames * 2);
+    dataBytes_ += frames * 4;
+  }
+
+  void finish() override {
+    if (finished_) return;
+    finished_ = true;
+    patchWavSizes(stream_, dataBytes_);
+    stream_.flush();
+    const bool ok = static_cast<bool>(stream_);
+    stream_.close();
+    if (!ok) throw shared::CoreError(api::ERROR_SAVE_FAILED, "录音文件写入失败：" + display_);
+  }
+
+ private:
+  std::ofstream stream_;
+  std::string display_;
+  std::uint64_t dataBytes_{0};
+  bool finished_{false};
+};
+
 /**
  * 在已有的 WAV 磁带上从某个帧开始录音的去向：先写到临时文件，依次是原磁带这个位置之前的内容（构造时复制）、新录的内容（左右声道相同）、
  * 原磁带录音结束处之后的内容（finish 时复制），写完再替换原文件；中途出错或没有 finish 就销毁时原文件不动。
@@ -584,6 +625,8 @@ std::unique_ptr<hw::TapeSource> DiskTapeStore::open(const std::string& path) con
 }
 
 std::unique_ptr<hw::TapeSink> DiskTapeStore::create(const std::string& path) const { return std::make_unique<WavTapeSink>(toPath(path), path); }
+
+std::unique_ptr<hw::TapeCaptureSink> DiskTapeStore::createCapture(const std::string& path) const { return std::make_unique<WavCaptureSink>(toPath(path), path); }
 
 std::unique_ptr<hw::TapeSink> DiskTapeStore::overwrite(const std::string& path, double startSeconds) const {
   const fs::path file = toPath(path);

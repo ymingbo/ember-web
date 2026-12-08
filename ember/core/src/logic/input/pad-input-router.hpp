@@ -22,6 +22,7 @@
 
 #include "contracts/input/input-binding-service.hpp"
 #include "contracts/runtime/input-hook.hpp"
+#include "logic/input/text-typist.hpp"
 
 namespace ember::logic::input {
 
@@ -35,11 +36,16 @@ class PadInputRouter final : public contracts::runtime::InputHook {
   /** 同时记录的实体手柄个数（Gamepad.index 的上限加 1）。 */
   static constexpr std::size_t MAX_GAMEPADS = 16;
 
-  explicit PadInputRouter(std::shared_ptr<contracts::input::InputBindingService> bindings);
+  /**
+   * @param typist 文字输入器：每帧交给它推进输入；
+   * 主机换了或电源变了时丢弃它的输入；为空时没有文字输入。
+   */
+  explicit PadInputRouter(std::shared_ptr<contracts::input::InputBindingService> bindings, std::shared_ptr<TextTypist> typist = nullptr);
 
   bool handle(const contracts::hardware::InputEvent& event, contracts::hardware::Machine& machine) override;
   void frameCompleted(contracts::hardware::Machine& machine) override;
   void machineChanged() override;
+  void stateRestored(contracts::hardware::Machine& machine) override;
 
  private:
   /** 一个实体手柄最近上报的状态。 */
@@ -56,6 +62,7 @@ class PadInputRouter final : public contracts::runtime::InputHook {
   [[nodiscard]] const GamepadState* gamepadOf(const contracts::input::PadGamepadAssignment& assignment) const;
 
   std::shared_ptr<contracts::input::InputBindingService> bindings_;
+  std::shared_ptr<TextTypist> typist_;
   std::set<std::string> heldKeys_;
   std::array<GamepadState, MAX_GAMEPADS> gamepads_;
   /** 上一次设置到各手柄口的掩码，及是否设置过。 */

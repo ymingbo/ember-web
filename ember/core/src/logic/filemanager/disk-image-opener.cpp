@@ -18,6 +18,7 @@
 #include "contracts/filemanager/filemanager-error.hpp"
 #include "logic/filemanager/apple-dos-file-system.hpp"
 #include "logic/filemanager/apple-image.hpp"
+#include "logic/filemanager/cpm-file-system.hpp"
 #include "logic/filemanager/disk-text.hpp"
 #include "logic/filemanager/fat-file-system.hpp"
 #include "logic/filemanager/pascal-file-system.hpp"
@@ -63,19 +64,20 @@ class OwningFileSystem final : public api::DiskFileSystem {
 std::unique_ptr<api::DiskFileSystem> openApple(std::vector<std::uint8_t>& image, const AppleIdentity& identity, bool writable) {
   if (identity.kind == AppleKind::ProDos) return ProDosFileSystem::open(image, identity, writable);
   if (identity.kind == AppleKind::Pascal) return PascalFileSystem::open(image, identity);
+  if (identity.kind == AppleKind::CpM) return CpmFileSystem::open(image, identity);
   // DOS 3.2 只读：列目录与导出。
   if (identity.kind == AppleKind::Dos32) return AppleDosFileSystem::open(image, identity, false);
   return AppleDosFileSystem::open(image, identity, writable);
 }
 
-/** 认不出文件系统时的格式说明：不凭大小猜格式（苹果 35 道盘与金字塔盘都是 143360 字节）。 */
+/** 认不出文件系统时的格式说明：不凭大小猜格式（苹果 35 道盘与金字塔盘都是 143360 字节）；大小是苹果扇区镜像（35 到 40 道）的，说明它没有文件系统（纯数据盘、防拷贝盘）。 */
 void describeUnopenable(const std::vector<std::uint8_t>& image, IdentifiedImage& result) {
   if (!image.empty() && std::all_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte == 0; })) {
     result.formatId = "blank";
     result.formatName = "空白（未格式化）";
   } else {
     result.formatId = "unknown";
-    result.formatName = "未识别";
+    result.formatName = shared::appleSectorTrackCount(shared::parseAppleContainer(image).dataSize) != 0 ? "无文件系统的数据盘" : "未识别";
   }
 }
 

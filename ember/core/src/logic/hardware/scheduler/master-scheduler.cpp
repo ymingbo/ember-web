@@ -76,4 +76,23 @@ void MasterScheduler::reset() {
   timeById_.clear();
 }
 
+std::optional<hw::PendingEvent> MasterScheduler::pending(hw::EventId id) const {
+  const auto found = timeById_.find(id);
+  if (found == timeById_.end()) return std::nullopt;
+  return hw::PendingEvent{found->second, queue_.at(Key{found->second, id}).tag};
+}
+
+void MasterScheduler::restoreClock(hw::MasterTime now, hw::EventId nextId) {
+  if (advancing_) throw shared::CoreError(hw::ERROR_CLOCK_INVALID_ADVANCE, "事件回调中不能读档");
+  now_ = now;
+  nextId_ = nextId;
+  queue_.clear();
+  timeById_.clear();
+}
+
+void MasterScheduler::restoreEvent(hw::EventId id, hw::MasterTime when, hw::EventListener& listener, std::uint32_t tag) {
+  queue_.emplace(Key{when, id}, Entry{&listener, tag});
+  timeById_.emplace(id, when);
+}
+
 }  // namespace ember::logic::hardware

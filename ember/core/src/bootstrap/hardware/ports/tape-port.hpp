@@ -19,6 +19,7 @@
 
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/input-port-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 
 namespace ember::bootstrap::hardware {
@@ -37,6 +38,17 @@ class TapePort final : public contracts::hardware::InputPortDevice {
 
   /** 读 $4016：位 1 是磁带送回的信号，读回没有使能时为 0。 */
   contracts::hardware::BusRead read(std::uint16_t address) override;
+
+  /** 存档：读回使能位（磁带机自己的状态不在这里，读档时保持现状）。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("TAPE"));
+    out.boolean(readable_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("TAPE"));
+    readable_ = in.boolean();
+  }
 
  private:
   /** 磁带机的信号线。 */

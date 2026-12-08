@@ -5,8 +5,10 @@
  *       sb97（小霸王 97 学习机，要 ROM）、sb2000（小霸王 2000 学习机，要 ROM）、
  *       bbg1（步步高软驱一号，要 ROM）、bbg98（步步高 98，要 ROM）、
  *       pec9588（金字塔 PEC-9588，要 ROM）、pec586（金字塔 PEC-586(686)，要 ROM）、
- *       yuxing（裕兴学习机，要 ROM）、bung（邦谷学习机，要 ROM）、cec1（中华学习机 CEC-I，
- *       要 ROM）、apple2（苹果 II 原版，要 ROM）与 apple2plus（苹果 II+，要 ROM）。
+ *       yuxingc、yuxingd、yuxing98、yuxingf（裕兴学习机的 C 型、D 型、98 型、F 型，同一个主机类，要 ROM）、
+ *       bung（邦谷学习机，要 ROM）、cec1、cece、cec2000（中华学习机 CEC-I、CEC-E、CEC-2000，同一个主机类，
+ *       要 ROM）、apple2（苹果 II 原版，要 ROM）、apple2plus（苹果 II+，要 ROM）、apple2e（苹果 IIe，要 ROM）
+ *       与 apple2ee（苹果 IIe 增强版，要 ROM）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -51,11 +53,14 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
    */
   [[nodiscard]] std::shared_ptr<contracts::hardware::TapeControl> tapeControl() const { return tapeDeck_; }
 
+  /** 同一台磁带机的实时接入接口：devices 模块用它把磁带接口接到电脑的声音输入与声音输出。 */
+  [[nodiscard]] std::shared_ptr<contracts::hardware::TapeLiveControl> tapeLive() const { return tapeDeck_; }
+
   /**
-   * 软驱 A：独立于主机的设备，盘片随时可以插入与取出（没有主机、
-   * 没有通电也行）；学习机创建时接入它，盘片留在里面。
+   * 软驱（0 是软驱 A，1 是软驱 B）：独立于主机的设备，盘片随时可以插入与取出（没有主机、
+   * 没有通电也行）；学习机创建时接入它们，盘片留在里面；软驱 B 只有接了第二个软驱的机型才接入。
    */
-  [[nodiscard]] std::shared_ptr<contracts::hardware::FloppyDrive> floppyDrive() const { return floppyDrive_; }
+  [[nodiscard]] contracts::hardware::FloppyDrives floppyDrives() const { return {{floppyDrive_, floppyDriveB_}}; }
 
   [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> create(const std::string& host) const override;
   [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> createWithRom(const std::string& machine, std::vector<std::uint8_t> rom,
@@ -66,6 +71,7 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
   std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity_;
   std::shared_ptr<logic::hardware::TapeDeck> tapeDeck_ = std::make_shared<logic::hardware::TapeDeck>();
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive_ = std::make_shared<logic::hardware::StandardFloppyDrive>();
+  std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB_ = std::make_shared<logic::hardware::StandardFloppyDrive>();
   /** 设备目录：带卡槽的主机按卡带声明的硬件创建输入口设备与卡带地址范围内的设备。 */
   std::shared_ptr<const contracts::hardware::HardwareCatalog> devices_;
 };

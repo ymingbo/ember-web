@@ -51,7 +51,7 @@ struct Pressed {
 
 }  // namespace
 
-PadInputRouter::PadInputRouter(std::shared_ptr<api::InputBindingService> bindings) : bindings_(std::move(bindings)) {}
+PadInputRouter::PadInputRouter(std::shared_ptr<api::InputBindingService> bindings, std::shared_ptr<TextTypist> typist) : bindings_(std::move(bindings)), typist_(std::move(typist)) {}
 
 bool PadInputRouter::handle(const hw::InputEvent& event, hw::Machine& machine) {
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) {
@@ -81,9 +81,19 @@ bool PadInputRouter::handle(const hw::InputEvent& event, hw::Machine& machine) {
 void PadInputRouter::frameCompleted(hw::Machine& machine) {
   ++frameTick_;
   apply(machine);
+  if (typist_ != nullptr) typist_->frameCompleted(machine, heldKeys_);
 }
 
-void PadInputRouter::machineChanged() { appliedValid_.fill(false); }
+void PadInputRouter::machineChanged() {
+  appliedValid_.fill(false);
+  if (typist_ != nullptr) typist_->discard();
+}
+
+void PadInputRouter::stateRestored(hw::Machine& machine) {
+  machineChanged();
+  /* 读档换掉了主机里的按键状态：立即按现在按着的键重设，之后经调试服务设置的手柄值才不会在下一帧被覆盖。 */
+  apply(machine);
+}
 
 const PadInputRouter::GamepadState* PadInputRouter::gamepadOf(const api::PadGamepadAssignment& assignment) const {
   std::int64_t seen = 0;

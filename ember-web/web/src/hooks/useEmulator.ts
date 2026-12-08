@@ -762,6 +762,47 @@ export function useEmulator() {
   }, []);
 
   // ------------------------------------------------------------------
+  // 存档与读档
+  // ------------------------------------------------------------------
+  /* 存档：拿主机与卡带的完整可变状态（时钟、调度器、CPU、PPU、APU、各片 RAM、卡带）。
+     核心在堆上分配一块内存交给我们，拷进 Uint8Array 之后必须 _free 掉，
+     否则每存一次档漏一份（存档约几百 KB）。 */
+  const saveState = useCallback((): Uint8Array | null => {
+    const instance = instanceRef.current;
+    const Module = getModule();
+    if (!instance || !Module) return null;
+
+    /* 尺寸走 lastStateSize 属性（Embind 没有引用出参，与 floppyGetImage 同一套约定）。
+       核心分配的那块内存要 freeState 释放，否则每存一次档漏一份。 */
+    const addr = instance.saveState();
+    const size = instance.lastStateSize;
+    if (addr === 0 || size === 0) return null;
+    try {
+      const data = new Uint8Array(size);
+      data.set(Module.HEAPU8.subarray(addr, addr + size));
+      return data;
+    } finally {
+      instance.freeState(addr);
+    }
+  }, []);
+
+  /* 读档：把状态恢复进主机。主机与卡带必须和存档时是同一种，
+     对不上核心会抛 hardware.stateCorrupt，这里返回 false。 */
+  const loadState = useCallback((data: Uint8Array): boolean => {
+    const instance = instanceRef.current;
+    const Module = getModule();
+    if (!instance || !Module || data.length === 0) return false;
+    const ptr = Module._malloc(data.length);
+    if (!ptr) return false;
+    try {
+      Module.HEAPU8.set(data, ptr);
+      return instance.loadState(ptr, data.length);
+    } finally {
+      Module._free(ptr);
+    }
+  }, []);
+
+  // ------------------------------------------------------------------
   // 打印机
   // ------------------------------------------------------------------
   const getPrinterLastPage = useCallback((): PrinterPageInfo | null => {
@@ -1022,6 +1063,8 @@ export function useEmulator() {
     floppySetWriteProtected,
     floppyEject,
     floppySaveImage,
+    saveState,
+    loadState,
     // 打印机
     printerPages,
     getPrinterLastPage,

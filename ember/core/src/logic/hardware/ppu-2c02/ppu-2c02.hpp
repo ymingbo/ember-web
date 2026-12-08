@@ -28,6 +28,7 @@
 #include "contracts/hardware/ppu-bus.hpp"
 #include "contracts/hardware/ppu.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -104,6 +105,15 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
   void setTiming(int scanlinesPerFrame, int vblankLine, bool oddFrameSkip);
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override;
   [[nodiscard]] std::uint64_t frameCount() const override { return frameCount_; }
+
+  /**
+   * 存档：全部寄存器、滚动、OAM、调色板、渲染流水线、精灵评估、扫描位置、等待中的事件与两块帧缓冲；
+   * 制式、时钟域、调色板颜色表等由装配决定，不存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：调度器已经按存档恢复了时钟，这里把事件按原编号登记回来。 */
+  void loadState(contracts::hardware::StateReader& in);
 
   /* EventListener */
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;

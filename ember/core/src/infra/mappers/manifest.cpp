@@ -461,12 +461,18 @@ TapeDecl readTape(const json& item, const std::string& path) {
   if (const json* comparator = json_fields::find(item, "comparator")) {
     const std::string comparatorPath = path + ".comparator";
     json_fields::requireObject(*comparator, comparatorPath);
-    json_fields::rejectUnknown(*comparator, comparatorPath, {"low", "high", "invert"});
+    json_fields::rejectUnknown(*comparator, comparatorPath, {"low", "high", "invert", "adaptive"});
     TapeComparatorDecl value;
     value.low = static_cast<std::int32_t>(readInt(*comparator, "low", comparatorPath, -32768, 32767));
     value.high = static_cast<std::int32_t>(readInt(*comparator, "high", comparatorPath, -32768, 32767));
     if (value.low >= value.high) fail(comparatorPath + ".low 必须小于 high");
     value.invert = readFlag(*comparator, "invert", comparatorPath);
+    if (const json* adaptive = json_fields::find(*comparator, "adaptive")) {
+      const std::string adaptivePath = comparatorPath + ".adaptive";
+      json_fields::requireObject(*adaptive, adaptivePath);
+      json_fields::rejectUnknown(*adaptive, adaptivePath, {"releaseMs"});
+      value.adaptiveMs = static_cast<std::uint32_t>(readInt(*adaptive, "releaseMs", adaptivePath, 1, 1000));
+    }
     decl.comparator = value;
   }
   if (const json* timer = json_fields::find(item, "timer")) {

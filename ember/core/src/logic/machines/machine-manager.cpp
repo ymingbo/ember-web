@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <span>
 #include <utility>
 
 #include "contracts/machines/machines-error.hpp"
@@ -39,11 +40,13 @@ constexpr std::size_t YUXING_PRG_SIZE = 1024 * 1024;
 /** 邦谷的 ROM：32KB（邦谷博士 PC Jr. 的 BIOS）或 128KB（KW2000、KW3000 的 BIOS，四组 32KB）。 */
 constexpr std::size_t BUNG_PRG_SIZE = 32 * 1024;
 constexpr std::size_t BUNG_KW_EXTRA_SIZE = 96 * 1024;
-/** 中华学习机 CEC-I 的 ROM：64KB（U7 与 U35 两块 32KB 的芯片依次拼成），后面可以再接 256KB 的汉字字库。 */
-constexpr std::size_t CEC1_PRG_SIZE = 64 * 1024;
-constexpr std::size_t CEC1_LIBRARY_SIZE = 256 * 1024;
+/** 中华学习机（CEC-I、CEC-E、CEC-2000）的 ROM：64KB（两块 32KB 的程序芯片依次拼成），后面可以再接 256KB 的汉字字库。 */
+constexpr std::size_t CEC_PRG_SIZE = 64 * 1024;
+constexpr std::size_t CEC_LIBRARY_SIZE = 256 * 1024;
 /** 苹果 II 原版与 II+ 的系统 ROM：12KB（$D000-$FFFF）。 */
 constexpr std::size_t APPLE2_PRG_SIZE = 12 * 1024;
+/** 苹果 IIe 与苹果 IIe（增强版）的系统 ROM：16KB（$C000-$FFFF，前 4KB 是内部 ROM）。 */
+constexpr std::size_t APPLE2E_PRG_SIZE = 16 * 1024;
 
 /** 路径里最后一段（文件名）；两种分隔符都认。 */
 std::string baseName(const std::string& path) {
@@ -56,6 +59,24 @@ void requireRomName(const std::string& fileName) {
   std::string extension = fileName.size() >= 4 ? fileName.substr(fileName.size() - 4) : std::string();
   std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
   if (extension != ".rom") throw shared::CoreError(api::ERROR_ROM_INVALID, "ROM 文件的扩展名必须是 .rom：" + fileName);
+}
+
+/**
+ * 按内容认出一个机型的 ROM 版本：先按整个文件认；认不出且文件是“程序部分加可选部分”的大小（中华学习机在后面接了字库）时，
+ * 再按前面的程序部分认一次，只认这个机型的版本。
+ */
+std::optional<KnownRom> recognize(const std::vector<std::uint8_t>& file, const std::string& machine, std::size_t prgSize, std::size_t optionalSize) {
+  if (const auto whole = findKnownRom(shared::crc32(file)); whole && whole->machine == machine) return whole;
+  if (optionalSize == 0 || file.size() != prgSize + optionalSize) return std::nullopt;
+  const auto program = findKnownRom(shared::crc32(std::span<const std::uint8_t>(file.data(), prgSize)));
+  if (program && program->machine == machine) return program;
+  return std::nullopt;
+}
+
+/** 状态栏与文件列表里显示的 ROM 版本：认得出就是版本名，认不出用文件名。 */
+std::string versionLabel(const std::vector<std::uint8_t>& file, const std::string& fileName, const std::string& machine, std::size_t prgSize, std::size_t optionalSize) {
+  if (const auto known = recognize(file, machine, prgSize, optionalSize)) return std::string(known->version);
+  return romLabel(shared::crc32(file), fileName);
 }
 
 }  // namespace
@@ -71,11 +92,18 @@ MachineManager::MachineManager(std::shared_ptr<api::RomStorage> storage, std::sh
                {"bbg98", "步步高 98", true, true, BBG98_PRG_SIZE},
                {"pec9588", "金字塔 PEC-9588", true, true, PYRAMID_PRG_SIZE, 0, 2},
                {"pec586", "金字塔 PEC-586(686)", true, true, PYRAMID_PRG_SIZE},
-               {"yuxing", "裕兴", true, true, YUXING_PRG_SIZE},
+               {"yuxingc", "裕兴 C 型", true, true, YUXING_PRG_SIZE},
+               {"yuxingd", "裕兴 D 型", true, true, YUXING_PRG_SIZE},
+               {"yuxing98", "裕兴 98 型", true, true, YUXING_PRG_SIZE},
+               {"yuxingf", "裕兴 F 型", true, true, YUXING_PRG_SIZE},
                {"bung", "邦谷", true, true, BUNG_PRG_SIZE, BUNG_KW_EXTRA_SIZE},
-               {"cec1", "中华学习机 CEC-I", true, true, CEC1_PRG_SIZE, CEC1_LIBRARY_SIZE, 2, true, true},
-               {"apple2", "苹果 II", true, true, APPLE2_PRG_SIZE, 0, 2, true, true},
-               {"apple2plus", "苹果 II+", true, true, APPLE2_PRG_SIZE, 0, 2, true, true}} {}
+               {"cec1", "中华学习机 CEC-I", true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
+               {"cece", "中华学习机 CEC-E", true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
+               {"cec2000", "中华学习机 CEC-2000", true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
+               {"apple2", "苹果 II", true, true, APPLE2_PRG_SIZE, 0, 2, true, true, true},
+               {"apple2plus", "苹果 II+", true, true, APPLE2_PRG_SIZE, 0, 2, true, true, true},
+               {"apple2e", "苹果 IIe", true, true, APPLE2E_PRG_SIZE, 0, 2, true, true, true},
+               {"apple2ee", "苹果 IIe（增强版）", true, true, APPLE2E_PRG_SIZE, 0, 2, true, true, true}} {}
 
 const MachineManager::Entry& MachineManager::entry(const std::string& id) const {
   for (const Entry& candidate : entries_) {
@@ -98,13 +126,14 @@ api::MachineInfo MachineManager::info(const Entry& item) const {
   } else {
     result.z80Card = false;
   }
-  result.hanziCardAvailable = item.hanziCard;
-  if (item.hanziCard) {
-    const auto found = hanziInstalled_.find(item.id);
-    result.hanziCard = found != hanziInstalled_.end() && found->second;
+  result.ramCard128Available = item.ramCard128;
+  if (item.ramCard128) {
+    const auto found = ramCard128Installed_.find(item.id);
+    result.ramCard128 = found != ramCard128Installed_.end() && found->second;
   } else {
-    result.hanziCard = false;
+    result.ramCard128 = false;
   }
+  result.secondFloppy = item.secondFloppy;
   if (item.needsRom) {
     if (const auto stored = storage_->find(item.id)) result.rom = api::RomFile{stored->fileName, stored->size, labelOf(item, stored->fileName)};
   }
@@ -115,7 +144,7 @@ std::string MachineManager::labelOf(const Entry& item, const std::string& fileNa
   try {
     const std::vector<std::uint8_t> rom = storage_->loadFile(item.id, fileName);
     checkRom(item, rom);
-    return romLabel(shared::crc32(rom), fileName);
+    return versionLabel(rom, fileName, item.id, item.prgSize, item.optionalSize);
   } catch (const shared::CoreError&) {
     // 保存的文件读不出或已经不合格时不让清单失败，只显示文件名。
     return fileName;
@@ -127,6 +156,14 @@ void MachineManager::checkRom(const Entry& item, const std::vector<std::uint8_t>
   std::string accepted = std::to_string(item.prgSize / 1024) + "KB";
   if (item.optionalSize != 0) accepted += " 或 " + std::to_string((item.prgSize + item.optionalSize) / 1024) + "KB";
   throw shared::CoreError(api::ERROR_ROM_INVALID, item.name + " 的 ROM 必须是 " + accepted + " 的 ROM 文件，这个文件是 " + std::to_string(file.size()) + " 字节");
+}
+
+std::optional<KnownRom> MachineManager::identify(const std::vector<std::uint8_t>& file) const {
+  if (const auto whole = findKnownRom(shared::crc32(file))) return whole;
+  for (const Entry& candidate : entries_) {
+    if (const auto program = recognize(file, candidate.id, candidate.prgSize, candidate.optionalSize)) return program;
+  }
+  return std::nullopt;
 }
 
 api::MachinesListResult MachineManager::list() const {
@@ -161,7 +198,7 @@ api::MachinesSetRomsResult MachineManager::setRoms(const api::MachinesSetRomsPar
       result.skipped.push_back(api::RomSkipped{fileName, "unrecognized"});
       continue;
     }
-    const auto known = findKnownRom(shared::crc32(file));
+    const auto known = identify(file);
     if (!known) {
       result.skipped.push_back(api::RomSkipped{fileName, "unrecognized"});
       continue;
@@ -220,7 +257,7 @@ std::optional<contracts::runtime::MachineRom> MachineManager::currentRom(const s
   contracts::runtime::MachineRom result;
   result.rom = storage_->load(target.id);
   checkRom(target, result.rom);
-  result.label = romLabel(shared::crc32(result.rom), stored->fileName);
+  result.label = versionLabel(result.rom, stored->fileName, target.id, target.prgSize, target.optionalSize);
   return result;
 }
 
@@ -231,7 +268,7 @@ api::MachinesBootResult MachineManager::boot(const api::MachinesBootParams& para
   if (!storage_->find(target.id)) throw shared::CoreError(api::ERROR_NO_ROM, target.name + " 还没有添加 ROM，请先在“设置→机型与 ROM”里添加");
   std::vector<std::uint8_t> rom = storage_->load(target.id);
   checkRom(target, rom);
-  const std::string label = romLabel(shared::crc32(rom), storage_->find(target.id)->fileName);
+  const std::string label = versionLabel(rom, storage_->find(target.id)->fileName, target.id, target.prgSize, target.optionalSize);
   const contracts::runtime::RuntimeState state = bootMachine(target, std::move(rom), label, false, params.powerOn.value_or(true), params.resume.value_or(true));
   return api::MachinesBootResult{info(target), state};
 }
@@ -242,7 +279,7 @@ api::MachinesBootWithRomResult MachineManager::bootWithRom(const api::MachinesBo
   if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, target.name + " 暂未支持");
   std::vector<std::uint8_t> rom = storage_->readSource(params.path);
   checkRom(target, rom);
-  const std::string label = romLabel(shared::crc32(rom), baseName(params.path));
+  const std::string label = versionLabel(rom, baseName(params.path), target.id, target.prgSize, target.optionalSize);
   const contracts::runtime::RuntimeState state = bootMachine(target, std::move(rom), label, true, params.powerOn.value_or(true), params.resume.value_or(true));
   return api::MachinesBootWithRomResult{info(target), state};
 }
@@ -259,9 +296,9 @@ contracts::runtime::RuntimeState MachineManager::bootMachine(const Entry& target
     const auto found = z80Installed_.find(target.id);
     request.options.z80Card = found != z80Installed_.end() && found->second;
   }
-  if (target.hanziCard) {
-    const auto found = hanziInstalled_.find(target.id);
-    request.options.hanziCard = found != hanziInstalled_.end() && found->second;
+  if (target.ramCard128) {
+    const auto found = ramCard128Installed_.find(target.id);
+    request.options.ramCard128 = found != ramCard128Installed_.end() && found->second;
   }
   return runtime_->bootMachine(std::move(request));
 }
@@ -269,9 +306,9 @@ contracts::runtime::RuntimeState MachineManager::bootMachine(const Entry& target
 api::MachinesSetCardResult MachineManager::setCard(const api::MachinesSetCardParams& params) {
   const Entry& target = entry(params.machine);
   const bool isZ80 = params.card == "z80" && target.z80Card;
-  const bool isHanzi = params.card == "hanzi" && target.hanziCard;
-  if (!isZ80 && !isHanzi) throw shared::CoreError(api::ERROR_CARD_UNSUPPORTED, target.name + " 没有这种扩展卡");
-  (isZ80 ? z80Installed_ : hanziInstalled_)[target.id] = params.installed;
+  const bool isRam128 = params.card == "ram128" && target.ramCard128;
+  if (!isZ80 && !isRam128) throw shared::CoreError(api::ERROR_CARD_UNSUPPORTED, target.name + " 没有这种扩展卡");
+  (isZ80 ? z80Installed_ : ramCard128Installed_)[target.id] = params.installed;
   events_->publish(api::MACHINES_CHANGED_EVENT, nlohmann::json(api::MachinesChangedData{target.id}));
   return api::MachinesSetCardResult{info(target)};
 }

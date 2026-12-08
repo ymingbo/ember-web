@@ -15,7 +15,10 @@
 #include <cstdint>
 
 #include "contracts/hardware/bus-device.hpp"
+#include "contracts/hardware/hardware-error.hpp"
 #include "contracts/hardware/input-event.hpp"
+#include "contracts/hardware/state-stream.hpp"
+#include "shared/errors/core-error.hpp"
 
 namespace ember::contracts::hardware {
 
@@ -61,6 +64,24 @@ class Cartridge {
    * @param ppuAddress PPU 总线地址（0 到 $3EFF）。
    */
   virtual void onVideoAddress(std::uint16_t ppuAddress) { static_cast<void>(ppuAddress); }
+
+  /**
+   * 存档：把卡带的全部可变状态（RAM、页号、寄存器、计时）写进 out；ROM 的内容不存。
+   * @throws shared::CoreError hardware.stateUnsupported：这个卡带不支持存档（默认）。
+   */
+  virtual void saveState(StateWriter& out) const {
+    static_cast<void>(out);
+    throw shared::CoreError(ERROR_STATE_UNSUPPORTED, "这个卡带不支持存档");
+  }
+
+  /**
+   * 读档：从 in 读回 saveState 写出的状态；卡带的结构与存档对不上时抛 hardware.stateCorrupt。
+   * @throws shared::CoreError hardware.stateUnsupported：这个卡带不支持读档（默认）。
+   */
+  virtual void loadState(StateReader& in) {
+    static_cast<void>(in);
+    throw shared::CoreError(ERROR_STATE_UNSUPPORTED, "这个卡带不支持读档");
+  }
 };
 
 }  // namespace ember::contracts::hardware

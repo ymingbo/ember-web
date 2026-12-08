@@ -23,6 +23,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** Family BASIC 键盘。 */
@@ -55,6 +57,23 @@ class KeyboardFc final {
 
   /** 当前选中的行（0 到 9），供测试。 */
   [[nodiscard]] unsigned row() const { return row_; }
+
+  /** 存档：按键矩阵与行列计数器。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBFC"));
+    out.bytes(rows_);
+    out.u32(row_);
+    out.boolean(column_);
+    out.boolean(enabled_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBFC"));
+    in.bytes(rows_);
+    row_ = in.u32();
+    column_ = in.boolean();
+    enabled_ = in.boolean();
+  }
 
  private:
   /** 每行 8 位：位 0-3 是列 0 的 $4017 位 1-4，位 4-7 是列 1 的。 */

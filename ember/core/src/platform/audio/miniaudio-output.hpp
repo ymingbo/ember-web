@@ -23,12 +23,13 @@ namespace ember::platform {
 class MiniaudioOutput final : public AudioOutput {
  public:
   /**
-   * 打开系统默认的播放设备（单声道、32 位浮点，系统需要别的格式时由 miniaudio 转换）。
+   * 打开播放设备（单声道、32 位浮点，系统需要别的格式时由 miniaudio 转换）。
    * @param sampleRate 采样率（赫兹）。
    * @param failure 失败时写入原因。
+   * @param deviceId 设备标识（见 audio-device-list.hpp）；为空时打开系统默认的播放设备。
    * @return 成功返回输出对象，失败返回空指针。
    */
-  static std::unique_ptr<MiniaudioOutput> open(unsigned sampleRate, std::string& failure);
+  static std::unique_ptr<MiniaudioOutput> open(unsigned sampleRate, std::string& failure, const std::string& deviceId = {});
 
   ~MiniaudioOutput() override;
 

@@ -102,11 +102,13 @@ Sb97Machine::~Sb97Machine() {
 }
 
 void Sb97Machine::powerOn() {
-  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
-  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
-  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  /* 磁带机先从旧时钟上解除（先停止，录音在这里写完）。 */
+  tapeDeck_->unbind(scheduler_);
   /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
+  /* 磁带机在时钟归零之后再接上，它的时间基准才随时钟一起归零。 */
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
   ram_.fill(0);
   keyboard_.reset();
   keyboard_.releaseAll();

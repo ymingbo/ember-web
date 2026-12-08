@@ -15,6 +15,7 @@
 
 #include "contracts/hardware/cartridge-slot.hpp"
 #include "contracts/hardware/cartridge.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -56,6 +57,20 @@ class StandardCartridgeSlot final : public contracts::hardware::CartridgeSlot {
 
   void videoAddress(std::uint16_t ppuAddress) override {
     if (watching_) cartridge_->onVideoAddress(ppuAddress);
+  }
+
+  /** 存档：插着卡带时把卡带的状态一起存；卡带不支持存档时抛 hardware.stateUnsupported。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("SLOT"));
+    out.boolean(cartridge_ != nullptr);
+    if (cartridge_ != nullptr) cartridge_->saveState(out);
+  }
+
+  /** 读档：卡槽里必须插着同样的卡带。 */
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("SLOT"));
+    if (in.boolean() != (cartridge_ != nullptr)) throw contracts::hardware::StateReader::corrupt("卡槽里的卡带与存档不同");
+    if (cartridge_ != nullptr) cartridge_->loadState(in);
   }
 
  private:

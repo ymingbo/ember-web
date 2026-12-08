@@ -15,6 +15,7 @@
 #include <bit>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/ppu-2c02/ppu-palette.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -416,5 +417,140 @@ std::uint8_t Ppu2c02::paletteIndex(std::uint16_t address) const {
 }
 
 std::uint8_t Ppu2c02::readVram(std::uint16_t address) { return bus_.read(static_cast<std::uint16_t>(address & 0x3FFF)); }
+
+void Ppu2c02::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("PPU_"));
+  out.i32(preRenderLine_);
+  out.i32(vblankStartIndex_);
+  out.boolean(pendingTiming_.has_value());
+  if (pendingTiming_.has_value()) {
+    out.i32(pendingTiming_->scanlinesPerFrame);
+    out.i32(pendingTiming_->vblankLine);
+    out.boolean(pendingTiming_->oddFrameSkip);
+  }
+  out.boolean(timingApplied_);
+  hw::saveEvent(out, scheduler_, eventId_);
+  out.i64(nextDotTime_);
+  out.i32(scanline_);
+  out.i32(dot_);
+  out.boolean(oddFrame_);
+  out.boolean(backgroundWasEnabled_);
+  out.u64(frameCount_);
+  out.u8(ctrl_);
+  out.u8(mask_);
+  out.boolean(vblank_);
+  out.boolean(sprite0Hit_);
+  out.boolean(spriteOverflow_);
+  out.boolean(suppressVbl_);
+  out.u8(oamAddr_);
+  out.u8(readBuffer_);
+  out.u8(openBus_);
+  out.u16(v_);
+  out.u16(t_);
+  out.u8(fineX_);
+  out.boolean(w_);
+  out.bytes(oam_);
+  out.bytes(secondary_);
+  out.bytes(palette_);
+  out.u8(nextTileId_);
+  out.u8(nextAttribute_);
+  out.u8(nextPatternLow_);
+  out.u8(nextPatternHigh_);
+  out.u16(shiftPatternLow_);
+  out.u16(shiftPatternHigh_);
+  out.u16(shiftAttributeLow_);
+  out.u16(shiftAttributeHigh_);
+  out.u8(oamBuffer_);
+  out.u8(secondaryAddress_);
+  out.u8(spriteN_);
+  out.u8(spriteM_);
+  out.boolean(spriteInRange_);
+  out.boolean(evaluationDone_);
+  out.boolean(sprite0Added_);
+  out.i32(overflowCounter_);
+  out.i32(nextSpriteCount_);
+  out.boolean(nextSprite0_);
+  for (const SpriteUnit& unit : sprites_) {
+    out.u8(unit.patternLow);
+    out.u8(unit.patternHigh);
+    out.u8(unit.attribute);
+    out.u8(unit.x);
+  }
+  out.i32(spriteCount_);
+  out.boolean(sprite0InLine_);
+  out.i32(drawIndex_);
+  for (const auto& buffer : frameBuffers_) {
+    for (const std::uint32_t pixel : buffer) out.u32(pixel);
+  }
+}
+
+void Ppu2c02::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("PPU_"));
+  preRenderLine_ = in.i32();
+  vblankStartIndex_ = in.i32();
+  pendingTiming_.reset();
+  if (in.boolean()) {
+    PendingTiming timing{};
+    timing.scanlinesPerFrame = in.i32();
+    timing.vblankLine = in.i32();
+    timing.oddFrameSkip = in.boolean();
+    pendingTiming_ = timing;
+  }
+  timingApplied_ = in.boolean();
+  eventId_ = hw::loadEvent(in, scheduler_, *this);
+  nextDotTime_ = in.i64();
+  scanline_ = in.i32();
+  dot_ = in.i32();
+  oddFrame_ = in.boolean();
+  backgroundWasEnabled_ = in.boolean();
+  frameCount_ = in.u64();
+  ctrl_ = in.u8();
+  mask_ = in.u8();
+  vblank_ = in.boolean();
+  sprite0Hit_ = in.boolean();
+  spriteOverflow_ = in.boolean();
+  suppressVbl_ = in.boolean();
+  oamAddr_ = in.u8();
+  readBuffer_ = in.u8();
+  openBus_ = in.u8();
+  v_ = in.u16();
+  t_ = in.u16();
+  fineX_ = in.u8();
+  w_ = in.boolean();
+  in.bytes(oam_);
+  in.bytes(secondary_);
+  in.bytes(palette_);
+  nextTileId_ = in.u8();
+  nextAttribute_ = in.u8();
+  nextPatternLow_ = in.u8();
+  nextPatternHigh_ = in.u8();
+  shiftPatternLow_ = in.u16();
+  shiftPatternHigh_ = in.u16();
+  shiftAttributeLow_ = in.u16();
+  shiftAttributeHigh_ = in.u16();
+  oamBuffer_ = in.u8();
+  secondaryAddress_ = in.u8();
+  spriteN_ = in.u8();
+  spriteM_ = in.u8();
+  spriteInRange_ = in.boolean();
+  evaluationDone_ = in.boolean();
+  sprite0Added_ = in.boolean();
+  overflowCounter_ = in.i32();
+  nextSpriteCount_ = in.i32();
+  nextSprite0_ = in.boolean();
+  for (SpriteUnit& unit : sprites_) {
+    unit.patternLow = in.u8();
+    unit.patternHigh = in.u8();
+    unit.attribute = in.u8();
+    unit.x = in.u8();
+  }
+  spriteCount_ = in.i32();
+  sprite0InLine_ = in.boolean();
+  drawIndex_ = in.i32();
+  if (drawIndex_ < 0 || drawIndex_ > 1 || spriteCount_ < 0 || spriteCount_ > 8 || scanline_ < 0 || dot_ < 0) throw hw::StateReader::corrupt("PPU 的渲染位置超出合理范围");
+  for (auto& buffer : frameBuffers_) {
+    for (std::uint32_t& pixel : buffer) pixel = in.u32();
+  }
+}
 
 }  // namespace ember::logic::hardware

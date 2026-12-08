@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
- * 名称：cec1-board.cpp
- * 说明：中华学习机 CEC-I 主板的实现。
+ * 名称：cec-board.cpp
+ * 说明：中华学习机主板（CEC-I、CEC-E、CEC-2000）的实现。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
@@ -9,7 +9,7 @@
  * ------------------------------------------------------------------------
  */
 
-#include "bootstrap/machines/cec1/cec1-board.hpp"
+#include "bootstrap/machines/cec/cec-board.hpp"
 
 #include "bootstrap/machines/common/z80-card.hpp"
 
@@ -17,10 +17,10 @@
 #include <string>
 #include <utility>
 
-#include "bootstrap/machines/cec1/cec1-font.hpp"
+#include "bootstrap/machines/cec/cec-font.hpp"
 #include "bootstrap/machines/common/dram-power-up.hpp"
 #include "bootstrap/machines/common/printer-card.hpp"
-#include "bootstrap/machines/common/hanzi-card.hpp"
+#include "bootstrap/machines/common/ram-card.hpp"
 #include "contracts/hardware/button-input.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
@@ -66,8 +66,13 @@ constexpr std::uint8_t GROUP_LANGUAGE_CARD = 0x8;
 constexpr std::uint8_t GROUP_PRINTER = 0x9;
 constexpr std::uint8_t GROUP_SERIAL = 0xA;
 constexpr std::uint8_t GROUP_AUX = 0xB;
-constexpr std::uint8_t GROUP_HANZI_CARD = 0xC;
+constexpr std::uint8_t GROUP_RAM_CARD = 0xC;
 constexpr std::uint8_t GROUP_DISK = 0xE;
+
+/** CEC-2000 在 $C07x 里的三个寄存器：$C071 辅存体选择与模式，$C07E、$C07F 的 IOUDIS 与双倍高分辨率。 */
+constexpr std::uint8_t REG_AUX_MAP = 0x71;
+constexpr std::uint8_t REG_IOUDIS_OFF = 0x7E;
+constexpr std::uint8_t REG_IOUDIS_ON = 0x7F;
 
 /** 把一个字节的位序翻转（位 0 与位 7 互换，依次类推）。 */
 std::uint8_t reverseBits(std::uint8_t value) {
@@ -80,8 +85,8 @@ std::uint8_t reverseBits(std::uint8_t value) {
 
 }  // namespace
 
-Cec1Board::Cec1Board(std::vector<std::uint8_t> rom, const hw::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk, logic::hardware::Speaker1Bit& speaker, hw::TapeLine& tape,
-                     hw::ParallelPort& parallel, hw::MasterTime cpuTicksPerCycle)
+CecBoard::CecBoard(std::vector<std::uint8_t> rom, const hw::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk, logic::hardware::Speaker1Bit& speaker, hw::TapeLine& tape,
+                     hw::ParallelPort& parallel, hw::MasterTime cpuTicksPerCycle, CecModel model)
     : clock_(clock),
       keyboard_(keyboard),
       disk_(disk),
@@ -91,17 +96,21 @@ Cec1Board::Cec1Board(std::vector<std::uint8_t> rom, const hw::Clock& clock, logi
       cpuTicksPerCycle_(cpuTicksPerCycle),
       rom_(std::move(rom)),
       ram_(RAM_SIZE, 0),
-      languageCard_(LANGUAGE_CARD_SIZE, 0) {
+      languageCard_(LANGUAGE_CARD_SIZE, 0),
+      aux_(model == CecModel::Cec2000 ? AUX_SIZE : 0, 0),
+      auxLanguageCard_(model == CecModel::Cec2000 ? LANGUAGE_CARD_SIZE : 0, 0),
+      model_(model) {
   if (rom_.size() != ROM_SIZE && rom_.size() != ROM_SIZE + LIBRARY_SIZE) {
-    throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "cec1 的 ROM 必须是 " + std::to_string(ROM_SIZE) + " 或 " + std::to_string(ROM_SIZE + LIBRARY_SIZE) + " 字节，收到 " + std::to_string(rom_.size()) + " 字节");
+    throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "cec 的 ROM 必须是 " + std::to_string(ROM_SIZE) + " 或 " + std::to_string(ROM_SIZE + LIBRARY_SIZE) + " 字节，收到 " + std::to_string(rom_.size()) + " 字节");
   }
 }
 
-void Cec1Board::reset(bool power) {
+void CecBoard::reset(bool power) {
   if (power) {
     // 真机的 DRAM 上电不归零：填入固定种子的伪随机值（ROM 开机会自己清屏画封面）。
     const std::uint32_t state = fillDramPowerUp(ram_, 0x7A9E31C5U);
-    fillDramPowerUp(languageCard_, state);
+    const std::uint32_t next = fillDramPowerUp(languageCard_, state);
+    if (hasAuxiliaryRam()) fillDramPowerUp(auxLanguageCard_, fillDramPowerUp(aux_, next));
   }
   switches_ = Switches{};
   tapeOutput_ = false;
@@ -111,7 +120,26 @@ void Cec1Board::reset(bool power) {
 
 // ---------------------------------------------------------------- 译码
 
-Cec1Board::Location Cec1Board::locateRead(std::uint16_t address) const {
+CecBoard::Location CecBoard::auxLocation(std::uint16_t address) const {
+  const std::size_t bank = auxBank();
+  if (bank >= AUX_BANK_COUNT) return {Location::Kind::None, 0};
+  return {Location::Kind::AuxRam, bank * AUX_BANK_SIZE + address};
+}
+
+CecBoard::Location CecBoard::locateMemoryIie(std::uint16_t address, bool write) const {
+  bool useAux = write ? switches_.ramWrite : switches_.ramRead;
+  if (address < 0x0200) {
+    useAux = switches_.altZeroPage;
+  } else if (switches_.store80 && address >= 0x0400 && address < 0x0800) {
+    useAux = switches_.page2;
+  } else if (switches_.store80 && address >= 0x2000 && address < 0x4000) {
+    useAux = switches_.page2 && switches_.hires;
+  }
+  if (useAux) return auxLocation(address);
+  return {Location::Kind::Ram, address};
+}
+
+CecBoard::Location CecBoard::locateMemoryCec(std::uint16_t address) const {
   using Kind = Location::Kind;
   if (address < EXTENSION_FIRST) return {Kind::Ram, address};
   if (address < WINDOW_FIRST) {
@@ -120,55 +148,64 @@ Cec1Board::Location Cec1Board::locateRead(std::uint16_t address) const {
     if (rom_.size() == ROM_SIZE) return {Kind::Font, builtinFontOffset(address)};
     return {Kind::Rom, libraryOffset(address)};
   }
-  if (address < IO_FIRST) {
-    if (!switches_.ramRead) return {Kind::Ram, address};
-    const std::size_t base = (switches_.aux & AUX_SELECT_LOGO) != 0 ? U7_LOW : U35_LOW;
-    return {Kind::Rom, base + (address - WINDOW_FIRST)};
-  }
+  if (!switches_.ramRead) return {Kind::Ram, address};
+  const std::size_t base = (switches_.aux & AUX_SELECT_LOGO) != 0 ? U7_LOW : U35_LOW;
+  return {Kind::Rom, base + (address - WINDOW_FIRST)};
+}
+
+CecBoard::Location CecBoard::locateRead(std::uint16_t address) const {
+  using Kind = Location::Kind;
+  const bool iie = iieMode();
+  if (address < IO_FIRST) return iie ? locateMemoryIie(address, false) : locateMemoryCec(address);
   if (address < SLOT_ROM_FIRST) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST)};
   if (address < HIGH_FIRST) {
     // 打印机接口卡的状态寄存器在槽 1 的 ROM 空间里，内部 ROM 开关为 1 时读不到。
     if (!switches_.internalRom && PrinterCard::ownsStatus(address)) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST)};
-    if (!switches_.internalRom && PrinterCard::ownsRom(address)) return {Kind::PrinterRom, static_cast<std::size_t>(address - PrinterCard::ROM_FIRST)};
+    // CEC-I 的 ROM 里没有卡的驱动，用重写的；CEC-E 与 CEC-2000 的 ROM 自带卡的真驱动（$C100 页与 $C800-$CFFF），直接读 ROM。
+    if (model_ == CecModel::CecI && !switches_.internalRom && PrinterCard::ownsRom(address)) return {Kind::PrinterRom, static_cast<std::size_t>(address - PrinterCard::ROM_FIRST)};
     const bool internal = switches_.internalRom || (address >= SLOT_THREE_FIRST && address <= SLOT_THREE_LAST && !switches_.slotThreeRom);
     return {Kind::Rom, (internal ? U7_HIGH : U35_HIGH) + (address - IO_FIRST)};
   }
   // 汉卡驱动 $D000-$FFFF 的读时优先于主板自己的语言卡与 ROM。
-  if (hanziCard_ != nullptr && hanziCard_->drivesWindow()) return {Kind::HanziCard, hanziCard_->offset(address)};
-  // 语言卡读 RAM 时，辅助零页开关把这段空间切到辅存（汉字程序 ROM）；读 ROM 时不起作用。
+  if (ramCard_ != nullptr && ramCard_->drivesWindow()) return {Kind::RamCard, ramCard_->offset(address)};
+  // 语言卡读 RAM 时，辅助零页开关把这段空间切到辅存：CEC 模式是辅存里的汉字程序 ROM，IIe 兼容模式是辅存的语言卡存储；读 ROM 时不起作用。
   if (switches_.lcReadRam) {
-    if (switches_.altZeroPage) return {Kind::Rom, U35_HIGH + (address - IO_FIRST)};
+    if (switches_.altZeroPage) return iie ? Location{Kind::AuxLanguageCard, languageCardOffset(address)} : Location{Kind::Rom, U35_HIGH + (address - IO_FIRST)};
     return {Kind::LanguageCard, languageCardOffset(address)};
   }
   return {Kind::Rom, U7_HIGH + (address - IO_FIRST)};
 }
 
-std::size_t Cec1Board::libraryOffset(std::uint16_t address) const {
+std::size_t CecBoard::libraryOffset(std::uint16_t address) const {
   // 每个字模 32 字节由两片芯片交替给出：偏移除 2 是芯片地址，低位选 U33（偶）或 U34（奇）。
   const std::size_t inBank = static_cast<std::size_t>(switches_.aux & LIBRARY_BANK_MASK) * LIBRARY_BANK_SIZE + (address - EXTENSION_FIRST);
   return ROM_SIZE + (inBank & 1U) * LIBRARY_CHIP_SIZE + (inBank >> 1);
 }
 
-std::size_t Cec1Board::builtinFontOffset(std::uint16_t address) const {
+std::size_t CecBoard::builtinFontOffset(std::uint16_t address) const {
   return static_cast<std::size_t>(switches_.aux & LIBRARY_BANK_MASK) * LIBRARY_BANK_SIZE + (address - EXTENSION_FIRST);
 }
 
-std::size_t Cec1Board::languageCardOffset(std::uint16_t address) const {
+std::size_t CecBoard::languageCardOffset(std::uint16_t address) const {
   if (address < 0xE000) return (switches_.lcBank2 ? 0x1000U : 0U) + (address - HIGH_FIRST);
   return 0x2000U + (address - 0xE000U);
 }
 
 // ---------------------------------------------------------------- 总线
 
-hw::BusRead Cec1Board::read(std::uint16_t address) {
+hw::BusRead CecBoard::read(std::uint16_t address) {
   const Location where = locateRead(address);
   switch (where.kind) {
     case Location::Kind::Ram:
       return hw::driveBus(ram_[where.offset]);
     case Location::Kind::LanguageCard:
       return hw::driveBus(languageCard_[where.offset]);
-    case Location::Kind::HanziCard:
-      return hw::driveBus(hanziCard_->memory()[where.offset]);
+    case Location::Kind::AuxRam:
+      return hw::driveBus(aux_[where.offset]);
+    case Location::Kind::AuxLanguageCard:
+      return hw::driveBus(auxLanguageCard_[where.offset]);
+    case Location::Kind::RamCard:
+      return hw::driveBus(ramCard_->memory()[where.offset]);
     case Location::Kind::Rom:
       // 字库芯片里的字节与 CPU 读到的位序相反。
       return hw::driveBus(where.offset >= ROM_SIZE ? reverseBits(rom_[where.offset]) : rom_[where.offset]);
@@ -176,7 +213,7 @@ hw::BusRead Cec1Board::read(std::uint16_t address) {
       if (where.offset >= 0x100) return hw::driveBus(printerCard_.status(static_cast<std::uint8_t>(where.offset & 0x0FU)));
       return readIo(static_cast<std::uint8_t>(where.offset), true);
     case Location::Kind::Font:
-      return hw::driveBus(cec1_font::HANZI_FONT[where.offset]);
+      return hw::driveBus(cec_font::HANZI_FONT[where.offset]);
     case Location::Kind::PrinterRom:
       return hw::driveBus(printerCard_.romByte(where.offset));
     case Location::Kind::None:
@@ -185,14 +222,20 @@ hw::BusRead Cec1Board::read(std::uint16_t address) {
   return hw::releaseBus();
 }
 
-hw::BusRead Cec1Board::peek(std::uint16_t address) {
+hw::BusRead CecBoard::peek(std::uint16_t address) {
   const Location where = locateRead(address);
   if (where.kind == Location::Kind::Register && where.offset < 0x100) return readIo(static_cast<std::uint8_t>(where.offset), false);
   return read(address);
 }
 
-void Cec1Board::write(std::uint16_t address, std::uint8_t value) {
+void CecBoard::write(std::uint16_t address, std::uint8_t value) {
   if (address < IO_FIRST) {
+    if (iieMode()) {
+      const Location where = locateMemoryIie(address, true);
+      if (where.kind == Location::Kind::Ram) ram_[where.offset] = value;
+      else if (where.kind == Location::Kind::AuxRam) aux_[where.offset] = value;
+      return;
+    }
     // 辅存写开关为 1 时，$4000-$BFFF 的写进了辅存里的 ROM，丢弃。
     if (switches_.ramWrite && address >= EXTENSION_FIRST) return;
     ram_[address] = value;
@@ -207,13 +250,20 @@ void Cec1Board::write(std::uint16_t address, std::uint8_t value) {
     if (z80Card_ != nullptr && address <= 0xC1FF) z80Card_->toggle();
     return;
   }
-  // 辅助零页开关为 1 时这段空间是辅存里的 ROM，写不进去。
-  if (switches_.lcWriteRam && !switches_.altZeroPage) languageCard_[languageCardOffset(address)] = value;
+  // 汉卡写允许打开时接收这段空间的写。
+  if (ramCard_ != nullptr && ramCard_->writesRam()) ramCard_->write(address, value);
+  // 辅助零页开关为 1 时，CEC 模式下这段空间是辅存里的 ROM，写不进去；IIe 兼容模式下写辅存的语言卡存储。
+  if (!switches_.lcWriteRam) return;
+  if (iieMode()) {
+    (switches_.altZeroPage ? auxLanguageCard_ : languageCard_)[languageCardOffset(address)] = value;
+  } else if (!switches_.altZeroPage) {
+    languageCard_[languageCardOffset(address)] = value;
+  }
 }
 
 // ---------------------------------------------------------------- $C000-$C0FF
 
-bool Cec1Board::statusFlag(std::uint8_t reg) const {
+bool CecBoard::statusFlag(std::uint8_t reg) const {
   switch (reg & 0x0FU) {
     case 0x1:
       return switches_.lcBank2;
@@ -250,12 +300,12 @@ bool Cec1Board::statusFlag(std::uint8_t reg) const {
   }
 }
 
-bool Cec1Board::paddleTiming(unsigned paddle) const {
+bool CecBoard::paddleTiming(unsigned paddle) const {
   const hw::MasterTime limit = (PADDLE_BASE_CYCLES + PADDLE_CYCLES_PER_COUNT * paddleValues_[paddle]) * cpuTicksPerCycle_;
   return clock_.now() - paddleTrigger_ < limit;
 }
 
-hw::BusRead Cec1Board::readIo(std::uint8_t reg, bool side) {
+hw::BusRead CecBoard::readIo(std::uint8_t reg, bool side) {
   const std::uint8_t group = reg >> 4;
   switch (group) {
     case GROUP_KEYBOARD:
@@ -296,13 +346,18 @@ hw::BusRead Cec1Board::readIo(std::uint8_t reg, bool side) {
       }
     }
     case GROUP_PADDLE_TRIGGER:
+      if (hasAuxiliaryRam()) {
+        if (reg == REG_AUX_MAP) return hw::driveBus(switches_.auxMap);
+        if (reg == REG_IOUDIS_OFF) return hw::driveBus(switches_.ioUdis ? 0x80 : 0x00);
+        if (reg == REG_IOUDIS_ON) return hw::driveBus(switches_.doubleHires ? 0x80 : 0x00);
+      }
       if (side) paddleTrigger_ = clock_.now();
       return hw::releaseBus();
     case GROUP_LANGUAGE_CARD:
       if (side) accessLanguageCard(reg);
       return hw::releaseBus();
-    case GROUP_HANZI_CARD:
-      if (side && hanziCard_ != nullptr && hanziCard_->ownsRegister(reg)) hanziCard_->access(reg);
+    case GROUP_RAM_CARD:
+      if (side && ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
       return hw::releaseBus();
     case GROUP_SERIAL:
       if (reg == 0xAE) return hw::driveBus(SERIAL_TRANSMIT_READY);
@@ -318,7 +373,7 @@ hw::BusRead Cec1Board::readIo(std::uint8_t reg, bool side) {
   }
 }
 
-void Cec1Board::writeIo(std::uint8_t reg, std::uint8_t value) {
+void CecBoard::writeIo(std::uint8_t reg, std::uint8_t value) {
   const std::uint8_t group = reg >> 4;
   switch (group) {
     case GROUP_KEYBOARD:
@@ -338,13 +393,19 @@ void Cec1Board::writeIo(std::uint8_t reg, std::uint8_t value) {
       accessVideoSwitch(reg);
       break;
     case GROUP_PADDLE_TRIGGER:
-      paddleTrigger_ = clock_.now();
+      if (hasAuxiliaryRam() && reg == REG_AUX_MAP) {
+        switches_.auxMap = value;
+      } else if (hasAuxiliaryRam() && (reg == REG_IOUDIS_OFF || reg == REG_IOUDIS_ON)) {
+        switches_.ioUdis = reg == REG_IOUDIS_ON;
+      } else {
+        paddleTrigger_ = clock_.now();
+      }
       break;
     case GROUP_LANGUAGE_CARD:
       accessLanguageCard(reg);
       break;
-    case GROUP_HANZI_CARD:
-      if (hanziCard_ != nullptr && hanziCard_->ownsRegister(reg)) hanziCard_->access(reg);
+    case GROUP_RAM_CARD:
+      if (ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
       break;
     case GROUP_AUX:
       if (reg == 0xB0) switches_.aux = value;
@@ -362,7 +423,7 @@ void Cec1Board::writeIo(std::uint8_t reg, std::uint8_t value) {
   }
 }
 
-void Cec1Board::writeSwitch(std::uint8_t reg) {
+void CecBoard::writeSwitch(std::uint8_t reg) {
   const bool on = (reg & 1U) != 0;
   switch ((reg & 0x0FU) >> 1) {
     case 0:
@@ -392,7 +453,7 @@ void Cec1Board::writeSwitch(std::uint8_t reg) {
   }
 }
 
-void Cec1Board::accessVideoSwitch(std::uint8_t reg) {
+void CecBoard::accessVideoSwitch(std::uint8_t reg) {
   const bool on = (reg & 1U) != 0;
   switch ((reg & 0x0FU) >> 1) {
     case 0:
@@ -407,13 +468,17 @@ void Cec1Board::accessVideoSwitch(std::uint8_t reg) {
     case 3:
       switches_.hires = on;
       break;
-    default:
-      switches_.annunciators[((reg & 0x0FU) >> 1) - 4U] = on;
+    default: {
+      // $C058-$C05F 四个信号输出；CEC-2000 的 $C05E、$C05F 同时是双倍高分辨率开关，不受 IOUDIS 影响。
+      const unsigned index = ((reg & 0x0FU) >> 1) - 4U;
+      if (index == 3 && hasAuxiliaryRam()) switches_.doubleHires = !on;
+      if (!(hasAuxiliaryRam() && switches_.ioUdis)) switches_.annunciators[index] = on;
       break;
+    }
   }
 }
 
-void Cec1Board::accessLanguageCard(std::uint8_t reg) {
+void CecBoard::accessLanguageCard(std::uint8_t reg) {
   const bool odd = (reg & 1U) != 0;
   switches_.lcBank2 = (reg & 0x08U) == 0;
   // A1A0 为 00 与 11 读 RAM，01 与 10 读 ROM。
@@ -425,17 +490,26 @@ void Cec1Board::accessLanguageCard(std::uint8_t reg) {
 
 // ---------------------------------------------------------------- 视频与手柄
 
-logic::hardware::Apple2VideoMode Cec1Board::videoMode() const {
+logic::hardware::Apple2VideoMode CecBoard::videoMode() const {
   logic::hardware::Apple2VideoMode mode;
   mode.text = switches_.text;
   mode.mixed = switches_.mixed;
-  mode.page2 = switches_.page2;
+  // 80 列存储开关为 1 时第 2 页开关只选存储、不切显示页（只有 CEC-2000 有）。
+  mode.page2 = switches_.page2 && !(hasAuxiliaryRam() && switches_.store80);
   mode.hires = switches_.hires;
   mode.colorEnabled = colorSwitch_ && (switches_.aux & AUX_COLOR_ENABLE) != 0;
+  mode.column80 = hasAuxiliaryRam() && switches_.column80;
+  mode.doubleHires = hasAuxiliaryRam() && switches_.doubleHires;
   return mode;
 }
 
-void Cec1Board::setPaddles(std::uint8_t buttons) {
+std::uint8_t CecBoard::readVideoAuxByte(std::uint16_t address) const {
+  const std::size_t bank = auxBank();
+  if (!hasAuxiliaryRam() || bank >= AUX_BANK_COUNT) return 0;
+  return aux_[bank * AUX_BANK_SIZE + address];
+}
+
+void CecBoard::setPaddles(std::uint8_t buttons) {
   button0_ = (buttons & hw::pad_button::A) != 0;
   button1_ = (buttons & hw::pad_button::B) != 0;
   button2_ = (buttons & (hw::pad_button::SELECT | hw::pad_button::START)) != 0;

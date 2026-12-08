@@ -21,4 +21,9 @@ inline constexpr std::string_view ERROR_INVALID_PORT = "input.invalidPort";
 /** 手柄绑定不合格：槽位数不对、同一个键或同一个物理键绑定了多次等。 */
 inline constexpr std::string_view ERROR_INVALID_BINDINGS = "input.invalidBindings";
 
+/**
+ * 没有开机，或当前机器的键盘不属于机器（经典 FC 没有接入 Family BASIC 键盘），文字没有地方可敲。
+ */
+inline constexpr std::string_view ERROR_NO_KEYBOARD = "input.noKeyboard";
+
 }  // namespace ember::contracts::input

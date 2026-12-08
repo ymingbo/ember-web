@@ -13,11 +13,13 @@
 #include "bootstrap/modules/media.hpp"
 
 #include <memory>
+#include <chrono>
 #include <string>
 #include <variant>
 
 #include "bootstrap/machines/common/floppy-activity-relay.hpp"
 #include "bootstrap/machines/common/printer-output-relay.hpp"
+#include "contracts/devices/device-service.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "contracts/media/media-service.hpp"
@@ -68,8 +70,9 @@ void registerMedia(ModuleRegistry& registry) {
   auto service = std::make_shared<logic::media::MediaManager>(std::make_shared<infra::media::DiskFloppyImageStore>(), std::make_shared<infra::media::DiskTapeStore>(registry.errors),
                                                               registry.services.require<contracts::runtime::RuntimeService>(), registry.events, printer,
                                                               registry.services.require<contracts::hardware::TapeControl>(),
-                                                              std::vector<std::shared_ptr<contracts::hardware::FloppyDrive>>{registry.services.require<contracts::hardware::FloppyDrive>()},
-                                                              registry.errors, platform::createOsFileWatchFactory());
+                                                              registry.services.require<contracts::hardware::FloppyDrives>()->units,
+                                                              registry.errors, platform::createOsFileWatchFactory(), true, std::chrono::seconds(5),
+                                                              registry.services.require<contracts::devices::DeviceService>());
   registry.services.provide<contracts::media::MediaService>(service);
   registry.services.require<FloppyActivityRelay>()->bind(service);
   requests::media::addMediaRequests(registry.requests, service);

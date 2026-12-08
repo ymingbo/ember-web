@@ -22,7 +22,7 @@ class MachineService {
 
   /**
    * 机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、
-   * pec9588、pec586、yuxing、bung、cec1、apple2、apple2plus。
+   * pec9588、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee。
    */
   [[nodiscard]] virtual MachinesListResult list() const = 0;
 

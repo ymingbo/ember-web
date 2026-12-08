@@ -18,6 +18,7 @@
 
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "contracts/hardware/storage-region.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -53,6 +54,20 @@ class RamBlock final : public contracts::hardware::StorageRegion {
 
   /** 全部清为指定的值（上电或测试用）。 */
   void fill(std::uint8_t value) { std::fill(bytes_.begin(), bytes_.end(), value); }
+
+  /** 存档：全部字节。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("RAM_"));
+    out.block(bytes_);
+  }
+
+  /** 读档：容量必须与存档一致。 */
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("RAM_"));
+    const std::vector<std::uint8_t> saved = in.block();
+    if (saved.size() != bytes_.size()) throw contracts::hardware::StateReader::corrupt("RAM 的容量与存档不同");
+    bytes_ = saved;
+  }
 
  private:
   void checkOffset(std::size_t offset) const {

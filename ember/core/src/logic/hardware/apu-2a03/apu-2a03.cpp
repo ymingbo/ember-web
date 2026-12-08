@@ -14,6 +14,7 @@
 #include <limits>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/apu-2a03/apu-tables.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -350,6 +351,68 @@ void Apu2a03::onEvent(hw::MasterTime when, std::uint32_t tag) {
       rdy_.set(rdySource_, false);
       break;
   }
+}
+
+void Apu2a03::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("APU_"));
+  pulse1_.saveState(out);
+  pulse2_.saveState(out);
+  triangle_.saveState(out);
+  noise_.saveState(out);
+  dmc_.saveState(out);
+  out.i64(cycle_);
+  out.u32(frameMode_);
+  out.u32(frameStep_);
+  out.u32(frameCycles_);
+  out.boolean(irqInhibit_);
+  out.boolean(frameIrq_);
+  out.u8(pendingFrameValue_);
+  out.i32(pendingFrameDelay_);
+  out.i32(blockFrameClock_);
+  const auto sampler = sampler_.state();
+  for (const double value : sampler.ring) out.f64(value);
+  out.i64(sampler.emitted);
+  out.f64(sampler.integral);
+  out.f64(sampler.previousInput);
+  out.f64(sampler.previousOutput);
+  out.f64(level_);
+  out.u32(lastKey_);
+  hw::saveEvent(out, scheduler_, wakeEvent_);
+  hw::saveEvent(out, scheduler_, dmaReadEvent_);
+  hw::saveEvent(out, scheduler_, dmaReleaseEvent_);
+}
+
+void Apu2a03::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("APU_"));
+  pulse1_.loadState(in);
+  pulse2_.loadState(in);
+  triangle_.loadState(in);
+  noise_.loadState(in);
+  dmc_.loadState(in);
+  cycle_ = in.i64();
+  frameMode_ = in.u32();
+  frameStep_ = in.u32();
+  frameCycles_ = in.u32();
+  if (frameMode_ >= 2 || frameStep_ >= apu::FRAME_STEP_COUNT) throw hw::StateReader::corrupt("APU 的帧计数器状态超出合理范围");
+  irqInhibit_ = in.boolean();
+  frameIrq_ = in.boolean();
+  pendingFrameValue_ = in.u8();
+  pendingFrameDelay_ = in.i32();
+  blockFrameClock_ = in.i32();
+  shared::BandLimitedSampler::State sampler{};
+  for (double& value : sampler.ring) value = in.f64();
+  sampler.emitted = in.i64();
+  sampler.integral = in.f64();
+  sampler.previousInput = in.f64();
+  sampler.previousOutput = in.f64();
+  sampler_.setState(sampler);
+  /* 还没被取走的采样不存：读档后从空缓冲重新开始。 */
+  samples_.clear();
+  level_ = in.f64();
+  lastKey_ = in.u32();
+  wakeEvent_ = hw::loadEvent(in, scheduler_, *this);
+  dmaReadEvent_ = hw::loadEvent(in, scheduler_, *this);
+  dmaReleaseEvent_ = hw::loadEvent(in, scheduler_, *this);
 }
 
 }  // namespace ember::logic::hardware

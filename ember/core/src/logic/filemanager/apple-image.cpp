@@ -94,6 +94,62 @@ bool pascalHeaderOk(std::span<const std::uint8_t> image, AppleOrder fileOrder, u
   return true;
 }
 
+/** Apple CP/M 的目录在第 3 道（块 0 与块 1，共 16 条 128 字节的记录，64 个目录项）；数据块号是 1 字节，块大小 1024 字节。 */
+constexpr unsigned CPM_RESERVED_TRACKS = 3;
+constexpr unsigned CPM_BLOCKS_PER_TRACK = 4;
+constexpr std::size_t CPM_RECORD_SIZE = 128;
+constexpr std::size_t CPM_ENTRY_SIZE = 32;
+
+/** CP/M 的记录在镜像文件里的偏移：第 n 个逻辑扇区的物理扇区是 (3 × n) 除以 16 的余数，每个扇区放两条记录。 */
+std::size_t cpmRecordOffset(unsigned track, unsigned record, AppleOrder fileOrder) {
+  const unsigned physical = ((record >> 1) * 3U) % APPLE_SECTORS;
+  const unsigned fileSector = inverseTable(fileOrder)[physical];
+  return (static_cast<std::size_t>(track) * APPLE_SECTORS + fileSector) * APPLE_SECTOR_SIZE + (record & 1U) * CPM_RECORD_SIZE;
+}
+
+/** CP/M 目录里的文件名字节（去掉属性位后）是否可以显示：不能是控制字符。 */
+bool cpmNameByteOk(std::uint8_t byte) {
+  const std::uint8_t c = byte & 0x7FU;
+  return c >= 0x20 && c <= 0x7E;
+}
+
+/** Apple CP/M 用户号 0x1F 的目录项是系统区的占位（如“cp/m sys”、“DOS 3.3”），不是文件。 */
+constexpr std::uint8_t CPM_RESERVED_USER = 0x1F;
+
+/**
+ * Apple CP/M 的目录：64 个目录项里每一项都要合法——空项的第一个字节是 0xE5，用过的项用户号不超过 15（或是系统区占位的 0x1F，占位项不再检查其余字段）、
+ * 文件名字节都可显示、范围号与记录数不超过上限、块号在盘片范围内；
+ * 至少有一个用过的项，或者 64 项整个都是 0xE5（格式化后的空盘）。道数就是容器的道数（CP/M 盘上没有记载）。
+ */
+bool cpmDirectoryOk(std::span<const std::uint8_t> image, AppleOrder fileOrder, unsigned containerTracks) {
+  if (containerTracks <= CPM_RESERVED_TRACKS) return false;
+  const unsigned totalBlocks = (containerTracks - CPM_RESERVED_TRACKS) * CPM_BLOCKS_PER_TRACK;
+  bool anyUsed = false;
+  bool allFree = true;
+  for (unsigned record = 0; record < 16; ++record) {
+    const std::uint8_t* base = image.data() + cpmRecordOffset(CPM_RESERVED_TRACKS, record, fileOrder);
+    for (std::size_t offset = 0; offset < CPM_RECORD_SIZE; offset += CPM_ENTRY_SIZE) {
+      const std::uint8_t* entry = base + offset;
+      if (entry[0] == 0xE5) {
+        if (!std::all_of(entry, entry + CPM_ENTRY_SIZE, [](std::uint8_t byte) { return byte == 0xE5; })) allFree = false;
+        continue;
+      }
+      allFree = false;
+      // 系统区占位项的块号指向系统磁道（如 0x80 起），不在数据块范围里，不再检查
+      if (entry[0] == CPM_RESERVED_USER) continue;
+      if (entry[0] > 15 || entry[12] > 31 || entry[15] > 128) return false;
+      for (std::size_t i = 1; i < 12; ++i) {
+        if (!cpmNameByteOk(entry[i])) return false;
+      }
+      for (std::size_t i = 16; i < 32; ++i) {
+        if (entry[i] >= totalBlocks) return false;
+      }
+      anyUsed = true;
+    }
+  }
+  return anyUsed || allFree;
+}
+
 }  // namespace
 
 AppleIdentity identifyApple(const std::vector<std::uint8_t>& file, std::string_view extension) {
@@ -129,6 +185,10 @@ AppleIdentity identifyApple(const std::vector<std::uint8_t>& file, std::string_v
     if (proDosHeaderOk(image, order, containerTracks, tracks)) return AppleIdentity{AppleKind::ProDos, order, tracks, box.dataOffset};
     if (dosVtocOk(image, order, containerTracks, tracks)) return AppleIdentity{AppleKind::Dos33, order, tracks, box.dataOffset};
     if (pascalHeaderOk(image, order, containerTracks, tracks)) return AppleIdentity{AppleKind::Pascal, order, tracks, box.dataOffset};
+  }
+  // CP/M 盘上没有卷目录表，要等其他格式都排除之后再按目录项认
+  for (const AppleOrder order : {preferred, other}) {
+    if (cpmDirectoryOk(image, order, containerTracks)) return AppleIdentity{AppleKind::CpM, order, containerTracks, box.dataOffset};
   }
   return {};
 }

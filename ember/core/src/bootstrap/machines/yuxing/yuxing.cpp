@@ -120,11 +120,13 @@ YuxingMachine::~YuxingMachine() {
 }
 
 void YuxingMachine::powerOn() {
-  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
-  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
-  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  /* 磁带机先从旧时钟上解除（先停止，录音在这里写完）。 */
+  tapeDeck_->unbind(scheduler_);
   /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
+  /* 磁带机在时钟归零之后再接上，它的时间基准才随时钟一起归零。 */
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
   ram_.fill(0);
   keyboard_.reset();
   keyboard_.releaseAll();
@@ -214,17 +216,10 @@ void YuxingMachine::input(const hw::InputEvent& event) {
 }
 
 void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
-  const std::optional<hardware::MouseStep> step = mouseMotion_.take(mouse);
-  if (!step) return;
-  /* 裕兴鼠标只有左右键。 */
-  std::uint8_t buttons = 0;
-  if (step->left) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_LEFT);
-  if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_RIGHT);
-
   /* 【Web 移植补丁】两条路按界面送来的「有没有绝对坐标」分流：
-     · 未捕获 Pointer Lock 时，Web 端送画面绝对坐标（mouse.x / mouse.y，0..255）
-       外加自己算出来的 dx/dy —— 这时交给 setPointer，由 MouseYuxing 自己算
-       向目标逼近的位移，快速甩动不会因单帧位移超限丢步；
+     · 未捕获 Pointer Lock 时，Web 端送画面绝对坐标（mouse.x / mouse.y）——
+       这时交给 setPointer，由 MouseYuxing 自己算向目标逼近的位移，
+       快速甩动不会因单帧位移超限丢步；
      · 已捕获（Pointer Lock 生效）时，Web 端送 x=-1、y=-1 表示「本轮没有绝对坐标」，
        只给真实位移 dx/dy —— 走上游原本的 move()，语义与桌面版一致。
 
@@ -234,10 +229,21 @@ void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
      结果就是未捕获状态下画面里的鼠标一动不动。
      另外 x=-1 是前端约定的哨兵值，画面坐标 0 是合法位置，不能用 x==0 判。 */
   if (mouse.kind == hw::MouseKind::Move && mouse.x >= 0 && mouse.y >= 0) {
-    mouse_.setPointer(static_cast<int>(std::lround(mouse.x)), static_cast<int>(std::lround(mouse.y)), buttons);
+    /* 裕兴鼠标只有左右键。 */
+    std::uint8_t pointerButtons = 0;
+    if ((mouse.buttons & 0x01U) != 0) pointerButtons = static_cast<std::uint8_t>(pointerButtons | logic::hardware::MouseYuxing::BUTTON_LEFT);
+    if ((mouse.buttons & 0x02U) != 0) pointerButtons = static_cast<std::uint8_t>(pointerButtons | logic::hardware::MouseYuxing::BUTTON_RIGHT);
+    mouse_.setPointer(static_cast<int>(std::lround(mouse.x)), static_cast<int>(std::lround(mouse.y)), pointerButtons);
     return;
   }
   mouse_.releasePointer();
+
+  const std::optional<hardware::MouseStep> step = mouseMotion_.take(mouse);
+  if (!step) return;
+  /* 裕兴鼠标只有左右键。 */
+  std::uint8_t buttons = 0;
+  if (step->left) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_LEFT);
+  if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_RIGHT);
   mouse_.move(step->dx, step->dy, buttons);
 }
 

@@ -47,6 +47,7 @@
 #include <vector>
 
 #include "contracts/hardware/floppy-activity.hpp"
+#include "contracts/devices/device-service.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "contracts/media/floppy-image-store.hpp"
@@ -73,11 +74,13 @@ class MediaManager final : public contracts::media::MediaService, public contrac
    * @param autoSave 是否订阅驱动器的修改通知并自动写回、监视文件并同步外部改动；
    *   为 false 时不启动后台线程（取出、换盘与停止时的写回仍然有效）。
    * @param retryInterval 自动写回失败后重试的间隔。
+   * @param devices 设备接入服务：磁带机接入了物理设备时，磁带机的虚拟专用请求被拒绝；为空时磁带机总是虚拟的。
    */
   MediaManager(std::shared_ptr<contracts::media::FloppyImageStore> store, std::shared_ptr<contracts::media::TapeStore> tapeStore, std::shared_ptr<contracts::runtime::RuntimeService> runtime,
                std::shared_ptr<platform::EventSink> events, std::shared_ptr<contracts::media::PrinterRecord> printerRecord, std::shared_ptr<contracts::hardware::TapeControl> deck,
                std::vector<std::shared_ptr<contracts::hardware::FloppyDrive>> floppyDrives, std::shared_ptr<platform::ErrorLog> errors = nullptr,
-               std::shared_ptr<platform::FileWatchFactory> watchFactory = nullptr, bool autoSave = true, std::chrono::milliseconds retryInterval = std::chrono::seconds(5));
+               std::shared_ptr<platform::FileWatchFactory> watchFactory = nullptr, bool autoSave = true, std::chrono::milliseconds retryInterval = std::chrono::seconds(5),
+               std::shared_ptr<contracts::devices::DeviceService> devices = nullptr);
   ~MediaManager() override;
 
   MediaManager(const MediaManager&) = delete;
@@ -178,11 +181,23 @@ class MediaManager final : public contracts::media::MediaService, public contrac
   template <typename Action>
   contracts::media::TapeStatus withDeck(Action action);
 
+  /** 磁带机接入了物理设备时抛出 media.physicalAttached：虚拟磁带机的功能都不可用。 */
+  void rejectIfPhysical() const;
+
+  /** 把磁带机的物理设备接入状态填进 status；可能枚举系统的声音设备，不能在模拟线程上调用。 */
+  void fillPhysical(contracts::media::TapeStatus& status) const;
+
   /** 发 media.changed（磁带机）。 */
   void publishTapeChanged();
 
   /** 在磁带机里已有的磁带上从当前位置开始录音（tapeRecord 没有给文件时）。 */
   contracts::media::MediaTapeRecordResult recordOverLoadedTape();
+
+  /** 磁带机接入了物理设备时的 tapeRecord：把声音输入原样录成 WAV 文件。 */
+  contracts::media::MediaTapeRecordResult recordLiveInput(const contracts::media::MediaTapeRecordParams& params);
+
+  /** 磁带机当前的完整状态（含物理设备接入状态）；不能在模拟线程上调用。 */
+  contracts::media::TapeStatus currentTape();
 
   /** 磁带机当前的状态：磁带机自己的状态加上磁带的序号。在模拟线程上调用。 */
   contracts::media::TapeStatus readTape();
@@ -206,6 +221,7 @@ class MediaManager final : public contracts::media::MediaService, public contrac
   std::shared_ptr<platform::EventSink> events_;
   std::shared_ptr<contracts::media::PrinterRecord> printerRecord_;
   std::shared_ptr<contracts::hardware::TapeControl> deck_;
+  std::shared_ptr<contracts::devices::DeviceService> devices_;
   std::vector<std::shared_ptr<contracts::hardware::FloppyDrive>> drives_;
   std::shared_ptr<platform::ErrorLog> errors_;
   std::shared_ptr<platform::FileWatchFactory> watchFactory_;

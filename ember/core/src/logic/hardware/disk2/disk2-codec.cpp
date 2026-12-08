@@ -414,7 +414,8 @@ std::vector<DecodedSector> decodeTrack(const Format& format, std::span<const std
       decoded.physical = sector;
       decoded.logical = toLogical[sector];
       for (std::size_t index = 0; index < SECTOR_SIZE; ++index) {
-        const std::size_t step = (1U - index) & 0xFFU;
+        // 第 0、1 个字节在辅助部分里写了两遍（编码器的开头与最后两次迭代），真实磁盘上两遍可以不同，读写都以最后一遍为准
+        const std::size_t step = SECTOR_SIZE + 1U - index;
         const std::size_t pass = step / AUX_COUNT;
         const unsigned group = (aux[step % AUX_COUNT] >> ((2 - pass) * 2)) & 3U;
         const unsigned low = ((group & 1U) << 1) | (group >> 1);

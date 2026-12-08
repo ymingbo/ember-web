@@ -38,6 +38,7 @@ class FileManagerStorageOnDisk final : public contracts::filemanager::FileManage
   [[nodiscard]] std::string renameItem(const std::string& root, const std::string& relative, const std::string& newName) override;
   [[nodiscard]] std::vector<std::string> moveItems(const std::string& root, const std::vector<std::string>& relatives, const std::string& targetDirectory) override;
   [[nodiscard]] std::vector<std::string> copyItems(const std::string& root, const std::vector<std::string>& relatives, const std::string& targetDirectory) override;
+  [[nodiscard]] std::string copyIn(const std::string& root, const std::string& source, const std::string& targetDirectory) override;
   void removeItems(const std::string& root, const std::vector<std::string>& relatives) override;
   [[nodiscard]] std::string makeFolder(const std::string& root, const std::string& relativeDirectory, const std::string& baseName) override;
 

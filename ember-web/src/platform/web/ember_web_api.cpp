@@ -186,7 +186,7 @@ std::string detectMachineType(const ember::contracts::mappers::CartridgeDescript
   const auto mapper = desc.mapper;
   const auto prgSize = desc.prgSize;
 
-  if (mapper == 169 && prgSize >= 1024 * 1024) return "yuxing";
+  if (mapper == 169 && prgSize >= 1024 * 1024) return "yuxing98";
   if (mapper == 168 && prgSize >= 1024 * 1024) return "sb97";
   if (mapper == 171) {
     if (prgSize <= 128 * 1024) return "bbg1";
@@ -559,6 +559,37 @@ int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
 int ember_has_mouse(EmberEmulator* emu) {
   if (!emu || !emu->machine) return 0;
   return emu->machine->hasMouse() ? 1 : 0;
+}
+
+// ============================================================================
+// 存档与读档
+// ============================================================================
+
+/* 存档：把主机与卡带的可变状态写成一个字节块，堆上分配后返回指针，大小写进 outSize。
+   调用方用完要用 ember_free 释放。失败返回 nullptr，错误在 ember_get_error 里。 */
+uint8_t* ember_save_state(EmberEmulator* emu, size_t* outSize) {
+  if (!emu || !emu->machine || !outSize) return nullptr;
+  *outSize = 0;
+  std::vector<std::uint8_t>* holder = nullptr;
+  const int rc = catchAll(emu, [&]() {
+    holder = new std::vector<std::uint8_t>(emu->machine->saveState());
+  });
+  if (rc != 0 || holder == nullptr) return nullptr;
+  const size_t size = holder->size();
+  auto* raw = new uint8_t[size == 0 ? 1 : size];
+  std::copy(holder->begin(), holder->end(), raw);
+  delete holder;
+  *outSize = size;
+  return raw;
+}
+
+/* 读档：把 ember_save_state 写出的字节块恢复到主机。成功返回 1，失败返回 0。 */
+int ember_load_state(EmberEmulator* emu, const uint8_t* data, size_t size) {
+  if (!emu || !emu->machine || !data || size == 0) return 0;
+  const int rc = catchAll(emu, [&]() {
+    emu->machine->loadState(std::span<const std::uint8_t>(data, size));
+  });
+  return rc == 0 ? 1 : 0;
 }
 
 // ============================================================================

@@ -99,14 +99,14 @@ fs::path resolveExistingImage(const std::string& root, const std::string& relati
   return full;
 }
 
-/** 目录下存在的普通文件（不分扩展名）：路径要合格、规范化后要在目录里。 */
-fs::path resolveExistingFile(const std::string& root, const std::string& relative) {
+/** 目录下存在的文件（不分扩展名）或文件夹：路径要合格、规范化后要在目录里。 */
+fs::path resolveExistingFileOrFolder(const std::string& root, const std::string& relative) {
   requireSafeRelative(relative);
   const fs::path rootPath = toPath(root);
   const fs::path full = rootPath / toPath(relative);
-  if (!isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, "不是目录里的文件：" + relative);
+  if (!isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, "不是目录里的文件或文件夹：" + relative);
   std::error_code error;
-  if (!fs::is_regular_file(full, error) || error) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到文件：" + relative);
+  if (!fs::is_regular_file(full, error) && !fs::is_directory(full, error)) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到文件或文件夹：" + relative);
   return full;
 }
 
@@ -216,6 +216,20 @@ std::string uniqueCopyName(const fs::path& directory, const std::string& name, b
     if (!fs::exists(directory / toPath(candidate), error)) return candidate;
   }
   fail(api::ERROR_SAVE_FAILED, "同名的副本太多：" + name);
+}
+
+/** 把 source（文件或文件夹，连同里面的内容）复制进 target，重名时名称后加“ - 副本”；返回复制出来的名称。 */
+std::string copyEntry(const fs::path& source, bool directory, const fs::path& target) {
+  std::error_code error;
+  const std::string name = toUtf8(source.filename());
+  if (name.empty()) fail(api::ERROR_INVALID_PATH, "不能复制整个磁盘：" + toUtf8(source));
+  if (directory && isInside(source, target, true)) fail(api::ERROR_MOVE_INTO_SELF, "不能把文件夹复制到它自己里面：" + name);
+  const std::string copyName = fs::exists(target / toPath(name), error) ? uniqueCopyName(target, name, !directory) : name;
+  const fs::path destination = target / toPath(copyName);
+  if (directory) fs::copy(source, destination, fs::copy_options::recursive | fs::copy_options::skip_symlinks, error);
+  else fs::copy_file(source, destination, fs::copy_options::none, error);
+  if (error) fail(api::ERROR_SAVE_FAILED, "无法复制：" + name);
+  return copyName;
 }
 
 }  // namespace
@@ -338,8 +352,8 @@ std::string FileManagerStorageOnDisk::create(const std::string& root, const std:
 
 std::string FileManagerStorageOnDisk::absolutePath(const std::string& root, const std::string& relative) const {
   std::error_code error;
-  const fs::path absolute = fs::absolute(resolveExistingFile(root, relative), error);
-  if (error) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到文件：" + relative);
+  const fs::path absolute = fs::absolute(resolveExistingFileOrFolder(root, relative), error);
+  if (error) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到文件或文件夹：" + relative);
   return toUtf8(absolute);
 }
 
@@ -408,20 +422,25 @@ std::vector<std::string> FileManagerStorageOnDisk::moveItems(const std::string& 
 std::vector<std::string> FileManagerStorageOnDisk::copyItems(const std::string& root, const std::vector<std::string>& relatives, const std::string& targetDirectory) {
   const fs::path target = resolveDirectory(root, targetDirectory);
   std::vector<std::string> results;
-  std::error_code error;
   for (const std::string& relative : relatives) {
     bool directory = false;
     const fs::path source = resolveExistingItem(root, relative, directory);
-    const std::string name = toUtf8(source.filename());
-    if (directory && isInside(source, target, true)) fail(api::ERROR_MOVE_INTO_SELF, "不能把文件夹复制到它自己里面：" + name);
-    const std::string copyName = fs::exists(target / toPath(name), error) ? uniqueCopyName(target, name, !directory) : name;
-    const fs::path destination = target / toPath(copyName);
-    if (directory) fs::copy(source, destination, fs::copy_options::recursive | fs::copy_options::skip_symlinks, error);
-    else fs::copy_file(source, destination, fs::copy_options::none, error);
-    if (error) fail(api::ERROR_SAVE_FAILED, "无法复制：" + name);
-    results.push_back(joinRelative(targetDirectory, copyName));
+    results.push_back(joinRelative(targetDirectory, copyEntry(source, directory, target)));
   }
   return results;
+}
+
+std::string FileManagerStorageOnDisk::copyIn(const std::string& root, const std::string& source, const std::string& targetDirectory) {
+  const fs::path target = resolveDirectory(root, targetDirectory);
+  const fs::path from = toPath(source);
+  const std::string name = toUtf8(from.filename());
+  std::error_code error;
+  const fs::file_status status = fs::symlink_status(from, error);
+  if (error || !fs::exists(status)) fail(api::ERROR_INVALID_PATH, "找不到拖入的文件或文件夹：" + name);
+  if (fs::is_symlink(status)) fail(api::ERROR_INVALID_PATH, "不支持符号链接：" + name);
+  const bool directory = fs::is_directory(status);
+  if (!directory && !fs::is_regular_file(status)) fail(api::ERROR_INVALID_PATH, "不是普通文件：" + name);
+  return joinRelative(targetDirectory, copyEntry(from, directory, target));
 }
 
 void FileManagerStorageOnDisk::removeItems(const std::string& root, const std::vector<std::string>& relatives) {

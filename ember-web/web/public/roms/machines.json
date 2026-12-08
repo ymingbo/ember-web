@@ -6,25 +6,25 @@
   },
   {
     "file": "yuxing_v9.2-f.rom",
-    "machine": "yuxing",
+    "machine": "yuxingf",
     "label": "裕兴 V9.2 · F型卡",
     "group": "裕兴"
   },
   {
     "file": "yuxing_v9.0-98.rom",
-    "machine": "yuxing",
+    "machine": "yuxing98",
     "label": "裕兴 V9.0 · 98型卡",
     "group": "裕兴"
   },
   {
     "file": "yuxing_v8.3-d.rom",
-    "machine": "yuxing",
+    "machine": "yuxingd",
     "label": "裕兴 V8.3 · D 型卡",
     "group": "裕兴"
   },
   {
     "file": "yuxing_v8.0-c.rom",
-    "machine": "yuxing",
+    "machine": "yuxingc",
     "label": "裕兴 V8.0 · C 型卡",
     "group": "裕兴"
   },
@@ -110,5 +110,33 @@
     "machine": "apple2",
     "label": "苹果 II",
     "group": "苹果"
+  },
+  {
+    "file": "apple2e.rom",
+    "label": "苹果 IIe",
+    "group": "苹果",
+    "machine": "apple2e",
+    "desc": "苹果 IIe（80 列、自带字库）"
+  },
+  {
+    "file": "apple2ee.rom",
+    "label": "苹果 IIe（增强版）",
+    "group": "苹果",
+    "machine": "apple2ee",
+    "desc": "苹果 IIe 增强版（65C02）"
+  },
+  {
+    "file": "cece_v1.0.rom",
+    "label": "中华学习机 CEC-E v1.0",
+    "group": "中华学习机",
+    "machine": "cece",
+    "desc": "中华学习机 CEC-E"
+  },
+  {
+    "file": "cec2000_v3.0.rom",
+    "label": "中华学习机 CEC-2000 v3.0",
+    "group": "中华学习机",
+    "machine": "cec2000",
+    "desc": "中华学习机 CEC-2000"
   }
 ]

@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -157,6 +158,11 @@ class FloppyDrive {
 
   /** 盘片是否被 suspendMedia 暂时取出（镜像还在）。 */
   [[nodiscard]] virtual bool mediaSuspended() const = 0;
+};
+
+/** 独立于主机的全部软驱驱动器，按编号排列（0 是软驱 A，1 是软驱 B）；作为服务提供给介质与文件管理。 */
+struct FloppyDrives {
+  std::vector<std::shared_ptr<FloppyDrive>> units;
 };
 
 }  // namespace ember::contracts::hardware

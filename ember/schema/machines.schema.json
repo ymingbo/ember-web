@@ -36,23 +36,24 @@
       "type": "object",
       "description": "一个机型：标识、显示名称、是否需要 ROM、是否已支持与已添加的 ROM。",
       "properties": {
-        "id": { "type": "string", "description": "机型标识：fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxing、bung、cec1、apple2、apple2plus" },
+        "id": { "type": "string", "description": "机型标识：fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee" },
         "name": { "type": "string", "description": "显示名称" },
         "needsRom": { "type": "boolean", "description": "是否需要 ROM；fc 为 false，其余整机机型（学习机）为 true" },
         "supported": { "type": "boolean", "description": "是否已支持；未支持的机型不能添加 ROM，也不能开机" },
         "rom": { "$ref": "#/types/RomFile", "description": "已添加的 ROM；没有添加、或不需要 ROM 时没有这一项" },
-        "expansionSlots": { "type": "integer", "minimum": 0, "description": "扩展槽数量：apple2、apple2plus、cec1 各 2，pec9588 为 2，其余为 0" },
-        "z80CardAvailable": { "type": "boolean", "description": "是否有可装的 Z80 卡（apple2、apple2plus、cec1 为 true）" },
+        "expansionSlots": { "type": "integer", "minimum": 0, "description": "扩展槽数量：apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 各 2，pec9588 为 2，其余为 0" },
+        "z80CardAvailable": { "type": "boolean", "description": "是否有可装的 Z80 卡（apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 为 true）" },
         "z80Card": { "type": "boolean", "description": "是否已装 Z80 卡；没有可装的卡时为 false" },
-        "hanziCardAvailable": { "type": "boolean", "description": "是否有可装的汉卡（槽 4，128K 字库卡；apple2、apple2plus、cec1 为 true）" },
-        "hanziCard": { "type": "boolean", "description": "是否已装汉卡；没有可装的卡时为 false" }
+        "ramCard128Available": { "type": "boolean", "description": "是否有可装的汉卡（槽 4，128K 内存卡，预装汉字字库；apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 为 true）" },
+        "ramCard128": { "type": "boolean", "description": "是否已装汉卡；没有可装的卡时为 false" },
+        "secondFloppy": { "type": "boolean", "description": "是否接有第二个软驱（软驱 B）：apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 为 true，其余为 false" }
       },
-      "required": ["id", "name", "needsRom", "supported", "expansionSlots", "z80CardAvailable", "z80Card", "hanziCardAvailable", "hanziCard"]
+      "required": ["id", "name", "needsRom", "supported", "expansionSlots", "z80CardAvailable", "z80Card", "ramCard128Available", "ramCard128", "secondFloppy"]
     }
   },
   "requests": {
     "list": {
-      "description": "机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxing、bung、cec1、apple2、apple2plus。",
+      "description": "机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee。",
       "params": { "type": "object", "properties": {}, "required": [] },
       "result": {
         "type": "object",
@@ -144,12 +145,12 @@
       "errors": ["machines.notFound", "machines.romNotNeeded", "machines.romAccessFailed"]
     },
     "setCard": {
-      "description": "装上或卸下一个机型的 Z80 卡或汉卡（只有 apple2、apple2plus、cec1 有这些卡）；记住每个机型的装卡状态，下次开机沿用；成功后发 machines.changed。正在运行这个机型时由外壳接着重新开机生效。",
+      "description": "装上或卸下一个机型的 Z80 卡或汉卡（只有 apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 有这些卡）；记住每个机型的装卡状态，下次开机沿用；成功后发 machines.changed。正在运行这个机型时由外壳接着重新开机生效。",
       "params": {
         "type": "object",
         "properties": {
           "machine": { "type": "string", "minLength": 1, "description": "机型标识" },
-          "card": { "type": "string", "enum": ["z80", "hanzi"], "description": "卡的种类：z80 是 Z80 卡，hanzi 是汉卡" },
+          "card": { "type": "string", "enum": ["z80", "ram128"], "description": "卡的种类：z80 是 Z80 卡，ram128 是汉卡（128K 内存卡）" },
           "installed": { "type": "boolean", "description": "true 装上，false 卸下" }
         },
         "required": ["machine", "card", "installed"]

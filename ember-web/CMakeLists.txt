@@ -79,9 +79,24 @@ endif()
 #   debug-host/server/session  调试服务
 #   media-manager        软驱/磁带管理，依赖本机文件与后台线程
 #   simulation-runtime   后台模拟线程
+#   audio-capture* / audio-device-list / audio-endpoints / process-loopback-capture
+#                       磁带机声卡采集，Web 版没有本机音频设备
+#   infra/devices/*     设备接入（声卡采集、磁带回放），桌面专有
+#   modules/devices     把上面的设备接入串进模块装配层
 #   core + module-list + modules/*  模块装配层（把这些桌面端实现串起来），Web 版直接用 Machine 层
 set(EMBER_WEB_EXCLUDED_SOURCES
   ${EMBER_CORE}/src/platform/audio/miniaudio-output.cpp
+  ${EMBER_CORE}/src/platform/audio/miniaudio-capture.cpp
+  ${EMBER_CORE}/src/platform/audio/miniaudio-device-id.hpp
+  ${EMBER_CORE}/src/platform/audio/audio-capture-open.cpp
+  ${EMBER_CORE}/src/platform/audio/audio-device-list.cpp
+  ${EMBER_CORE}/src/platform/audio/audio-endpoints.cpp
+  ${EMBER_CORE}/src/platform/audio/process-loopback-capture.cpp
+  ${EMBER_CORE}/src/infra/devices/capture-tape-source.cpp
+  ${EMBER_CORE}/src/infra/devices/platform-audio-device-catalog.cpp
+  ${EMBER_CORE}/src/infra/devices/playback-tape-sink.cpp
+  ${EMBER_CORE}/src/infra/devices/json-attachment-store.cpp
+  ${EMBER_CORE}/src/bootstrap/modules/devices.cpp
   ${EMBER_CORE}/src/infra/media/disk-tape-store.cpp
   ${EMBER_CORE}/src/infra/output/debug-text-file-writer.cpp
   ${EMBER_CORE}/src/platform/network/tcp-socket.cpp
@@ -149,6 +164,7 @@ target_link_options(ember_wasm PRIVATE
   -sEXPORT_NAME=createEmberModule
   -sALLOW_MEMORY_GROWTH=1
   -sEXPORTED_RUNTIME_METHODS=['HEAPU8','HEAPF32']
+  -sEXPORTED_FUNCTIONS=['_malloc','_free']
   -sENVIRONMENT=web,worker
   -sFILESYSTEM=1
   -fexceptions

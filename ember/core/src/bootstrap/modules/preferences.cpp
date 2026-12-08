@@ -29,6 +29,13 @@ void registerInterfaceSettings(api::PreferenceService& service) {
                       .kind = api::SettingKind::Choice,
                       .options = {{"system", "跟随系统"}, {"dark", "深色"}, {"light", "浅色"}},
                       .defaultValue = std::string("system")});
+  service.addSetting({.id = "appearance.zoom",
+                      .group = "appearance",
+                      .label = "界面大小",
+                      .description = "放大后，文字与控件整体变大（在系统缩放的基础上，放大一档 25%，放大两档 50%），窗口跟着变大，改后立即生效。",
+                      .kind = api::SettingKind::Choice,
+                      .options = {{"system", "跟随系统"}, {"large", "放大一档"}, {"larger", "放大两档"}},
+                      .defaultValue = std::string("system")});
 
   service.addGroup({"display", "画面"});
   service.addSetting({.id = "display.aspect",
@@ -52,6 +59,13 @@ void registerInterfaceSettings(api::PreferenceService& service) {
                       .kind = api::SettingKind::Choice,
                       .options = {{"pixel", "像素"}, {"smooth", "平滑"}},
                       .defaultValue = std::string("pixel")});
+  service.addSetting({.id = "display.tvEffect",
+                      .group = "display",
+                      .label = "电视效果",
+                      .description = "模拟电视机的扫描线：扫描线有柔和与标准两种；NTSC 电视线较粗、横向略带色彩晕开，PAL 电视线较细、更清晰，都带荣光点；显像管模拟弧形屏幕（曲面的画面向外鼓起、四角是圆角），需要电脑显卡支持 Direct3D 10。画面放大到每行至少 3 个像素才达到完整效果，建议配合“整数倍”缩放。",
+                      .kind = api::SettingKind::Choice,
+                      .options = {{"off", "关"}, {"scanlineSoft", "扫描线（柔和）"}, {"scanline", "扫描线（标准）"}, {"ntsc", "NTSC 电视"}, {"pal", "PAL 电视"}, {"crt", "显像管（曲面）"}, {"crtFlat", "显像管（平面）"}},
+                      .defaultValue = std::string("off")});
   service.addSetting({.id = "display.showAllLines",
                       .group = "display",
                       .label = "显示全部 240 行",

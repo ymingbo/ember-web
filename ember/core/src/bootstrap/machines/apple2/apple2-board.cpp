@@ -18,7 +18,7 @@
 #include <utility>
 
 #include "bootstrap/machines/common/dram-power-up.hpp"
-#include "bootstrap/machines/common/hanzi-card.hpp"
+#include "bootstrap/machines/common/ram-card.hpp"
 #include "contracts/hardware/button-input.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
@@ -54,7 +54,7 @@ constexpr std::uint8_t GROUP_INPUT = 0x6;
 constexpr std::uint8_t GROUP_PADDLE_TRIGGER = 0x7;
 constexpr std::uint8_t GROUP_LANGUAGE_CARD = 0x8;
 constexpr std::uint8_t GROUP_PRINTER = 0x9;
-constexpr std::uint8_t GROUP_HANZI_CARD = 0xC;
+constexpr std::uint8_t GROUP_RAM_CARD = 0xC;
 constexpr std::uint8_t GROUP_DISK = 0xE;
 
 }  // namespace
@@ -104,7 +104,7 @@ Apple2Board::Location Apple2Board::locateRead(std::uint16_t address) const {
   // $C800-$CFFF 是接口卡的扩展 ROM 区，没有卡用。
   if (address < HIGH_FIRST) return {Kind::None, 0};
   // 汉卡驱动 $D000-$FFFF 的读时优先于主板自己的语言卡与 ROM。
-  if (hanziCard_ != nullptr && hanziCard_->drivesWindow()) return {Kind::HanziCard, hanziCard_->offset(address)};
+  if (ramCard_ != nullptr && ramCard_->drivesWindow()) return {Kind::RamCard, ramCard_->offset(address)};
   if (switches_.lcReadRam) return {Kind::LanguageCard, languageCardOffset(address)};
   return {Kind::Rom, static_cast<std::size_t>(address - HIGH_FIRST)};
 }
@@ -123,8 +123,8 @@ hw::BusRead Apple2Board::read(std::uint16_t address) {
       return hw::driveBus(ram_[where.offset]);
     case Location::Kind::LanguageCard:
       return hw::driveBus(languageCard_[where.offset]);
-    case Location::Kind::HanziCard:
-      return hw::driveBus(hanziCard_->memory()[where.offset]);
+    case Location::Kind::RamCard:
+      return hw::driveBus(ramCard_->memory()[where.offset]);
     case Location::Kind::Rom:
       return hw::driveBus(rom_[where.offset]);
     case Location::Kind::BootProm:
@@ -161,6 +161,8 @@ void Apple2Board::write(std::uint16_t address, std::uint8_t value) {
     if (z80Card_ != nullptr && address >= 0xC400 && address <= 0xC4FF) z80Card_->toggle();
     return;
   }
+  // 汉卡写允许打开时接收这段空间的写。
+  if (ramCard_ != nullptr && ramCard_->writesRam()) ramCard_->write(address, value);
   if (switches_.lcWriteRam) languageCard_[languageCardOffset(address)] = value;
 }
 
@@ -232,8 +234,8 @@ hw::BusRead Apple2Board::readIo(std::uint8_t reg, bool side) {
     case GROUP_LANGUAGE_CARD:
       if (side) accessLanguageCard(reg, false);
       return hw::driveBus(floatingBus());
-    case GROUP_HANZI_CARD:
-      if (side && hanziCard_ != nullptr && hanziCard_->ownsRegister(reg)) hanziCard_->access(reg);
+    case GROUP_RAM_CARD:
+      if (side && ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
       return hw::driveBus(floatingBus());
     case GROUP_DISK: {
       if (!side) return hw::releaseBus();
@@ -269,8 +271,8 @@ void Apple2Board::writeIo(std::uint8_t reg, std::uint8_t value) {
     case GROUP_LANGUAGE_CARD:
       accessLanguageCard(reg, true);
       break;
-    case GROUP_HANZI_CARD:
-      if (hanziCard_ != nullptr && hanziCard_->ownsRegister(reg)) hanziCard_->access(reg);
+    case GROUP_RAM_CARD:
+      if (ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
       break;
     case GROUP_PRINTER:
       if (reg == PrinterCard::DATA_REGISTER) printerCard_.writeData(value);

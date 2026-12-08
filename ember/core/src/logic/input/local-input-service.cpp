@@ -15,13 +15,15 @@
 
 #include "contracts/input/generated/input.hpp"
 #include "contracts/input/input-error.hpp"
+#include "logic/input/text-keys.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::logic::input {
 
 namespace hw = contracts::hardware;
 
-LocalInputService::LocalInputService(std::shared_ptr<contracts::runtime::RuntimeService> runtime, std::shared_ptr<platform::EventSink> events) : runtime_(std::move(runtime)), events_(std::move(events)) {}
+LocalInputService::LocalInputService(std::shared_ptr<contracts::runtime::RuntimeService> runtime, std::shared_ptr<platform::EventSink> events, std::shared_ptr<TextTypist> typist)
+    : runtime_(std::move(runtime)), events_(std::move(events)), typist_(std::move(typist)) {}
 
 void LocalInputService::key(const std::string& code, bool down) {
   {
@@ -66,6 +68,25 @@ void LocalInputService::releaseAll() {
   for (const auto& code : keys) runtime_->sendInput(hw::KeyInput{code, false});
   for (const auto port : ports) runtime_->setPadButtons(port, 0);
   for (const auto index : gamepads) runtime_->sendInput(hw::GamepadInput{index, false, {}, {}});
+}
+
+bool LocalInputService::typeText(const std::string& text) {
+  enum class Outcome { NoKeyboard, Stopped, Started };
+  Outcome outcome = Outcome::NoKeyboard;
+  bool active = false;
+  runtime_->useMachine([&](hw::Machine& machine) {
+    if (typist_->active()) {
+      typist_->abort(machine);
+      outcome = Outcome::Stopped;
+      return;
+    }
+    if (!machine.isPoweredOn() || !machine.keyboardIsMachineInput()) return;
+    typist_->start(planTyping(text));
+    active = typist_->active();
+    outcome = Outcome::Started;
+  });
+  if (outcome == Outcome::NoKeyboard) throw shared::CoreError(contracts::input::ERROR_NO_KEYBOARD, "机器没有开机，或键盘不属于机器（经典 FC 需要先接入 Family BASIC 键盘）");
+  return outcome == Outcome::Started && active;
 }
 
 bool LocalInputService::familyKeyboard() const {

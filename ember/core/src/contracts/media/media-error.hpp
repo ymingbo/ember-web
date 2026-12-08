@@ -45,4 +45,7 @@ inline constexpr std::string_view ERROR_TAPE_BUSY = "media.tapeBusy";
 inline constexpr std::string_view ERROR_TAPE_UNSUPPORTED = "media.tapeUnsupported";
 /** 磁带的文件不是 WAV，不能在它上面录音（只有 WAV 能就地改写）。 */
 inline constexpr std::string_view ERROR_TAPE_NOT_WRITABLE = "media.tapeNotWritable";
+/** 磁带机已接入物理设备：载入、取出、播放、录音、停止、定位与时间轴这些虚拟磁带机的功能都不可用。 */
+inline constexpr std::string_view ERROR_PHYSICAL_ATTACHED = "media.physicalAttached";
+
 }  // namespace ember::contracts::media

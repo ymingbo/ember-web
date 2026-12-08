@@ -102,6 +102,12 @@ void addInputRequests(platform::RequestRouter& router, std::shared_ptr<contract:
     service->releaseAll();
     return nlohmann::json(contract::InputReleaseAllResult{});
   });
+  router.add("input", contract::INPUT_TYPE_TEXT_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    const auto parsed = contract::parseInputTypeTextParams(params, "params");
+    contract::InputTypeTextResult result;
+    result.active = service->typeText(parsed.text);
+    return nlohmann::json(result);
+  });
 }
 
 }  // namespace ember::requests::input

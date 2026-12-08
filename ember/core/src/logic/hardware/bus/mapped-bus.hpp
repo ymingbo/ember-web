@@ -38,6 +38,17 @@ class MappedBus final : public Interface {
   /** 安装或去掉访问探针（空指针）。 */
   void setProbe(contracts::hardware::AccessProbe* probe) { map_.setProbe(probe); }
 
+  /** 存档：总线上最近一次的值。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("BUS_"));
+    map_.saveState(out);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("BUS_"));
+    map_.loadState(in);
+  }
+
   void mount(std::uint16_t first, std::uint16_t last, contracts::hardware::BusDevice& device) override { map_.mount(first, last, device); }
 
  private:

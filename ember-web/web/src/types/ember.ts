@@ -27,6 +27,10 @@ export interface EmberWasmModule {
   MOUSE_MIDDLE: number;
   // WASM 内存视图
   HEAPU8: Uint8Array;
+  /** Emscripten 堆分配（读档时把字节拷进 wasm 内存用） */
+  _malloc(size: number): number;
+  /** 释放 _malloc 分配的内存 */
+  _free(ptr: number): void;
   HEAPF32: Float32Array;
 }
 
@@ -163,6 +167,23 @@ export interface EmberWasmInstance {
   floppyGetImage(index: number): number;
   /** 上一次 floppyGetImage 的镜像字节数 */
   readonly lastImageSize: number;
+
+  // ====================================================================
+  // 存档与读档
+  // ====================================================================
+  /**
+   * 存档：把主机与卡带的可变状态写成字节块，返回 wasm 内存地址；
+   * 字节数从 lastStateSize 读（Embind 没有引用出参）。
+   * 拷出来后必须调 freeState 释放核心分配的那块内存。
+   * @return 数据地址；失败返回 0
+   */
+  saveState(): number;
+  /** 释放 saveState 分配的内存 */
+  freeState(address: number): void;
+  /** 上一次 saveState 的字节数 */
+  readonly lastStateSize: number;
+  /** 读档：把存档字节块恢复到主机，成功返回 true */
+  loadState(address: number, size: number): boolean;
 
   // ====================================================================
   // 打印机

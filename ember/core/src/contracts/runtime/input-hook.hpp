@@ -32,8 +32,17 @@ class InputHook {
   /** 主机每完成一帧调用一次（连发按帧翻转）。 */
   virtual void frameCompleted(hardware::Machine& machine) = 0;
 
-  /** 主机换了（装入卡带、开机、取出）：钩子丢弃对旧主机的记忆。 */
+  /** 主机换了或电源变了（装入卡带、取出、通电、断电）：钩子丢弃对旧主机的记忆。 */
   virtual void machineChanged() = 0;
+
+  /**
+   * 主机的状态被读档整体替换（主机还是原来那一台）：默认按主机换了处理；
+   * 有自己的按键记录的钩子应在这里立即把按着的键重新设置到主机，不要等到下一帧。
+   */
+  virtual void stateRestored(hardware::Machine& machine) {
+    static_cast<void>(machine);
+    machineChanged();
+  }
 };
 
 }  // namespace ember::contracts::runtime

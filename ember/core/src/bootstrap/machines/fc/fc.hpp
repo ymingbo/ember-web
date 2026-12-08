@@ -131,6 +131,8 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   contracts::hardware::PrinterControl* printer() override;
   void applyCartridgeHardware(const contracts::hardware::CartridgeHardware& hardware) override;
   [[nodiscard]] contracts::hardware::CartridgeDevice* cartridgeDevice(std::string_view id) override;
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }

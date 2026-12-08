@@ -16,6 +16,7 @@
 
 #include "contracts/hardware/button-input.hpp"
 #include "contracts/hardware/controller-port.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -38,6 +39,21 @@ class Joypad final : public contracts::hardware::ControllerDevice, public contra
   }
 
   void setButtons(std::uint8_t buttons) override { buttons_ = buttons; }
+
+  /** 存档：按键、移位寄存器与锁存线。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("JPAD"));
+    out.u8(buttons_);
+    out.u8(shift_);
+    out.boolean(strobe_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("JPAD"));
+    buttons_ = in.u8();
+    shift_ = in.u8();
+    strobe_ = in.boolean();
+  }
 
  private:
   std::uint8_t buttons_{0};

@@ -24,6 +24,7 @@
 #include "bootstrap/hardware/devices/mouse-bung.hpp"
 #include "bootstrap/hardware/devices/mouse-ps2.hpp"
 #include "bootstrap/hardware/devices/mouse-subor24.hpp"
+#include "bootstrap/hardware/devices/mouse-yuxing.hpp"
 #include "bootstrap/hardware/devices/printer-parallel.hpp"
 #include "bootstrap/hardware/devices/printer-status-line.hpp"
 #include "bootstrap/hardware/devices/speech-lpc.hpp"
@@ -69,6 +70,7 @@ constexpr PortEntry PORT_ENTRIES[] = {
     {"keyboard-xt", KEYBOARD, checkKeyboardXt, createKeyboardXt},
     {"mouse-subor24", MOUSE, checkMouseSubor24, createMouseSubor24},
     {"mouse-ps2", MOUSE, checkMousePs2, createMousePs2},
+    {"mouse-yuxing", MOUSE, checkMouseYuxing, createMouseYuxing},
     {"printer-status-line", PRINTER, checkPrinterStatusLine, createPrinterStatusLine},
 };
 

@@ -23,6 +23,7 @@
 #endif
 
 #include "platform/audio/audio-renderer.hpp"
+#include "platform/audio/miniaudio-device-id.hpp"
 #include "platform/audio/sample-ring-buffer.hpp"
 
 namespace ember::platform {
@@ -74,10 +75,26 @@ MiniaudioOutput::MiniaudioOutput(std::unique_ptr<Device> device) : device_(std::
 
 MiniaudioOutput::~MiniaudioOutput() = default;
 
-std::unique_ptr<MiniaudioOutput> MiniaudioOutput::open(unsigned sampleRate, std::string& failure) {
+std::unique_ptr<MiniaudioOutput> MiniaudioOutput::open(unsigned sampleRate, std::string& failure, const std::string& deviceId) {
+  ma_device_id selected{};
+  if (!deviceId.empty()) {
+    ma_context context;
+    const ma_result initialized = ma_context_init(nullptr, 0, nullptr, &context);
+    if (initialized != MA_SUCCESS) {
+      failure = ma_result_description(initialized);
+      return nullptr;
+    }
+    const bool found = context.backend != ma_backend_null && audio_detail::findDeviceId(context, ma_device_type_playback, deviceId, selected);
+    ma_context_uninit(&context);
+    if (!found) {
+      failure = "找不到所选的声音输出设备";
+      return nullptr;
+    }
+  }
   auto device = std::make_unique<Device>(sampleRate);
 
   ma_device_config config = ma_device_config_init(ma_device_type_playback);
+  if (!deviceId.empty()) config.playback.pDeviceID = &selected;
   config.playback.format = ma_format_f32;
   config.playback.channels = 1;
   config.sampleRate = sampleRate;

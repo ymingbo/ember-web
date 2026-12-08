@@ -1,5 +1,5 @@
 {
-  "$comment": "input 模块：手柄绑定（界面设置，所有机型共用）、Family BASIC 键盘的接入状态（不保存）与经调试服务注入输入。键盘与鼠标原始事件交给机器自己处理；游戏手柄的原始事件与键盘按键经手柄绑定变成手柄口的按键；pad 直接设置主机手柄口，不经绑定。注入的请求只经调试服务开放（debugOnly），界面的输入走消息端口。规则见 docs/04-调试服务.md 第 4.4 节与 docs/05-界面.md 第 4.6 节。",
+  "$comment": "input 模块：手柄绑定（界面设置，所有机型共用）、Family BASIC 键盘的接入状态（不保存）与经调试服务注入输入。键盘与鼠标原始事件交给机器自己处理；游戏手柄的原始事件与键盘按键经手柄绑定变成手柄口的按键；pad 直接设置主机手柄口，不经绑定。注入的请求只经调试服务开放（debugOnly），界面的输入走消息端口；typeText 把文字当按键敲进机器，界面的“输入剪贴板文字”命令也用它。规则见 docs/04-调试服务.md 第 4.4 节与 docs/05-界面.md 第 4.6 节。",
   "module": "input",
   "types": {
     "PadKeyBinding": {
@@ -179,6 +179,22 @@
       "params": { "type": "object", "properties": {}, "required": [] },
       "result": { "type": "object", "properties": {}, "required": [] },
       "errors": []
+    },
+    "typeText": {
+      "description": "把一段文字当作按键敲进机器：按美式键盘的物理键位逐个字符按下松开（大写与符号自动按住 Shift，换行是一次回车，Tab 是 Tab 键），字母、数字、空格与英文标点以外的字符跳过；按键由核心按帧依次发出，等用户松开 Ctrl、Alt、Shift 后才开始；正在输入时再发本请求就停止输入。结束或停止时发出 input.typingFinished。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string", "maxLength": 65536, "description": "要输入的文字，UTF-8" }
+        },
+        "required": ["text"]
+      },
+      "result": {
+        "type": "object",
+        "properties": { "active": { "type": "boolean", "description": "请求处理之后是否正在输入：开始输入为 true；停止了正在进行的输入，或没有可输入的字符时为 false" } },
+        "required": ["active"]
+      },
+      "errors": ["input.noKeyboard"]
     }
   },
   "events": {
@@ -198,6 +214,18 @@
         "type": "object",
         "properties": { "connected": { "type": "boolean", "description": "新的接入状态" } },
         "required": ["connected"]
+      }
+    },
+    "typingFinished": {
+      "description": "一次 typeText 输入结束：全部敲完、被再次的 typeText 停止，或机器断电、换了机型而中断时发出；没有可输入的字符时也发（typed 为 0）。",
+      "data": {
+        "type": "object",
+        "properties": {
+          "typed": { "type": "integer", "minimum": 0, "description": "已经敲完的字符数" },
+          "skipped": { "type": "integer", "minimum": 0, "description": "不能输入而跳过的字符数" },
+          "aborted": { "type": "boolean", "description": "是否中途停止（未敲完）" }
+        },
+        "required": ["typed", "skipped", "aborted"]
       }
     }
   }

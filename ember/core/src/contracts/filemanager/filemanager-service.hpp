@@ -44,6 +44,8 @@ class FileManagerService {
   virtual FilemanagerRemoveItemsResult removeItems(const FilemanagerRemoveItemsParams& params) = 0;
   virtual FilemanagerMoveItemsResult moveItems(const FilemanagerMoveItemsParams& params) = 0;
   virtual FilemanagerCopyItemsResult copyItems(const FilemanagerCopyItemsParams& params) = 0;
+  /** 把目录之外的文件与文件夹复制进目录里的文件夹；每一项各给一个结果，某一项失败不影响其他的。 */
+  virtual FilemanagerCopyInFilesResult copyInFiles(const FilemanagerCopyInFilesParams& params) = 0;
   virtual FilemanagerMakeFolderResult makeFolder(const FilemanagerMakeFolderParams& params) = 0;
   [[nodiscard]] virtual FilemanagerBlankKindsResult blankKinds() = 0;
   [[nodiscard]] virtual FilemanagerImagePathResult imagePath(const FilemanagerImagePathParams& params) = 0;

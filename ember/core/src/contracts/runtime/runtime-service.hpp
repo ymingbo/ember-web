@@ -180,9 +180,10 @@ class RuntimeService {
 
   /**
    * 复位；硬复位时整机机型的 ROM 与设置里的不同，按设置里的重新装配主机。
+   * @param heldKeys 只用于软复位：复位前先按下这些键（物理键位名），复位后再保持 30 帧才松开；硬复位给出时无效。
    * @throws shared::CoreError runtime.noCartridge；软复位时断电为 runtime.notPowered。
    */
-  virtual RuntimeState reset(ResetKind kind) = 0;
+  virtual RuntimeState reset(ResetKind kind, const std::vector<std::string>& heldKeys = {}) = 0;
 
   /** 暂停；已暂停时没有效果。@throws shared::CoreError runtime.notPowered。 */
   virtual RuntimeState pause() = 0;
@@ -213,6 +214,21 @@ class RuntimeService {
    * @return 有主机并执行了回调返回 true；还没有主机时返回 false。
    */
   virtual bool useMachine(const std::function<void(hardware::Machine&)>& action) = 0;
+
+  /**
+   * 存档：把当前主机与卡带的状态存成名为 name 的存档（放在内存里，同名覆盖，最多 32 个）；
+   * 装入卡带、整机机型开机、取出卡带与换用新 ROM 重新装配主机时全部存档作废。只有经典 FC 支持。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered、runtime.stateUnsupported、runtime.stateLimit。
+   */
+  virtual void saveState(const std::string& name) = 0;
+
+  /**
+   * 读档：把名为 name 的存档恢复到主机，正在进行的授权运行被打断；主机处于通电状态（存档时一定通电），
+   * 运行与暂停的模式不变，帧号与周期数回到存档时的值，按住的键由存档里的状态决定。
+   * @throws shared::CoreError runtime.noCartridge、runtime.noState、runtime.stateUnsupported、
+   *   runtime.stateIncompatible（存档与现在的主机、卡带对不上；读到一半出错时主机已断电）。
+   */
+  virtual RuntimeState loadState(const std::string& name) = 0;
 
   /**
    * 在模拟线程上做一件事，等它执行完；不要求有主机（用于磁带机这类独立于主机的设备，

@@ -16,6 +16,7 @@
 
 #include "contracts/hardware/access-probe.hpp"
 #include "contracts/hardware/bus-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -39,6 +40,11 @@ class BusMap {
 
   /** 安装或去掉访问探针（空指针表示去掉）；探针在每次读写之后被通知，必须活到被去掉或总线销毁。 */
   void setProbe(contracts::hardware::AccessProbe* probe) { probe_ = probe; }
+
+  /** 存档：总线上最近一次的值（开放总线读到的就是它）；挂载表由装配决定。 */
+  void saveState(contracts::hardware::StateWriter& out) const { out.u8(latch_); }
+
+  void loadState(contracts::hardware::StateReader& in) { latch_ = in.u8(); }
 
  private:
   struct Mapping {

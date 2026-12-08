@@ -254,6 +254,13 @@ int ember_floppy_modified(EmberEmulator* emu, unsigned index);
  */
 const uint8_t* ember_floppy_get_image(EmberEmulator* emu, unsigned index, size_t* out_size);
 
+/* 存档：把主机与卡带的可变状态写成字节块，堆上分配后返回指针，大小写进 out_size。
+   调用方用完要用 ember_free 释放。失败返回 nullptr。 */
+uint8_t* ember_save_state(EmberEmulator* emu, size_t* out_size);
+
+/* 读档：把 ember_save_state 写出的字节块恢复到主机。成功返回 1，失败返回 0。 */
+int ember_load_state(EmberEmulator* emu, const uint8_t* data, size_t size);
+
 /**
  * 设置或取消盘片的写保护。
  * @param index 软驱编号。

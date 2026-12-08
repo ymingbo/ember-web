@@ -39,9 +39,11 @@ constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 /* ---------------------------------------------------------------- 装配 */
 
 Apple2Machine::Apple2Machine(Apple2Variant variant, std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::FloppyActivity* floppyActivity,
-                             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput, bool withZ80Card, bool withHanziCard)
+                             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput, bool withZ80Card, bool withRamCard,
+                             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB)
     : cartridgeIrq_(irq_),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
+      floppyB_(floppyDriveB != nullptr ? std::move(floppyDriveB) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
       keyboard_(logic::hardware::Apple2KeyboardModel::AppleII),
       speaker_(MASTER_CLOCK_HZ, logic::hardware::Apu2a03::SAMPLE_RATE),
@@ -64,19 +66,22 @@ Apple2Machine::Apple2Machine(Apple2Variant variant, std::vector<std::uint8_t> ro
     board_.setZ80Card(&*z80Card_);
     cpu_.setYield([this] { return z80Card_->z80Active(); });
   }
-  if (withHanziCard) {
-    hanziCard_.emplace(4);
-    board_.setHanziCard(&*hanziCard_);
+  if (withRamCard) {
+    ramCard_.emplace(4);
+    board_.setRamCard(&*ramCard_);
   }
   debug_.setVideoPosition([this] { return hw::VideoPosition{video_.frameCount(), video_.scanline(), 0}; });
   cpuBus_.mount(0x0000, 0xFFFF, board_);
-  disk_.attachDrive(floppy_.get());
+  disk_.attachDrive(floppy_.get(), 0);
+  disk_.attachDrive(floppyB_.get(), 1);
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
+  floppyB_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(1, on); });
 }
 
 Apple2Machine::~Apple2Machine() {
   /* 软驱与磁带机在主机之外继续存在：只解除自己的接入，盘片与磁带留在里面。 */
   floppy_->detach(this);
+  floppyB_->detach(this);
   try {
     tapeDeck_->unbind(scheduler_);
   } catch (...) {
@@ -85,18 +90,20 @@ Apple2Machine::~Apple2Machine() {
 }
 
 void Apple2Machine::powerOn() {
-  /* 磁带机重新接到本机的调度器（先停止，录音在这里写完），它的时间基准随时钟一起归零。 */
-  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
-  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  /* 磁带机先从旧时钟上解除（先停止，录音在这里写完）。 */
+  tapeDeck_->unbind(scheduler_);
   /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
   scheduler_.reset();
+  /* 磁带机在时钟归零之后再接上，它的时间基准才随时钟一起归零。 */
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
   keyboard_.powerOn();
   speaker_.reset();
   board_.reset(true);
   disk_.reset(true);
   video_.reset(true);
   if (z80Card_) z80Card_->reset();
-  if (hanziCard_) hanziCard_->powerOn();
+  if (ramCard_) ramCard_->powerOn();
   poweredOn_ = true;
   debug_.clearStopState();
   cpu_.reset(true);
@@ -117,7 +124,7 @@ void Apple2Machine::softReset() {
   disk_.reset(false);
   video_.reset(false);
   if (z80Card_) z80Card_->reset();
-  if (hanziCard_) hanziCard_->reset();
+  if (ramCard_) ramCard_->reset();
   cpu_.reset(false);
   debug_.clearStopState();
 }
@@ -183,7 +190,7 @@ std::vector<hw::MemorySpace> Apple2Machine::memorySpaces() const {
       {"board.rom", "系统 ROM（12K，$D000-$FFFF），只读", board_.rom().size(), false},
       {"board.prom", "Disk II 接口卡的引导 PROM（256 字节，槽 6），只读", bootProm_.size(), false},
   };
-  if (hanziCard_) spaces.push_back({"board.hanziCard", "汉卡的字库（128K，8 块×16K，只读）", HanziCard::MEMORY_SIZE, false});
+  if (ramCard_) spaces.push_back({"board.ramCard", "汉卡的内存（128K，8 块×16K，上电预装字库）", RamCard128::MEMORY_SIZE, true});
   return spaces;
 }
 
@@ -199,8 +206,8 @@ void Apple2Machine::readMemory(std::string_view space, std::uint32_t address, st
     copyFrom(board_.ram());
   } else if (space == "board.languageCard") {
     copyFrom(board_.languageCard());
-  } else if (space == "board.hanziCard" && hanziCard_) {
-    copyFrom(hanziCard_->memory());
+  } else if (space == "board.ramCard" && ramCard_) {
+    copyFrom(ramCard_->memory());
   } else if (space == "board.rom") {
     copyFrom(board_.rom());
   } else if (space == "board.prom") {
@@ -225,8 +232,8 @@ void Apple2Machine::writeMemory(std::string_view space, std::uint32_t address, s
     copyTo(board_.ram());
   } else if (space == "board.languageCard") {
     copyTo(board_.languageCard());
-  } else if (space == "board.hanziCard" && hanziCard_) {
-    throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.hanziCard 是只读的");
+  } else if (space == "board.ramCard" && ramCard_) {
+    copyTo(ramCard_->memory());
   } else if (space == "board.rom") {
     throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.rom 是只读的");
   } else if (space == "board.prom") {
@@ -245,8 +252,8 @@ hw::AddressTarget Apple2Machine::resolve(std::string_view space, std::uint32_t a
       return {"ram", "board.ram", where.offset, "主存"};
     case Apple2Board::Location::Kind::LanguageCard:
       return {"ram", "board.languageCard", where.offset, "语言卡存储"};
-    case Apple2Board::Location::Kind::HanziCard:
-      return {"rom", "board.hanziCard", where.offset, "汉卡字库"};
+    case Apple2Board::Location::Kind::RamCard:
+      return {"ram", "board.ramCard", where.offset, "汉卡内存"};
     case Apple2Board::Location::Kind::Rom:
       return {"rom", "board.rom", where.offset, "系统 ROM（$D000-$FFFF）"};
     case Apple2Board::Location::Kind::BootProm:

@@ -55,5 +55,9 @@ inline constexpr std::string_view ERROR_CDL_ACTIVE = "hardware.cdlActive";
 inline constexpr std::string_view ERROR_DEVICE_UNKNOWN = "hardware.deviceUnknown";
 /** 设备需要软驱，主机没有提供。 */
 inline constexpr std::string_view ERROR_FLOPPY_UNAVAILABLE = "hardware.floppyUnavailable";
+/** 主机型号或卡带不支持存档与读档。 */
+inline constexpr std::string_view ERROR_STATE_UNSUPPORTED = "hardware.stateUnsupported";
+/** 状态数据不完整、与当前的部件对不上，或与现在的主机、卡带不是同一个。 */
+inline constexpr std::string_view ERROR_STATE_CORRUPT = "hardware.stateCorrupt";
 
 }  /* namespace ember::contracts::hardware */

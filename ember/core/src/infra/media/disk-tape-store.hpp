@@ -28,6 +28,7 @@ class DiskTapeStore final : public contracts::media::TapeStore {
 
   [[nodiscard]] std::unique_ptr<contracts::hardware::TapeSource> open(const std::string& path) const override;
   [[nodiscard]] std::unique_ptr<contracts::hardware::TapeSink> create(const std::string& path) const override;
+  [[nodiscard]] std::unique_ptr<contracts::hardware::TapeCaptureSink> createCapture(const std::string& path) const override;
   [[nodiscard]] std::unique_ptr<contracts::hardware::TapeSink> overwrite(const std::string& path, double startSeconds) const override;
 
  private:

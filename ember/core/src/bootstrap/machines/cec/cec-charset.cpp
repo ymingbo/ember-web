@@ -1,17 +1,17 @@
 /*
  * ------------------------------------------------------------------------
- * 名称：cec1-charset.cpp
+ * 名称：cec-charset.cpp
  * 说明：中华学习机 CEC-I 的内置文本屏字符发生器数据（显示码 ROM U13 的前 1KB）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-12-02
- * 备注：由 tools/dev/gen-cec1-charset.mjs 生成，不手改，布局见 cec1-charset.hpp。
+ * 备注：由 tools/dev/gen-cec-charset.mjs 生成，不手改，布局见 cec-charset.hpp。
  * ------------------------------------------------------------------------
  */
 
-#include "bootstrap/machines/cec1/cec1-charset.hpp"
+#include "bootstrap/machines/cec/cec-charset.hpp"
 
-namespace ember::bootstrap::cec1_charset {
+namespace ember::bootstrap::cec_charset {
 
 const std::array<std::uint8_t, CHARSET_SIZE> TEXT_CHARSET = {
     0x1c, 0x22, 0x2a, 0x3a, 0x1a, 0x02, 0x3c, 0x00, 0x08, 0x14, 0x22, 0x22, 0x3e, 0x22, 0x22, 0x00,
@@ -80,4 +80,4 @@ const std::array<std::uint8_t, CHARSET_SIZE> TEXT_CHARSET = {
     0x2c, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x14, 0x2a, 0x14, 0x2a, 0x00, 0x00,
 };
 
-}  // namespace ember::bootstrap::cec1_charset
+}  // namespace ember::bootstrap::cec_charset

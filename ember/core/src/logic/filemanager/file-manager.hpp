@@ -76,6 +76,7 @@ class FileManager final : public contracts::filemanager::FileManagerService {
   contracts::filemanager::FilemanagerRemoveItemsResult removeItems(const contracts::filemanager::FilemanagerRemoveItemsParams& params) override;
   contracts::filemanager::FilemanagerMoveItemsResult moveItems(const contracts::filemanager::FilemanagerMoveItemsParams& params) override;
   contracts::filemanager::FilemanagerCopyItemsResult copyItems(const contracts::filemanager::FilemanagerCopyItemsParams& params) override;
+  contracts::filemanager::FilemanagerCopyInFilesResult copyInFiles(const contracts::filemanager::FilemanagerCopyInFilesParams& params) override;
   contracts::filemanager::FilemanagerMakeFolderResult makeFolder(const contracts::filemanager::FilemanagerMakeFolderParams& params) override;
   [[nodiscard]] contracts::filemanager::FilemanagerBlankKindsResult blankKinds() override;
   [[nodiscard]] contracts::filemanager::FilemanagerImagePathResult imagePath(const contracts::filemanager::FilemanagerImagePathParams& params) override;

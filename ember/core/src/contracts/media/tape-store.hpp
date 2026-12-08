@@ -38,6 +38,13 @@ class TapeStore {
   virtual std::unique_ptr<hardware::TapeSink> create(const std::string& path) const = 0;
 
   /**
+   * 创建（覆盖）实时输入的录音文件：96 kHz、16 位、立体声的 WAV，与磁带的声音来源同一种格式，录好的文件可以直接当磁带载入；去向的 finish 之后文件才完整。
+   * @param path 录音文件的路径。
+   * @throws shared::CoreError media.saveFailed。
+   */
+  virtual std::unique_ptr<hardware::TapeCaptureSink> createCapture(const std::string& path) const = 0;
+
+  /**
    * 在已有的磁带文件上从某个位置开始录音：返回的去向收到新录的内容，覆盖这个位置之后相同长的一段；位置之前与录音结束处之后的原有内容保留；
    * 来源的 finish 之后文件才被替换成完整的新内容，没有 finish 就销毁时原文件不动。录好的文件是 96 kHz、16 位、立体声的 WAV（新录的部分左右声道相同）。
    * 位置之前的内容在这个函数里复制，可能要一段时间，所以不要在模拟线程里调用。

@@ -1,14 +1,14 @@
 /*
  * ------------------------------------------------------------------------
- * 名称：cec1.hpp
- * 说明：主机型号 cec1（中华学习机 CEC-I）的装配：6502（带十进制模式）、苹果 II 类视频生成器、键盘、
+ * 名称：cec.hpp
+ * 说明：主机型号 cec（中华学习机 CEC-I、CEC-E、CEC-2000）的装配：6502（带十进制模式）、苹果 II 类视频生成器、键盘、
  *       一位扬声器、磁带口、模拟手柄与按键、内置软驱接口（5.25 英寸苹果格式）与主板。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
  * 备注：时钟：主时钟 14,318,180 Hz，CPU 14 分频（约 1.0227 MHz），每行 65 个 CPU 周期、
  *       每帧 262 行（约 60 Hz）；
- *       CPU 总线：整个 $0000-$FFFF 由主板译码（存储、ROM、软开关与 I/O，见 cec1-board.hpp）；
+ *       CPU 总线：整个 $0000-$FFFF 由主板译码（存储、ROM、软开关与 I/O，见 cec-board.hpp）；
  *       没有 PPU、APU、中断源与卡带：整机机型没有卡带，Machine 契约要求的卡槽是一个空的、
  *       不挂载的卡槽；槽 1 的打印机接口卡接 ESC/P 打印机（没有打印机输出时不接）；
  *       磁带机与软驱 A 是独立于主机的设备，由外面创建并在多台主机之间共用，
@@ -27,9 +27,9 @@
 #include <string_view>
 #include <vector>
 
-#include "bootstrap/machines/cec1/cec1-board.hpp"
+#include "bootstrap/machines/cec/cec-board.hpp"
 #include "bootstrap/machines/common/z80-card.hpp"
-#include "bootstrap/machines/common/hanzi-card.hpp"
+#include "bootstrap/machines/common/ram-card.hpp"
 #include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/machine.hpp"
@@ -50,8 +50,8 @@
 
 namespace ember::bootstrap {
 
-/** 中华学习机 CEC-I。 */
-class Cec1Machine final : public contracts::hardware::Machine, private contracts::hardware::MachineDebugger {
+/** 中华学习机（CEC-I、CEC-E、CEC-2000 三个型号）。 */
+class CecMachine final : public contracts::hardware::Machine, private contracts::hardware::MachineDebugger {
  public:
   /** 主时钟频率（赫兹）。 */
   static constexpr double MASTER_CLOCK_HZ = 14'318'180.0;
@@ -78,16 +78,18 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
    * 销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
    * @param printerOutput 槽 1 打印机接口卡接的打印机，打印出的页交给它，必须活到主机销毁；
    * 为空时不接打印机。
-   * @param withHanziCard 是否插汉卡（槽 4，128K 字库卡）。
+   * @param withRamCard 是否插汉卡（槽 4，128K 内存卡）。
+   * @param floppyDriveB 软驱 B（内置软驱接口的驱动器 2）：用法同 floppyDrive，为空时主机自己带一个（测试用）。
+   * @param model 型号：只有 CEC-2000 有辅存、IIe 兼容模式与 80 列显示（见 cec-board.hpp）。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
-  explicit Cec1Machine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
+  explicit CecMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
                        std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr, bool withZ80Card = false,
-                       bool withHanziCard = false);
-  ~Cec1Machine() override;
+                       bool withRamCard = false, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB = nullptr, CecModel model = CecModel::CecI);
+  ~CecMachine() override;
 
-  Cec1Machine(const Cec1Machine&) = delete;
-  Cec1Machine& operator=(const Cec1Machine&) = delete;
+  CecMachine(const CecMachine&) = delete;
+  CecMachine& operator=(const CecMachine&) = delete;
 
   void powerOn() override;
   void powerOff() override;
@@ -111,14 +113,14 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   contracts::hardware::CartridgeSlot& cartridgeSlot() override { return slot_; }
   contracts::hardware::IrqOutput& cartridgeIrq() override { return cartridgeIrq_; }
   contracts::hardware::MachineDebugger* debugger() override { return this; }
-  [[nodiscard]] unsigned floppyDriveCount() const override { return 1; }
-  contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
+  [[nodiscard]] unsigned floppyDriveCount() const override { return 2; }
+  contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : index == 1 ? floppyB_.get() : nullptr; }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
 
   /* 测试与调试用 */
-  [[nodiscard]] Cec1Board& board() { return board_; }
-  [[nodiscard]] const Cec1Board& board() const { return board_; }
+  [[nodiscard]] CecBoard& board() { return board_; }
+  [[nodiscard]] const CecBoard& board() const { return board_; }
   [[nodiscard]] logic::hardware::KeyboardApple2& keyboard() { return keyboard_; }
   [[nodiscard]] logic::hardware::Disk2& disk() { return disk_; }
   [[nodiscard]] logic::hardware::VideoApple2& video() { return video_; }
@@ -169,6 +171,7 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   logic::hardware::CpuAddressBus cpuBus_;
 
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppy_;
+  std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyB_;
   /** 磁带机：独立于主机，通电时接上。 */
   std::shared_ptr<logic::hardware::TapeDeck> tapeDeck_;
   logic::hardware::KeyboardApple2 keyboard_;
@@ -179,13 +182,13 @@ class Cec1Machine final : public contracts::hardware::Machine, private contracts
   std::unique_ptr<logic::hardware::PrinterEscp> printer_;
   contracts::hardware::ParallelPort& parallel_;
   logic::hardware::Disk2 disk_;
-  Cec1Board board_;
+  CecBoard board_;
   logic::hardware::VideoApple2 video_;
   logic::hardware::Cpu6502 cpu_;
   /** Z80 协处理卡（槽 1）；装卡时才有。 */
   std::optional<Z80Card> z80Card_;
   /** 汉卡（槽 4）；装卡时才有。 */
-  std::optional<HanziCard> hanziCard_;
+  std::optional<RamCard128> ramCard_;
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 

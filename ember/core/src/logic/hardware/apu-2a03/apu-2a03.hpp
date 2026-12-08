@@ -28,6 +28,7 @@
 #include "contracts/hardware/irq-line.hpp"
 #include "contracts/hardware/rdy-line.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/apu-2a03/apu-channels.hpp"
 #include "logic/hardware/apu-2a03/apu-tables.hpp"
 #include "shared/audio/band-limited-sampler.hpp"
@@ -86,6 +87,15 @@ class Apu2a03 final : public contracts::hardware::Device {
   [[nodiscard]] bool dmcIrq() const { return dmc_.irqFlag(); }
   /** 当前混音电平（0 到约 1，未经带限与直流阻断）。 */
   [[nodiscard]] double mixLevel() const { return level_; }
+
+  /**
+   * 存档：各通道、帧计数器、混音与采样器的状态和等待中的事件；
+   * 还没有被取走的声音采样不存，读档后从空缓冲重新开始。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：调度器已经按存档恢复了时钟，这里把事件按原编号登记回来。 */
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   static constexpr std::uint32_t TAG_WAKE = 0;

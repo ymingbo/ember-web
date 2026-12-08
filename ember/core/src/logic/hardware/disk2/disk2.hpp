@@ -15,7 +15,9 @@
  *         12（Q6L）读数据或开始移出、13（Q6H）装入或检测写保护、14（Q7L）读模式、15（Q7H）写模式；
  *       只有偶数编号的寄存器驱动数据线；访问 13（Q6H）检测写保护：锁存器饱和为全 1（写保护）或全 0；
  *       马达停转后锁存器保持现状不动；马达关指令之后马达继续转一段时间才真正停转，
- *       其间再开马达不必等盘片加速；只有一个驱动器（驱动器 1）；磁头位置按半个磁道记，
+ *       其间再开马达不必等盘片加速；最多接两个驱动器（驱动器 1 与驱动器 2）：马达、数据寄存器与读写状态是
+ *       控制器共用的，四相步进、读头位置与盘片各驱动器自己一份，只有选中的驱动器才转、才被步进、才读写，
+ *       没有接的驱动器读到杂波、写入被忽略；磁头位置按半个磁道记，
  *       奇数位置读到的是下面那个磁道；写完（离开写模式）后把磁道写回镜像。
  *       读写分两种模型（由盘片格式的 bitRead 标志定，见 disk2-codec.hpp）：
  *       一、苹果机按扇区存放的镜像与 .nib 的读写用半字节索引模型：磁道预先编成整半字节序列
@@ -72,8 +74,8 @@ class Disk2 final : public contracts::hardware::EventListener {
   Disk2(const Disk2&) = delete;
   Disk2& operator=(const Disk2&) = delete;
 
-  /** 接上驱动器 1；空指针表示没有。驱动器必须活到本对象销毁。 */
-  void attachDrive(contracts::hardware::FloppyDrive* drive);
+  /** 接上驱动器 index（0 是驱动器 1，1 是驱动器 2）；空指针表示没有。驱动器必须活到本对象销毁。 */
+  void attachDrive(contracts::hardware::FloppyDrive* drive, unsigned index = 0);
 
   /**
    * 复位：相位、读写状态、马达回到初始值；上电时读头也回到 0 道。
@@ -91,10 +93,10 @@ class Disk2 final : public contracts::hardware::EventListener {
   /** 写寄存器：改变读写状态；写模式下还会装入数据寄存器。 */
   void write(unsigned registerNumber, std::uint8_t value);
 
-  // 调试与测试用
+  // 调试与测试用（读头与磁道是当前选中的驱动器的）
   [[nodiscard]] bool motorOn() const { return motorOn_; }
-  [[nodiscard]] unsigned halfTrack() const { return halfTrack_; }
-  [[nodiscard]] unsigned track() const { return halfTrack_ / 2; }
+  [[nodiscard]] unsigned halfTrack() const { return unit().halfTrack; }
+  [[nodiscard]] unsigned track() const { return unit().halfTrack / 2; }
   [[nodiscard]] bool writeMode() const { return q7_; }
   [[nodiscard]] bool loadMode() const { return q6_; }
   [[nodiscard]] std::uint8_t phases() const { return magnets_; }
@@ -105,13 +107,13 @@ class Disk2 final : public contracts::hardware::EventListener {
  private:
   /** 访问一个寄存器：先让盘片转到此刻，再改状态，最后按状态给出读到的值。 */
   std::optional<std::uint8_t> access(unsigned registerNumber, bool isWrite, std::uint8_t value);
-  /** 相位 phase（0 到 3）变成 on，读头按磁铁的吸引移动。 */
+  /** 相位 phase（0 到 3）变成 on，选中的驱动器的读头按磁铁的吸引移动。 */
   void setPhase(unsigned phase, bool on);
-  /** 按“已选驱动器 1 且马达在转”更新驱动器的马达。 */
+  /** 马达开着时只让选中的驱动器转，另一个停转。 */
   void updateMotor();
-  /** 镜像换了（放入、取出、替换）时丢掉已编好的磁道。 */
+  /** 选中的驱动器的镜像换了（放入、取出、替换）时丢掉已编好的磁道。 */
   void refreshMedia();
-  /** 马达在转：选中驱动器 1、驱动器存在且马达开着。 */
+  /** 马达在转：马达开着、选中的驱动器接了且存在。 */
   [[nodiscard]] bool spinning() const;
   /** 放着认得出格式的盘片（否则读头读到杂波）。 */
   [[nodiscard]] bool hasDisk() const;
@@ -135,29 +137,71 @@ class Disk2 final : public contracts::hardware::EventListener {
   std::uint8_t readData();
   /** 离开写模式：把写过的磁道解码，写回镜像。 */
   void finishWrite();
-  void dropCaches();
 
   contracts::hardware::Scheduler& scheduler_;
   double ticksPerBit_;
   contracts::hardware::MasterTime motorOffDelay_;
   disk2::FormatChooser chooser_;
-  /** 当前盘片的格式；没有盘片或认不出时为空。 */
-  std::optional<disk2::Format> format_;
-  contracts::hardware::FloppyDrive* drive_{nullptr};
   contracts::hardware::EventId motorEvent_{contracts::hardware::NO_EVENT};
 
+  /** 能接的驱动器数。 */
+  static constexpr unsigned UNIT_COUNT = 2;
+  /** 磁道缓存下标的“没有”值。 */
+  static constexpr unsigned NO_TRACK = 0xFFFFFFFFU;
+
+  /** 一个驱动器自己的状态：读头位置、盘片、盘片转到的位置、读写进行中的磁道。 */
+  struct Unit {
+    contracts::hardware::FloppyDrive* drive{nullptr};
+    unsigned halfTrack{0};
+    /** 当前盘片的格式；没有盘片或认不出时为空。 */
+    std::optional<disk2::Format> format;
+    /** .woz 镜像的解析结果；不是 .woz 时为空。 */
+    std::optional<disk2::WozImage> woz;
+    /** 编磁道时依据的镜像：数据指针与大小，变了就重新编。 */
+    const std::uint8_t* imageData{nullptr};
+    std::size_t imageSize{0};
+    bool imageInserted{false};
+    /** 编磁道时驱动器的主机一侧改动次数：变了说明镜像被改过，已编好的磁道作废。 */
+    std::uint64_t hostChanges{0};
+    /** 盘片转到的位序号（从上电起不断增加），读头下的位是它除以一圈位数的余数。 */
+    std::int64_t cursor{0};
+    /** 已编好的磁道，按磁道缓存下标（.woz 用半磁道位置，其余用磁道号）：位级模型用位，
+        半字节模型用整半字节（写直接改在上面，磁道转停时作废重编）。 */
+    std::array<std::vector<std::uint8_t>, 2 * disk2::TRACK_COUNT + 1> rings;
+    std::array<std::vector<std::uint8_t>, 2 * disk2::TRACK_COUNT + 1> nibbleRings;
+    /** 半字节模型：当前半字节下标、下标对应的磁道缓存（换磁道时回到 0）、
+        上次访问数据寄存器与上次完整读的时刻（主时钟拍），以及是否已经有过完整读。 */
+    std::size_t nibblePos{0};
+    unsigned nibbleTrack{NO_TRACK};
+    contracts::hardware::MasterTime lastDataAccess{0};
+    contracts::hardware::MasterTime lastLatchRead{0};
+    bool latchReadValid{false};
+    /** 这次写模式里是否已经改写过磁道，写的是哪个磁道缓存（见 ringIndex）；位级模型还记开始写的位置与已写的位数。 */
+    bool sessionDirty{false};
+    unsigned sessionTrack{0};
+    std::size_t sessionStart{0};
+    std::size_t sessionBits{0};
+  };
+
+  /** 选中的驱动器的状态。 */
+  [[nodiscard]] Unit& unit() { return units_[selected_]; }
+  [[nodiscard]] const Unit& unit() const { return units_[selected_]; }
+  /** 丢掉一个驱动器已编好的磁道与读写进行中的状态。 */
+  void dropCaches(Unit& target);
+  /** 丢掉全部驱动器的磁道缓存，并清掉共用的移位寄存器状态。 */
+  void dropAllCaches();
+
+  std::array<Unit, UNIT_COUNT> units_;
+  /** 四个相位线的状态：两个驱动器共用，只有选中的驱动器的步进电机跟着动。 */
   std::uint8_t magnets_{0};
-  unsigned halfTrack_{0};
   bool motorOn_{false};
-  /** 选中的驱动器：0 是驱动器 1，1 是驱动器 2（没有接）。 */
+  /** 选中的驱动器：0 是驱动器 1，1 是驱动器 2。 */
   unsigned selected_{0};
   bool q6_{false};
   bool q7_{false};
   /** 数据寄存器：写模式下由程序装入。 */
   std::uint8_t latch_{0};
 
-  /** 盘片转到的位序号（从上电起不断增加），读头下的位是它除以一圈位数的余数。 */
-  std::int64_t cursor_{0};
   /** 读：移位寄存器、数据锁存器（保持到下一个完整字节）、锁存保持剩余的微秒数与读头位窗口。 */
   unsigned readShift_{0};
   std::uint8_t readLatch_{0};
@@ -167,34 +211,6 @@ class Disk2 final : public contracts::hardware::EventListener {
   std::uint32_t weakState_{0x2545F491U};
   /** 写：自由移出的移位寄存器（移完后为 0，继续写 0 位）。 */
   std::uint8_t shiftReg_{0};
-  /** 这次写模式里是否已经改写过磁道，写的是哪个磁道缓存（见 ringIndex）；位级模型还记开始写的位置与已写的位数。 */
-  bool sessionDirty_{false};
-  unsigned sessionTrack_{0};
-  std::size_t sessionStart_{0};
-  std::size_t sessionBits_{0};
-
-  /** 半字节模型：当前半字节下标、下标对应的磁道缓存（换磁道时回到 0）、
-      上次访问数据寄存器与上次完整读的时刻（主时钟拍），以及是否已经有过完整读。 */
-  std::size_t nibblePos_{0};
-  unsigned nibbleTrack_{NO_TRACK};
-  contracts::hardware::MasterTime lastDataAccess_{0};
-  contracts::hardware::MasterTime lastLatchRead_{0};
-  bool latchReadValid_{false};
-  /** 磁道缓存下标的“没有”值。 */
-  static constexpr unsigned NO_TRACK = 0xFFFFFFFFU;
-
-  /** 已编好的磁道，按磁道缓存下标（.woz 用半磁道位置，其余用磁道号）：位级模型用位，
-      半字节模型用整半字节（写直接改在上面，磁道转停时作废重编）。 */
-  std::array<std::vector<std::uint8_t>, 2 * disk2::TRACK_COUNT + 1> rings_;
-  std::array<std::vector<std::uint8_t>, 2 * disk2::TRACK_COUNT + 1> nibbleRings_;
-  /** .woz 镜像的解析结果；不是 .woz 时为空。 */
-  std::optional<disk2::WozImage> woz_;
-  /** 编磁道时依据的镜像：数据指针与大小，变了就重新编。 */
-  const std::uint8_t* imageData_{nullptr};
-  std::size_t imageSize_{0};
-  bool imageInserted_{false};
-  /** 编磁道时驱动器的主机一侧改动次数：变了说明镜像被改过，已编好的磁道作废。 */
-  std::uint64_t hostChanges_{0};
 };
 
 }  // namespace ember::logic::hardware

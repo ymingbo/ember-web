@@ -1,9 +1,10 @@
 /*
  * ------------------------------------------------------------------------
- * 名称：cec1-board.hpp
- * 说明：中华学习机 CEC-I 的主板：64K 主存、语言卡的 16K 存储、两块 32K 的 ROM（U7 与 U35）、
+ * 名称：cec-board.hpp
+ * 说明：中华学习机主板（CEC-I、CEC-E、CEC-2000）：64K 主存、语言卡的 16K 存储、两块 32K 的 ROM（U7 与 U35）、
  *       可选的汉字字库 ROM（U33 与 U34）、$C000-$C0FF 的软开关、内置软驱接口、
- *       $C0B0 寄存器与槽 1 的打印机接口卡；整个 CPU 地址空间都由本板译码。
+ *       $C0B0 寄存器与槽 1 的打印机接口卡；CEC-2000 还有 256K 辅存 RAM（四个 64K 的体）和 $C071 寄存器，
+ *       可在“CEC 模式”与“IIe 兼容模式”之间切换；整个 CPU 地址空间都由本板译码。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
@@ -18,7 +19,7 @@
  *         $0000-$3FFF 主存；$4000-$BFFF 主存，辅存读开关（$C002/$C003）为 1 时是 ROM：
  *         $4000-$7FFF 读汉字字库：$C0B0 的低 4 位选 16K 的页（bank），芯片地址是页号乘 8192 加上
  *         页内偏移除 2，偶偏移读 U33、奇偏移读 U34，CPU 读到的字节与芯片里的位序相反；
- *         没有接字库时读内置字库（见 cec1-font.hpp）；$8000-$BFFF 读 U7 低 16K（LOGO，
+ *         没有接字库时读内置字库（见 cec-font.hpp）；$8000-$BFFF 读 U7 低 16K（LOGO，
  *         $C0B0 的位 5 为 1）
  *         或 U35 低 16K（汉字表，位 5 为 0）；
  *         $C000-$C0FF 软开关与 I/O；$C100-$CFFF：内部 ROM 开关（$C006/$C007）为 1 时读 U7 高 16K，
@@ -45,12 +46,26 @@
  *       槽 1 的打印机接口卡：$C090 写数据（同时产生选通，字节原样交给打印机），
  *       $C091 是 Ember 的扩展文本口（字节交给文本适配排成位图行再交给打印机），
  *       $C1C0-$C1C7 在内部 ROM 开关为 0 时读状态：地址 0 的位 7 是 Ack，地址 4 的位 7 是忙，
- *       其余地址的位 7 为 0；$C100 起的 26 字节是按接口卡行为重写的驱动程序（PR#1 用：
+ *       其余地址的位 7 为 0；$C100 起的 26 字节（只有 CEC-I；CEC-E 与 CEC-2000 的 ROM 自带卡的真驱动，
+ *       在 $C100 页与 $C800-$CFFF，直接读 U35，不用重写的）是按接口卡行为重写的驱动程序（PR#1 用：
  *       等不忙、写 $C090、回车后追加换行），原卡的驱动 ROM 没有收集到，
  *       $C100-$C1FF 的其余部分读到 U35 里的内容；
- *       槽 4 的汉卡（128K 字库卡，装了才有，见 hanzi-card.hpp）：设备选择地址 $C0C0-$C0CF 由卡处理；
+ *       槽 4 的汉卡（128K 内存卡，装了才有，见 ram-card.hpp）：设备选择地址 $C0C0-$C0CF 由卡处理；
  *       卡驱动窗口时 $D000-$FFFF 的读由卡给出（优先于语言卡与 ROM，辅助零页开关不起作用），
- *       对这段空间的写不归卡。
+ *       写允许打开时卡同时接收这段空间的写；
+ *       CEC-2000 的辅存与 $C071（只有 CEC-2000 有，CEC-I 与 CEC-E 没有这些）：$C071 寄存器复位值 $FF，
+ *       位 7 为 1 是 CEC 模式（译码同上），位 7 为 0 是 IIe 兼容模式，低 4 位选辅存的体；
+ *       辅存是 4 个 64K 的体（体号 0 到 3），选到没有的体时读到总线上最近的值、写被丢弃；
+ *       IIe 兼容模式的读写译码（$C000-$CFFF 与 CEC 模式相同）：
+ *         $0000-$01FF 由辅助零页开关选主存或辅存；$0200-$03FF、$0800-$1FFF、$4000-$BFFF 读由辅存读开关、
+ *         写由辅存写开关选；80 列存储开关为 1 时 $0400-$07FF 的读写都由第 2 页开关选，
+ *         $2000-$3FFF 在第 2 页且高分辨率时选辅存；
+ *         $D000-$FFFF：语言卡读 RAM 且辅助零页开关为 1 时读写辅存的语言卡存储（不分体），读 ROM 时读 U7 高 16K；
+ *       显示：80 列显示开关（$C00C、$C00D）与双倍高分辨率开关（$C05E 打开、$C05F 关闭，复位关）只对 CEC-2000 生效，
+ *       视频生成器据此从辅存取 80 列文本、双低分辨率与双高分辨率的一半，辅存取当前选中的体；
+ *       80 列存储开关为 1 时第 2 页开关只选存储、不切显示页；
+ *       $C07E 写关、$C07F 写开 IOUDIS（打开时 $C058-$C05D 的四个信号输出不再改变），读 $C07E 得 IOUDIS、读 $C07F 得双倍高分辨率开关，
+ *       $C070 触发手柄计时，$C071 读得当前值、写入设置。
  * ------------------------------------------------------------------------
  */
 
@@ -74,10 +89,13 @@
 namespace ember::bootstrap {
 
 class Z80Card;
-class HanziCard;
+class RamCard128;
 
-/** 中华学习机 CEC-I 的主板。 */
-class Cec1Board final : public contracts::hardware::BusDevice, public logic::hardware::Apple2VideoSource {
+/** 中华学习机的三个型号：只有 CEC-2000 有辅存与 $C071。 */
+enum class CecModel : std::uint8_t { CecI, CecE, Cec2000 };
+
+/** 中华学习机的主板。 */
+class CecBoard final : public contracts::hardware::BusDevice, public logic::hardware::Apple2VideoSource {
  public:
   /** ROM 文件的大小：U7 与 U35 各 32K。 */
   static constexpr std::size_t ROM_SIZE = 64 * 1024;
@@ -92,6 +110,10 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
   static constexpr std::size_t RAM_SIZE = 64 * 1024;
   /** 语言卡存储的大小：bank 1 的 4K、bank 2 的 4K 与 $E000-$FFFF 的 8K。 */
   static constexpr std::size_t LANGUAGE_CARD_SIZE = 16 * 1024;
+  /** CEC-2000 辅存的体数与每个体的大小（$0000-$FFFF）。 */
+  static constexpr std::size_t AUX_BANK_COUNT = 4;
+  static constexpr std::size_t AUX_BANK_SIZE = 64 * 1024;
+  static constexpr std::size_t AUX_SIZE = AUX_BANK_COUNT * AUX_BANK_SIZE;
   /** ROM 里 U7 低 16K、U7 高 16K、U35 低 16K、U35 高 16K 的起点。 */
   static constexpr std::size_t U7_LOW = 0x0000;
   static constexpr std::size_t U7_HIGH = 0x4000;
@@ -118,17 +140,23 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
     bool lcBank2{true};
     /** 四个信号输出。 */
     std::array<bool, 4> annunciators{};
+    /** 双倍高分辨率（$C05E 打开、$C05F 关闭）、IOUDIS（$C07F 写打开、$C07E 写关闭）：只有 CEC-2000 用。 */
+    bool doubleHires{false};
+    bool ioUdis{false};
     /** $C0B0 寄存器，复位值 $10。 */
     std::uint8_t aux{0x10};
+    /** $C071 寄存器，复位值 $FF：位 7 为 1 是 CEC 模式，为 0 是 IIe 兼容模式，低 4 位选辅存的体；只有 CEC-2000 用。 */
+    std::uint8_t auxMap{0xFF};
   };
 
   /** CPU 地址所在的位置，调试用。 */
   struct Location {
-    enum class Kind : std::uint8_t { Ram, LanguageCard, HanziCard, Rom, Font, PrinterRom, Register, None };
+    enum class Kind : std::uint8_t { Ram, LanguageCard, RamCard, Rom, Font, PrinterRom, Register, AuxRam, AuxLanguageCard, None };
     Kind kind{Kind::None};
     /**
      * 存储区里的偏移：Rom 是 ROM 文件里的偏移，Font 是内置字库里的偏移，
-     * HanziCard 是汉卡字库里的偏移，
+     * RamCard128 是汉卡内存里的偏移，AuxRam 是辅存里的偏移（体号乘 64K 加地址），
+     * AuxLanguageCard 是辅存语言卡存储里的偏移，
      * PrinterRom 是打印机卡驱动程序里的偏移，
      * Register 是 $C000 起的偏移。
      */
@@ -145,10 +173,11 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
    * @param tape 磁带线（$C020 输出、$C060 输入）。
    * @param parallel 槽 1 打印机接口卡接的并口。
    * @param cpuTicksPerCycle 每个 CPU 周期的主时钟周期数（模拟手柄的计时按 CPU 周期换算）。
+   * @param model 型号：只有 CEC-2000 有辅存与 $C071。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
-  Cec1Board(std::vector<std::uint8_t> rom, const contracts::hardware::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk, logic::hardware::Speaker1Bit& speaker,
-            contracts::hardware::TapeLine& tape, contracts::hardware::ParallelPort& parallel, contracts::hardware::MasterTime cpuTicksPerCycle);
+  CecBoard(std::vector<std::uint8_t> rom, const contracts::hardware::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk, logic::hardware::Speaker1Bit& speaker,
+            contracts::hardware::TapeLine& tape, contracts::hardware::ParallelPort& parallel, contracts::hardware::MasterTime cpuTicksPerCycle, CecModel model = CecModel::CecI);
 
   /**
    * 复位。
@@ -165,6 +194,7 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
   // Apple2VideoSource
   [[nodiscard]] logic::hardware::Apple2VideoMode videoMode() const override;
   [[nodiscard]] std::uint8_t readVideoByte(std::uint16_t address) const override { return ram_[address]; }
+  [[nodiscard]] std::uint8_t readVideoAuxByte(std::uint16_t address) const override;
 
   /** 接上视频生成器，$C019 的垂直消隐位从它取；必须活到本对象销毁。 */
   void setVideo(const logic::hardware::VideoApple2& video) { video_ = &video; }
@@ -180,10 +210,10 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
 
   /**
    * 接入汉卡（槽 4）：设备选择地址 $C0C0-$C0CF 由卡处理，
-   * 卡驱动窗口时 $D000-$FFFF 的读由卡给出，对这段空间的写不归卡；
+   * 卡驱动窗口时 $D000-$FFFF 的读由卡给出，写允许打开时同时接收这段空间的写；
    * 不接时这些地址没有响应。
    */
-  void setHanziCard(HanziCard* card) { hanziCard_ = card; }
+  void setRamCard(RamCard128* card) { ramCard_ = card; }
 
   /**
    * 模拟手柄与按键：按手柄的按键掩码设置（方向键对应模拟手柄 0 的横向与手柄 1 的纵向，
@@ -195,6 +225,15 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
   [[nodiscard]] Location locateRead(std::uint16_t address) const;
 
   [[nodiscard]] const Switches& switches() const { return switches_; }
+  [[nodiscard]] CecModel model() const { return model_; }
+  /** 这个型号有没有辅存、$C071 与 80 列显示（只有 CEC-2000 有）。 */
+  [[nodiscard]] bool hasAuxiliaryRam() const { return model_ == CecModel::Cec2000; }
+  /** 当前是不是 IIe 兼容模式（有辅存且 $C071 的位 7 为 0）。 */
+  [[nodiscard]] bool iieMode() const { return hasAuxiliaryRam() && (switches_.auxMap & 0x80U) == 0; }
+  [[nodiscard]] std::vector<std::uint8_t>& aux() { return aux_; }
+  [[nodiscard]] const std::vector<std::uint8_t>& aux() const { return aux_; }
+  [[nodiscard]] std::vector<std::uint8_t>& auxLanguageCard() { return auxLanguageCard_; }
+  [[nodiscard]] const std::vector<std::uint8_t>& auxLanguageCard() const { return auxLanguageCard_; }
   [[nodiscard]] const std::vector<std::uint8_t>& rom() const { return rom_; }
   [[nodiscard]] std::vector<std::uint8_t>& ram() { return ram_; }
   [[nodiscard]] const std::vector<std::uint8_t>& ram() const { return ram_; }
@@ -221,6 +260,14 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
   [[nodiscard]] std::size_t libraryOffset(std::uint16_t address) const;
   /** 内置字库里 $4000-$7FFF 的地址对应的偏移。 */
   [[nodiscard]] std::size_t builtinFontOffset(std::uint16_t address) const;
+  /** CEC 模式下 $0000-$BFFF 的读位置。 */
+  [[nodiscard]] Location locateMemoryCec(std::uint16_t address) const;
+  /** IIe 兼容模式下 $0000-$BFFF 的读（write 为假）或写（write 为真）位置：主存、辅存的某个体，或选到的体不存在。 */
+  [[nodiscard]] Location locateMemoryIie(std::uint16_t address, bool write) const;
+  /** 辅存里 CPU 地址对应的位置；选中的体不存在时没有设备。 */
+  [[nodiscard]] Location auxLocation(std::uint16_t address) const;
+  /** 当前选中的体号。 */
+  [[nodiscard]] std::size_t auxBank() const { return switches_.auxMap & 0x0FU; }
 
   const contracts::hardware::Clock& clock_;
   logic::hardware::KeyboardApple2& keyboard_;
@@ -234,11 +281,15 @@ class Cec1Board final : public contracts::hardware::BusDevice, public logic::har
   /** Z80 协处理卡（槽 1）；不拥有，为空时没有卡。 */
   Z80Card* z80Card_{nullptr};
   /** 汉卡（槽 4）；不拥有，为空时没有卡。 */
-  HanziCard* hanziCard_{nullptr};
+  RamCard128* ramCard_{nullptr};
 
   std::vector<std::uint8_t> rom_;
   std::vector<std::uint8_t> ram_;
   std::vector<std::uint8_t> languageCard_;
+  /** CEC-2000 的辅存（四个 64K 的体）与辅存的语言卡存储；其他型号为空。 */
+  std::vector<std::uint8_t> aux_;
+  std::vector<std::uint8_t> auxLanguageCard_;
+  CecModel model_;
   Switches switches_;
 
   /** 磁带输出线当前的电平。 */

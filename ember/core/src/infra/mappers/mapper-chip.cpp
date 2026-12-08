@@ -20,6 +20,7 @@
 #include "contracts/mappers/mapper-error.hpp"
 #include "shared/errors/core-error.hpp"
 #include "contracts/hardware/cartridge-host.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 
 namespace ember::infra::mappers {
 
@@ -36,6 +37,9 @@ constexpr std::size_t MAX_LOG_BYTES = 2000;
 constexpr std::size_t MAX_LOG_ENTRIES = 200;
 /** ctx.timer 同时可用的计时名字个数上限。 */
 constexpr std::size_t MAX_TIMER_NAMES = 32;
+/** 存档里“没有存储区”的编号，以及按着的物理键个数的上限。 */
+constexpr std::uint32_t NO_STORAGE = 0xFFFFFFFFU;
+constexpr std::uint32_t MAX_STATE_KEYS = 256;
 /** CPU 总线 64K，PPU 侧只有图案表 8K。 */
 constexpr std::size_t CPU_SLOT_COUNT = 0x10000;
 constexpr std::size_t PPU_SLOT_COUNT = 0x2000;
@@ -371,7 +375,7 @@ void MapperChip::applyDeclaredReset() {
   if (manifest.tape->timer && manifest.tape->timer->irq) mixer_.set(scriptIrq_, false);
   if (tape_ != nullptr && manifest.tape->comparator) {
     const TapeComparatorDecl& comparator = *manifest.tape->comparator;
-    tape_->setComparator(hw::TapeComparator{static_cast<std::int16_t>(comparator.low), static_cast<std::int16_t>(comparator.high), comparator.invert});
+    tape_->setComparator(hw::TapeComparator{static_cast<std::int16_t>(comparator.low), static_cast<std::int16_t>(comparator.high), comparator.invert, static_cast<std::uint16_t>(comparator.adaptiveMs)});
   }
 }
 
@@ -422,6 +426,124 @@ std::optional<std::uint32_t> MapperChip::state(std::string_view name) const {
   const auto found = std::find_if(decls.begin(), decls.end(), [&](const StateDecl& item) { return item.name == name; });
   if (found == decls.end()) return std::nullopt;
   return stateValues_[static_cast<std::size_t>(found - decls.begin())];
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+void MapperChip::saveState(hw::StateWriter& out) const {
+  if (!circuits_.empty() || !declaredDevices_.empty() || tapeListening_) {
+    throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "插件 " + plugin_->manifest.id + " 用到了电路、设备或磁带，暂不支持存档");
+  }
+  const auto storageIndex = [&](const StorageBlock* block) -> std::uint32_t {
+    for (std::size_t index = 0; index < storages_.size(); ++index) {
+      if (storages_[index].get() == block) return static_cast<std::uint32_t>(index);
+    }
+    return NO_STORAGE;
+  };
+  out.section(hw::stateTag("MAPR"));
+  out.text(plugin_->manifest.id);
+  out.u32(static_cast<std::uint32_t>(storages_.size()));
+  for (const auto& block : storages_) {
+    out.u32(static_cast<std::uint32_t>(block->size()));
+    if (block->kind() != hw::StorageKind::Ram) continue;
+    std::vector<std::uint8_t> bytes(block->size());
+    block->readBlock(0, bytes);
+    out.bytes(bytes);
+  }
+  out.u32(static_cast<std::uint32_t>(windows_.size()));
+  for (const Window& window : windows_) {
+    out.u64(window.offset);
+    out.boolean(window.mapped);
+    out.boolean(window.writable);
+    out.u32(storageIndex(window.storage));
+  }
+  out.u32(static_cast<std::uint32_t>(stateValues_.size()));
+  for (const std::uint32_t value : stateValues_) out.u32(value);
+  out.u8(static_cast<std::uint8_t>(nametable_));
+  for (const NametableSlot& slot : customSlots_) {
+    out.u32(storageIndex(slot.storage));
+    out.u64(slot.bank);
+    out.boolean(slot.ciramPage1);
+  }
+  out.boolean(busConflict_);
+  out.u32(randomState_);
+  mixer_.saveState(out);
+  out.boolean(a12High_);
+  out.u32(a12LowAccesses_);
+  out.block(padMasks_);
+  out.u32(static_cast<std::uint32_t>(heldKeys_.size()));
+  for (const std::string& key : heldKeys_) out.text(key);
+  out.bytes(ownNametable_);
+  out.u32(static_cast<std::uint32_t>(timers_.size()));
+  for (const TimerSlot& slot : timers_) {
+    out.text(slot.name);
+    if (scheduler_ != nullptr) hw::saveEvent(out, *scheduler_, slot.event);
+    else out.boolean(false);
+  }
+}
+
+void MapperChip::loadState(hw::StateReader& in) {
+  if (!circuits_.empty() || !declaredDevices_.empty() || tapeListening_) {
+    throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "插件 " + plugin_->manifest.id + " 用到了电路、设备或磁带，暂不支持读档");
+  }
+  const auto storageAt = [&](std::uint32_t index) -> StorageBlock* {
+    if (index == NO_STORAGE) return nullptr;
+    if (index >= storages_.size()) throw hw::StateReader::corrupt("存储区的编号超出范围");
+    return storages_[index].get();
+  };
+  in.section(hw::stateTag("MAPR"));
+  if (in.text() != plugin_->manifest.id) throw hw::StateReader::corrupt("存档不是这个插件的卡带");
+  if (in.u32() != storages_.size()) throw hw::StateReader::corrupt("卡带的存储区数量与存档不同");
+  for (auto& block : storages_) {
+    if (in.u32() != block->size()) throw hw::StateReader::corrupt("卡带的存储区容量与存档不同");
+    if (block->kind() != hw::StorageKind::Ram) continue;
+    std::vector<std::uint8_t> bytes(block->size());
+    in.bytes(bytes);
+    for (std::size_t offset = 0; offset < bytes.size(); ++offset) block->writeAt(offset, bytes[offset]);
+  }
+  if (in.u32() != windows_.size()) throw hw::StateReader::corrupt("卡带的窗口数量与存档不同");
+  for (Window& window : windows_) {
+    const std::uint64_t offset = in.u64();
+    const bool mapped = in.boolean();
+    const bool writable = in.boolean();
+    StorageBlock* storage = storageAt(in.u32());
+    if (storage == nullptr || offset > storage->size()) throw hw::StateReader::corrupt("窗口的位置超出存储区");
+    window.offset = static_cast<std::size_t>(offset);
+    window.mapped = mapped;
+    window.writable = writable;
+    window.storage = storage;
+  }
+  if (in.u32() != stateValues_.size()) throw hw::StateReader::corrupt("卡带的状态项数量与存档不同");
+  for (std::size_t index = 0; index < stateValues_.size(); ++index) stateValues_[index] = in.u32() & stateMasks_[index];
+  nametable_ = static_cast<NametableMode>(in.u8());
+  for (NametableSlot& slot : customSlots_) {
+    slot.storage = storageAt(in.u32());
+    slot.bank = static_cast<std::size_t>(in.u64());
+    slot.ciramPage1 = in.boolean();
+  }
+  busConflict_ = in.boolean();
+  randomState_ = in.u32();
+  mixer_.loadState(in);
+  a12High_ = in.boolean();
+  a12LowAccesses_ = in.u32();
+  const std::vector<std::uint8_t> masks = in.block();
+  if (masks.size() != padMasks_.size()) throw hw::StateReader::corrupt("手柄口数量与存档不同");
+  padMasks_ = masks;
+  heldKeys_.clear();
+  for (std::uint32_t remaining = in.count(MAX_STATE_KEYS); remaining > 0; --remaining) heldKeys_.insert(in.text());
+  in.bytes(ownNametable_);
+  cancelTimers();
+  timers_.clear();
+  for (std::uint32_t remaining = in.count(static_cast<std::uint32_t>(MAX_TIMER_NAMES)); remaining > 0; --remaining) {
+    TimerSlot slot{in.text(), hw::NO_EVENT};
+    if (scheduler_ != nullptr) {
+      slot.event = hw::loadEvent(in, *scheduler_, *this);
+    } else if (in.boolean()) {
+      throw hw::StateReader::corrupt("存档里有计时事件，但这台主机没有调度器");
+    }
+    timers_.push_back(std::move(slot));
+  }
+  failure_.reset();
 }
 
 /* ---------------------------------------------------------------- 总线访问 */
@@ -641,18 +763,21 @@ std::optional<std::uint32_t> MapperChip::lookup(std::size_t tableNumber, std::ui
   return table.values[index];
 }
 
-void MapperChip::onTapeEdge(bool level, std::uint32_t samples) {
+void MapperChip::onTapeEdge(bool level, std::uint32_t units) {
   if (timerSamples_) {
     const TapeTimerDecl& timer = *plugin_->manifest.tape->timer;
-    stateSet(*timerSamples_, static_cast<std::uint32_t>(std::uint64_t{stateValues_[*timerSamples_]} + samples));
+    /* 清单里的“采样数”状态按通知的单位（1/8 个采样）累加，折成计时时再除回去，计时的误差不超过 1。 */
+    stateSet(*timerSamples_, static_cast<std::uint32_t>(std::uint64_t{stateValues_[*timerSamples_]} + units));
     if (!level) {
-      /* 下降沿：把累加的采样数折成计时加进 ticks，清零采样数。 */
-      const std::uint64_t ticks = std::uint64_t{stateValues_[*timerSamples_]} * timer.scaleNumerator / timer.scaleDenominator;
+      /* 下降沿：把累加的时间折成计时加进 ticks，清零。 */
+      const std::uint64_t ticks = std::uint64_t{stateValues_[*timerSamples_]} * timer.scaleNumerator / (std::uint64_t{timer.scaleDenominator} * hw::TapeLine::EDGE_UNITS_PER_SAMPLE);
       stateSet(timerTicks_, static_cast<std::uint32_t>(std::uint64_t{stateValues_[timerTicks_]} + ticks));
       stateSet(*timerSamples_, 0);
       if (timer.irq) mixer_.set(scriptIrq_, true);
     }
   }
+  /* 脚本的 onTapeEdge 仍按采样数给出（四舍五入）。 */
+  const std::uint32_t samples = (units + hw::TapeLine::EDGE_UNITS_PER_SAMPLE / 2) / hw::TapeLine::EDGE_UNITS_PER_SAMPLE;
   if (script_ != nullptr && script_->hasTapeEdge()) runScript([&] { script_->tapeEdge(level, samples); });
 }
 

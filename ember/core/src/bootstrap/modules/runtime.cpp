@@ -45,7 +45,8 @@ void registerRuntime(ModuleRegistry& registry) {
    */
   auto catalog = std::make_shared<MachineCatalog>(registry.services.require<contracts::hardware::HardwareCatalog>(), printerRelay, floppyRelay);
   registry.services.provide<contracts::hardware::TapeControl>(catalog->tapeControl());
-  registry.services.provide<contracts::hardware::FloppyDrive>(catalog->floppyDrive());
+  registry.services.provide<contracts::hardware::TapeLiveControl>(catalog->tapeLive());
+  registry.services.provide<contracts::hardware::FloppyDrives>(std::make_shared<contracts::hardware::FloppyDrives>(catalog->floppyDrives()));
   logic::runtime::SimulationRuntimeOptions options;
   options.machines = catalog;
   options.mappers = registry.services.require<contracts::mappers::MapperFactory>();

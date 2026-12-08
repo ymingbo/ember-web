@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -30,6 +31,11 @@ class MasterScheduler final : public contracts::hardware::Scheduler {
   contracts::hardware::EventId scheduleAt(contracts::hardware::MasterTime when, contracts::hardware::EventListener& listener, std::uint32_t tag) override;
 
   bool cancel(contracts::hardware::EventId id) override;
+
+  [[nodiscard]] std::optional<contracts::hardware::PendingEvent> pending(contracts::hardware::EventId id) const override;
+  [[nodiscard]] contracts::hardware::EventId nextEventId() const override { return nextId_; }
+  void restoreClock(contracts::hardware::MasterTime now, contracts::hardware::EventId nextId) override;
+  void restoreEvent(contracts::hardware::EventId id, contracts::hardware::MasterTime when, contracts::hardware::EventListener& listener, std::uint32_t tag) override;
 
   /** 还在等待的事件数。 */
   [[nodiscard]] std::size_t pendingCount() const { return queue_.size(); }

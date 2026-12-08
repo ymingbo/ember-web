@@ -26,7 +26,7 @@ namespace ember::contracts::filemanager {
 enum class FileKind { Floppy, Cartridge, Audio, Picture };
 
 /** 各种类的扩展名（小写，不带点）；.rom 不在管理之内。 */
-inline constexpr const char* FLOPPY_EXTENSIONS[] = {"img", "ima", "vfd", "dsk", "flp", "do", "po", "2mg", "2img", "nib", "woz"};
+inline constexpr const char* FLOPPY_EXTENSIONS[] = {"img", "ima", "vfd", "dsk", "flp", "do", "po", "d13", "2mg", "2img", "nib", "woz"};
 inline constexpr const char* CARTRIDGE_EXTENSIONS[] = {"nes"};
 inline constexpr const char* AUDIO_EXTENSIONS[] = {"m4a", "mp3", "wav", "aac", "flac", "ogg", "opus", "mp4", "mka"};
 inline constexpr const char* PICTURE_EXTENSIONS[] = {"png"};
@@ -124,7 +124,7 @@ class FileManagerStorage {
   [[nodiscard]] virtual std::string create(const std::string& root, const std::string& relativeDirectory, const std::string& baseName, const std::string& extension, const std::vector<std::uint8_t>& bytes) = 0;
 
   /**
-   * 受管理文件的完整路径（软盘镜像、卡带、音频、图片都可以）。
+   * 受管理文件或文件夹的完整路径（软盘镜像、卡带、音频、图片都可以）。
    * @throws shared::CoreError filemanager.invalidPath、imageNotFound。
    */
   [[nodiscard]] virtual std::string absolutePath(const std::string& root, const std::string& relative) const = 0;
@@ -155,6 +155,14 @@ class FileManagerStorage {
    * @throws shared::CoreError filemanager.invalidPath、entryNotFound、moveIntoSelf、saveFailed。
    */
   [[nodiscard]] virtual std::vector<std::string> copyItems(const std::string& root, const std::vector<std::string>& relatives, const std::string& targetDirectory) = 0;
+
+  /**
+   * 把目录之外的一个文件或文件夹（连同里面的内容，不跟随符号链接）复制进目录里的文件夹，重名时名称后加“ - 副本”“ - 副本 (2)”…。
+   * @param source 来源的完整路径（UTF-8）。
+   * @return 复制出来的相对路径。
+   * @throws shared::CoreError filemanager.invalidPath（来源找不到、不是普通文件或文件夹、目标文件夹不合格）、moveIntoSelf、saveFailed。
+   */
+  [[nodiscard]] virtual std::string copyIn(const std::string& root, const std::string& source, const std::string& targetDirectory) = 0;
 
   /**
    * 把镜像文件或文件夹移进系统回收站。
