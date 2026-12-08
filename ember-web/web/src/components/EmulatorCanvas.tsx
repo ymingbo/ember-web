@@ -37,6 +37,13 @@ interface EmulatorCanvasProps {
   powered?: boolean;
   /** 画面平滑：true 双线性，false 硬像素（默认） */
   smooth?: boolean;
+  /** 3D 电视底部控制面板被点击。
+   *  u/v 是控件内的局部参数 0~1（旋钮用 u 换算音量）。 */
+  onPanelControl?: (id: 'power' | 'volume', u: number, v: number) => void;
+  /* 当前音量 0..1，用来转动面板上的音量旋钮（刻度槽跟着转） */
+  panelVolume?: number;
+  /** 3D 电视底部控制面板的整体状态，用于驱动指示灯等显示 */
+  onPanelState?: (state: { powered: boolean }) => void;
 }
 
 /**
@@ -68,6 +75,8 @@ export function EmulatorCanvas({
   onModeError,
   powered = false,
   smooth = false,
+  onPanelControl,
+  panelVolume,
 }: EmulatorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationRef = useRef<number | null>(null);
@@ -97,6 +106,8 @@ export function EmulatorCanvas({
   const [captureHint, setCaptureHint] = useState(false);
   const hintTimerRef = useRef<number | null>(null);
   const imageDataRef = useRef<ImageData | null>(null);
+  /* 2D 模式最近一次的帧比例，用于检测变化后重算画布 */
+  const lastFbRatioRef = useRef<number>(0);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   /* 触控板模式：手指下指时的物理坐标基准点。手指位移 = 当前 - 基准，
      累加到最后一次指针位置 —— 指针不会被拽到手指处。 */
@@ -123,6 +134,10 @@ export function EmulatorCanvas({
      canvas 是 4:3 的整块，3D 电视机只占中间一块 ——
      鼠标必须按**画面矩形**换算，不能按整块 canvas，否则外框外面的黑边也会触发移动。 */
   const screenRectRef = useRef({ x0: 0, y0: 0, x1: 1, y1: 1 });
+  /* 渲染器的长效引用：面板点击需要在 effect 之外拿到它做拾取。
+     glRenderer 本身是 effect 里的局部变量，生命周期跟着 effect 走，
+     这里只存一个引用副本，effect 重建时同步更新。 */
+  const glRendererRef = useRef<TvRenderer | null>(null);
   /* 关机/未开机时喂给渲染器的全黑帧，让电视机边框照常出来、屏幕是灭的 */
   const blackFrameRef = useRef<Uint8Array | null>(null);
   /* 指针回到画面时要用第一帧重新定位，不能让机器把绝对坐标当位移。 */
@@ -158,8 +173,21 @@ export function EmulatorCanvas({
 
        之前用 4:3（1.3333）比电视机外框（1.2492）宽 6.7%，
        外框无论怎么缩都得在左右各留一截黑边 —— 这就是「电视两边有黑边」。 */
-    const TV_ASPECT = 292 / 240;
-    const ratio = TV_ASPECT;
+    /* 画布比例必须跟「网格含底部面板」的实际比例一致，否则电视要么撑不满、
+       要么超出画布被裁。
+
+       网格（rim + 面板）实测：宽 2.0722（X ±1.0361）、高 1.8434（Y +0.8294 ~ -1.014）
+       → 比例 1.1241。
+
+       之前沿用的 292/240 = 1.2167 是「只有机身」时代的比例，画布比网格宽，
+       电视横向怎么都撑不满（实测只占 83%，四周一圈空）。 */
+    /* 2D 模式没有电视机模型：画布比例直接取帧缓冲的实际宽高比，
+       画面铺满画布、既不留黑边也不变形。
+       3D 模式用含面板的机身比例 TV_ASPECT。 */
+    const TV_ASPECT = 2.0722 / 1.8434;
+    const fb = getFramebuffer();
+    const fbRatio = (fb.width > 0 && fb.height > 0) ? fb.width / fb.height : (292 / 240);
+    const ratio = mode === 'webgl' ? TV_ASPECT : fbRatio;
     // 先按宽度撑满，若超出高度则改为按高度撑满
     let w = availW;
     let h = w / ratio;
@@ -190,7 +218,7 @@ export function EmulatorCanvas({
       // 改缓冲尺寸会重置 WebGL 状态，渲染器要重建投影矩阵
       sizeChangedRef.current = true;
     }
-  }, [width, height]);
+  }, [width, height, mode]);
 
   // ------------------------------------------------------------------
   // 鼠标坐标：屏幕像素 → 256x240 帧像素
@@ -366,9 +394,59 @@ export function EmulatorCanvas({
      触摸板之所以没事，是因为 handleTouchEnd 里用了 setTimeout(120) 延后发 UP。
 
      这里照抄同样的做法：DOWN 立刻发，UP 由定时器跨帧发。 */
+  /* 面板命中优先于一切鼠标逻辑：先判断点的是不是电视机底部那些物理键。
+     命中就吃掉这次事件，不再往下走捕获/转发 —— 面板是遥控器，不属于画面。
+
+     必须放在 mouseEnabled 的 return **之前**：学习机没启用鼠标转发时
+     mouseEnabled=false，若在后面判，面板就永远点不动了。 */
+  /* 面板音量（0..1），渲染循环每帧读 —— 用 ref 避免闭包旧值 */
+  const panelVolumeRef = useRef(0);
+  useEffect(() => {
+    panelVolumeRef.current = typeof panelVolume === 'number' ? panelVolume : 0;
+  }, [panelVolume]);
+
+  /* 当前被按下的面板控件 id，抬起时用它触发动作 */
+  const panelPressedIdRef = useRef<'power' | 'volume' | null>(null);
+
+  const handlePanelHit = useCallback(
+    (clientX: number, clientY: number): boolean => {
+      if (!onPanelControl) return false;
+      const canvas = canvasRef.current;
+      const renderer = glRendererRef.current;
+      if (!canvas || !renderer) return false;
+      const rect = canvas.getBoundingClientRect();
+      const nx = (clientX - rect.left) / Math.max(1, rect.width);
+      const ny = (clientY - rect.top) / Math.max(1, rect.height);
+      if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return false;
+      const hit = renderer.hitTestPanel(nx, ny);
+      if (!hit) return false;
+
+      const id = hit.id as 'power' | 'volume';
+
+      /* 按下：键帽先陷进面板（几何位移，见 renderer.setPanelPressed）。
+         抬起时才真正触发动作 —— 跟真机按钮一样，按下有行程反馈，
+         动作在松开瞬间发生。之前是按下即触发，没有任何视觉反馈。 */
+      panelPressedIdRef.current = id;
+      renderer.setPanelPressed(id);
+
+      /* 音量旋钮例外：按住期间连续响应（拖动调音量），
+         按下时立即按左右半区调整一次。 */
+      if (id === 'volume') {
+        onPanelControl(id, hit.u, hit.v);
+      }
+      return true;
+    },
+    [onPanelControl],
+  );
+
   const handleMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
+      /* 点中面板上的键：不捕获鼠标、不转发给机器 */
+      if (handlePanelHit(e.clientX, e.clientY)) {
+        e.preventDefault();
+        return;
+      }
       if (!mouseEnabled || !onMouseEvent) return;
       e.preventDefault();
 
@@ -412,13 +490,31 @@ export function EmulatorCanvas({
         }, 120);
       }
     },
+    /* handlePanelHit 必须进依赖：它内部引用 onPanelControl，
+       而 onPanelControl 每次 state.status 变化都会换新函数。
+       漏掉它 → 一直用首次渲染的旧闭包 → 读到的 status 永远是初始值，
+       表现就是「关机后点电视机电源键开不了机」。 */
     [mouseEnabled, onMouseEvent, screenToFrame, mapButtons, mouseCaptured,
-     captureMouse, releaseMouse, DOUBLE_RIGHT_MS],
+     captureMouse, releaseMouse, DOUBLE_RIGHT_MS, handlePanelHit],
   );
 
   const handleMouseUp = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
+
+      /* 面板键抬起：恢复键帽位置，并在这里触发动作（按下只做视觉行程）。
+         必须放在 mouseEnabled 判断之前 —— 学习机不转发鼠标时
+         mouseEnabled=false，放后面就会卡在按下态永远不弹回。 */
+      const pressedId = panelPressedIdRef.current;
+      if (pressedId) {
+        panelPressedIdRef.current = null;
+        glRendererRef.current?.setPanelPressed(null);
+        if (pressedId !== 'volume' && onPanelControl) {
+          onPanelControl(pressedId, 0.5, 0.5);
+        }
+        return;
+      }
+
       if (!mouseEnabled || !onMouseEvent) return;
       /* 捕获态没有绝对坐标，送 -1（见 applyMouse 的分流）。 */
       const { x, y } = mouseCaptured
@@ -429,7 +525,7 @@ export function EmulatorCanvas({
          造成问题（buttons_ 置 0 是幂等的）。长按场景靠它。 */
       onMouseEvent(MouseEventKind.UP, x, y, 0, 0, 0, 0);
     },
-    [mouseEnabled, onMouseEvent, screenToFrame, mouseCaptured, width, height],
+    [mouseEnabled, onMouseEvent, screenToFrame, mouseCaptured, width, height, onPanelControl],
   );
 
   const handleMouseLeave = useCallback(
@@ -438,6 +534,11 @@ export function EmulatorCanvas({
       /* 捕获状态下指针被锁在画布里，浏览器的 leave 是噪声，忽略 ——
          真正的释放只认双击右键或 Esc（pointerlockchange 兜底）。 */
       if (mouseCaptured) return;
+      /* 指针离开画布时把面板键弹回，避免卡在按下态 */
+      if (panelPressedIdRef.current) {
+        panelPressedIdRef.current = null;
+        glRendererRef.current?.setPanelPressed(null);
+      }
       if (!mouseEnabled || !onMouseEvent) return;
       const { x, y } = screenToFrame(e.clientX, e.clientY);
       lastMousePosRef.current = null;
@@ -632,6 +733,7 @@ export function EmulatorCanvas({
         return;
       }
       glRenderer = r;
+      glRendererRef.current = r;
       r.setSmooth(smooth);
     } else {
       ctx2d = canvas.getContext('2d', { alpha: false });
@@ -663,9 +765,13 @@ export function EmulatorCanvas({
          每帧同步，窗口缩放/换机型都自动跟着变。 */
       if (glRenderer) {
         screenRectRef.current = glRenderer.getScreenRect();
-      } else {
-        screenRectRef.current = { x0: 0, y0: 0, x1: 1, y1: 1 };
+        /* 指示灯跟着通电状态走：开机绿亮、关机暗。
+           每帧设一次，开销只是一个 uniform 写入。 */
+        glRenderer.setPanelLed(powered);
+        /* 旋钮刻度槽跟着音量转 —— 音量变了才重算，内部有阈值判断 */
+        glRenderer.setKnobAngle(panelVolumeRef.current);
       }
+      /* 2D 模式的画面矩形在下面 drawImage 时按实际内接矩形计算并写入 */
 
       /* 鼠标不在 render 里 flush。
 
@@ -679,6 +785,17 @@ export function EmulatorCanvas({
          前端不要再加一层。 */
 
       const { data, width: fbW, height: fbH } = getFramebuffer();
+
+      /* 2D 模式下画布比例要跟着帧缓冲实际比例走。
+         挂载时 fitSize 可能还没拿到 fb 尺寸（用了默认 292/240），
+         首帧拿到真实尺寸后比例一变，画布必须重算，否则会差一点变形。 */
+      if (mode !== 'webgl' && fbW > 0 && fbH > 0) {
+        const want = fbW / fbH;
+        if (lastFbRatioRef.current !== want) {
+          lastFbRatioRef.current = want;
+          fitSize();
+        }
+      }
 
       /* 没有画面（未开机 / 已关机）时**照样渲染**，只是屏幕贴图全黑。
          之前 data 为 null 就整段跳过，canvas 停在上一帧 —— 表现就是
@@ -740,7 +857,11 @@ export function EmulatorCanvas({
           if (octx) {
             octx.putImageData(img, 0, 0);
             ctx2d.imageSmoothingEnabled = false; // 像素风要保持硬边
+            /* 画布比例已由 fitSize 取成帧缓冲的实际宽高比，
+               这里直接铺满画布：画面既不变形，也不留黑边。 */
+            ctx2d.imageSmoothingEnabled = false;
             ctx2d.drawImage(off, 0, 0, canvas.width, canvas.height);
+            screenRectRef.current = { x0: 0, y0: 0, x1: 1, y1: 1 };
           } else {
             ctx2d.putImageData(img, 0, 0);
           }
@@ -765,6 +886,7 @@ export function EmulatorCanvas({
       window.removeEventListener('resize', fitSize);
       ro?.disconnect();
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      glRendererRef.current = null;
       glRenderer?.dispose();
     };
   }, [getFramebuffer, width, height, mode, onModeInfo, onModeError, fitSize, mouseEnabled, onMouseEvent, screenToFrame, powered]);

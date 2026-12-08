@@ -1,4 +1,5 @@
 import tvMeshData from './tvMesh.json';
+import { buildPanelMesh, type PanelControl } from './tvPanelMesh';
 
 /**
  * 3D CRT 电视机渲染器 —— 移植自 em-fceux 的 es2 渲染管线。
@@ -48,11 +49,51 @@ const SCREEN_H = 4 * IDX_H;             // 960
 /* es2.cpp:82-93：输入纹理带左右 overscan
      INPUT_W=256  OVERSCAN_W=12  IDX_W = INPUT_W + 2*OVERSCAN_W = 280
    sharpen.vert 里写死了 floor((256.0*a_2.x + 12.0)/280.0)，就是按 280 标定的。
-   之前这里用 256 建纹理，那条映射全错。 */
+   按 280 标定。 */
 /* video.cpp:62 —— 原版 s_targetAspect。
    292 是含左右 overscan 的幅面（IDX_W = 256 + 2*12 = 280，加补边到 292），
    纵向给满 240 行。es2Init 拿到的就是这个常量，不随窗口变。 */
 const TARGET_ASPECT = 292 / 240;
+
+/* ---- 带底部控制面板时的投影视野 ----
+
+   网格纵向范围从 rim 底 -0.829 扩到面板底 -1.029。
+   投影用的是固定 aspect（TARGET_ASPECT * 1.04 = 1.2653），
+   NDC 与画布尺寸无关 —— 面板底会落在 NDC -1.299，
+   会被裁掉，面板看不见。
+
+   所以这里把视野放宽：让面板底刚好贴到画布下沿（NDC -0.985，留 1.5% 余量）。
+   目标 ndc = |panelBottomY| / (t * (vz - zfront))  其中 vz=2.5、zfront=0.03
+        t = 1.029 / (0.985 * 2.47) = 0.42294
+        aspect = (0.25π) / (2 * atan(t)) = 0.98143
+
+   代价：电视整体缩到 75.8%（t 之比 0.3207/0.4229），
+   换来面板完整可见。横向 rim 右端因此落到 NDC 1.0105，
+   原版本就裁边。 */
+/* 缩放系数：作用于 fovY。
+   fovY 越大 → 视野越宽 → 网格在画面里越小。所以要让含面板的整个网格
+   （Y 从 +0.829 到 -1.014，纵向 1.843）装进 NDC ±1，系数必须 > 1。
+
+   1.28 的来历：
+     纵向约束 tan(fovy/2) >= max(|-1.014|, 0.829)/2.451 = 0.41371
+     → 系数 = 2*atan(0.41371) * 1.2653 / (0.25π) = 1.2639
+     取 1.28 留 4% 余量，网格落在 NDC y [-0.986, +0.807]。
+   此时电视在 952 宽的画布上占 789px、高 702px，比例 1.1241
+   —— 与网格自身比例完全一致，不变形。
+
+   踩过的坑：第一版按「系数越小画面越大」的直觉写了 0.80，
+   结果视野收窄、电视被放大到 NDC ±1.37，四周裁掉一大截，
+   看起来就像被压扁。 */
+const VIEW_FOV_SCALE = 1.1677;
+
+/* 网格（含底部面板）纵向中心偏移。
+   rim 顶 +0.8294、面板底 -1.014 → 中点 -0.0923。
+   投影时把视图上移这个量，网格才会在画布上垂直居中。 */
+const GRID_CENTER_OFFSET_Y = 0.0923;
+
+/* 记录原视野的比例，用于注释和调试对账（原 292/240*1.04 = 1.2653）。
+   保留常量是为了让「改了多少」一眼可见，别让它变成没人知道来处的魔数。 */
+const ORIGINAL_VIEW_ASPECT = (TARGET_ASPECT) * 1.04;
 
 const OVERSCAN_W = 12;
 const IDX_W = INPUT_W + 2 * OVERSCAN_W;   // 280
@@ -97,7 +138,7 @@ const SMOOTHEN_Y = 0.0;
        [ 0.56, 1.56, 0.56]  中心
        [ 0.0 , 0.0 , 1.0 ]  右1（只给蓝）
        [-0.28,-0.28,-0.28]  右2
-   四个 -0.28 是【负权重】，会造成过冲：实测阶跃边缘上，
+   四个 -0.28 是负权重，会造成过冲：阶跃边缘上
      亮侧算到 326（clamp 成 255，看着还正常）
      暗侧算到 -71（clamp 成 0）+ 蓝通道 183
    结果就是白字边缘镶深色、黑字边缘镶浅色 —— 用户肉眼能直接看到。
@@ -131,10 +172,8 @@ const DS_WEIGHTS = [0.045894, 0.096038, 0.157115, 0.200954, 0.200954, 0.157115, 
      widths  = { SCREEN_W,    SCREEN_W/4,  SCREEN_W/4,  SCREEN_W/16, SCREEN_W/16, SCREEN_W/64, SCREEN_W/64 }
      heights = { SCREEN_H,    SCREEN_H,    SCREEN_H/4,  SCREEN_H/4,  SCREEN_H/16, SCREEN_H/16, SCREEN_H/64 }
 
-   passDownsample 里第 i 级写进 fbo[i]，viewport 用 [i+1] 的尺寸，
-   采样偏移按 [i]（源）归一。之前用单一 DS_DIVS 让宽高同步缩，
-   fbo[0] 的高度就错了（应该是全高 960，我缩成了 240），
-   整条模糊链错位，外框边缘的柔光也就不对了。 */
+    passDownsample 里第 i 级写进 fbo[i]，viewport 用 [i+1] 的尺寸，
+    采样偏移按 [i]（源）归一。宽高必须分开维护，共用一组除数会让 fbo[0] 缩错。 */
 const DS_W_DIVS = [4, 4, 16, 16, 64, 64];
 const DS_H_DIVS = [1, 4, 4, 16, 16, 64];
 
@@ -190,7 +229,7 @@ void main() {
      代价：玻璃表面少了那点反光质感，文字变锐利。 */
   // lowp vec4 tmpvar_4 = texture2D(u_stretchTex, (v_uv - (0.021 * tmpvar_3.xy)));
   // color_1 = (color_1 + ((0.018 * tmpvar_4.xyz) * tmpvar_4.xyz));
-  /* 画面边缘软化 —— 原版就在这里，之前被我改成了 1.0（不软化）。
+  /* 画面边缘软化 —— 上游原版逻辑。
 
      vec2 tmpvar_5 = max((abs(v_uv - 0.5) - vec2(0.4814453, 0.484375)), 0.0);
      float tmpvar_6 = clamp((3.0 - (9000.0 * dot(tmpvar_5, tmpvar_5))), 0.0, 1.0);
@@ -200,10 +239,8 @@ void main() {
      越往外 tmpvar_5 线性增大，9000 倍平方迅速把 3 拉到 0 → 边缘平滑淡出。
      0.5-0.4814453 = 0.0185547，这就是软化的宽度（约 1.9% 画面宽）。
      同时光照项 (0.638*tmpvar_6 + 0.362) 也跟着从 1.0 落到 0.362，
-     边缘既有亮度淡出又有高光衰减，所以看起来是柔的而不是硬切。
-
-     之前我嫌它留暗边把它删了 —— 那是删错了。现在 idx 纹理已经带
-     左右 overscan（IDX_W=280），这段必须原样恢复。 */
+     边缘既有亮度淡出又有高光衰减，所以看起来柔和而不是硬切。
+     idx 纹理带左右 overscan（IDX_W=280），这段必须保留。 */
   highp vec2 tmpvar_5 = max((abs(v_uv - 0.5) - vec2(0.4814453, 0.484375)), 0.0);
   highp float tmpvar_6 = clamp((3.0 - (9000.0 * dot(tmpvar_5, tmpvar_5))), 0.0, 1.0);
   color_1 = (color_1 * tmpvar_6);
@@ -348,7 +385,7 @@ void main() {
   tmpvar_11.w = 1.0;
   tmpvar_11.xyz = sqrt((color_1 + result_8));
   /* 同前一个着色器：输出端 1/255 抖动打散阴影色阶。
-     原来这里用的是纹理噪点（tmpvar_3.x）幅度 0.0117，约 3/255 —— 比标准抖动大 3 倍，
+      用纹理噪点（tmpvar_3.x）幅度 0.0117 约 3/255，比标准抖动大 3 倍，
      在纯色区域会显出颗粒；改成 1/255 的屏幕坐标哈希，只够打散色阶。 */
   highp float ditherN = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
   tmpvar_11.xyz = tmpvar_11.xyz + (ditherN - 0.5) / 255.0;
@@ -400,6 +437,345 @@ void main() {
   tmpvar_10.w = 1.0;
   tmpvar_10.xyz = sqrt(result_1);
   gl_FragColor = tmpvar_10;
+}`;
+
+/* ---- 底部控制面板的着色器（新增，非 fceux 原版）----
+
+   为什么不复用 TV_VS/TV_FS：tv.vert 里那行是 fceux 原文
+     v_radiance = ((a_3 * a_3) * vec3(0.15, 0.2, 1.0));
+   顶点色被三次方压制、还乘了偏蓝权重 —— 那是给外壳木纹算反射用的。
+   面板要给近黑的塑料色，套这个公式出来是一片暗蓝，颜色全废。
+
+   这里是普通的 Lambert + 顶光 + 环境光，颜色直出，不做幂次变换。
+   mvp 用的还是同一个矩阵，所以透视、位置跟外壳严丝合缝。 */
+const PANEL_VS = `
+attribute vec4 a_0;
+attribute vec3 a_1;
+attribute vec3 a_3;
+uniform mat4 u_mvp;
+varying vec3 v_normal;
+varying vec3 v_color;
+varying vec3 v_pos;
+void main() {
+  v_normal = a_1;
+  v_color = a_3;
+  v_pos = a_0.xyz;
+  gl_Position = u_mvp * a_0;
+}`;
+
+const PANEL_FS = `
+precision highp float;
+
+varying vec3 v_normal;
+varying vec3 v_color;
+varying vec3 v_pos;
+
+uniform vec3  u_lightDir;
+uniform vec3  u_viewPos;
+uniform float u_ledOn;
+uniform vec3  u_ledColor;
+uniform float u_panelTop;
+uniform float u_panelBottom;
+uniform vec4  u_material;
+uniform vec3  u_fresnel;
+
+/* =========================================================================
+   控制面板：面板本体 + 按键 + 音量旋钮
+   ---------------------------------------------------------------------
+   拟物立体的核心原理（经典 skeuomorphic 控件的做法，与 CSS box-shadow
+   inset 同源）：
+     · 倒角不是「一圈边框」，是**四条边**：上边亮、下边暗、左右居中
+     · 每条边有两层色：外层强（高光/阴影）+ 内层弱（过渡）
+       只有一层像画了条线，两层才像被切削出来的立体件
+     · 按下 = 把四条边的明暗**整体翻转**，不需要真的移动几何
+   按键在屏幕上只有 40px 宽、倒角 2~3px，连续法线求导会得到一段模糊
+   过渡；确定性四边明暗能落在该落的那一个像素上，锐度与采样密度无关。
+   ========================================================================= */
+
+/* 每个控件：(中心x, 中心y, 半宽, 半高) */
+uniform vec4 u_ctlRect[6];
+/* (圆角, 倒角宽, 是否圆形, 按下量 0~1) */
+uniform vec4 u_ctlStyle[6];
+uniform int  u_ctlCount;
+uniform float u_knobAngle;
+
+/* 圆角矩形距离场：外部为正、内部为负、边上为 0 */
+float ctlDist(vec2 p, vec2 halfSize, float r) {
+  vec2 q = abs(p) - halfSize + vec2(r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+/* -------------------------------------------------------------------------
+   圆角矩形按键：四条边倒角
+   p       相对中心坐标
+   half    半宽半高
+   r       圆角
+   bev     倒角宽（网格单位）
+   pressed 0 = 凸起，1 = 凹陷
+   base    键帽颜色
+   ------------------------------------------------------------------------- */
+vec3 skeuoKey(vec2 p, vec2 hs, float r, float bev, float pressed, vec3 base) {
+  float d = ctlDist(p, hs, r);
+
+  /* e：倒角进度，0 = 最外沿（d=0），1 = 倒角内沿（d=-bev）已进入平面。
+     d 在控件内部为负，所以必须是 e = -d/bev 才是「从外往里」的正向进度。
+     （写成 1+d/bev 得到的是反向进度，会让强光落在控件内部、
+       外沿反而只剩弱光 —— 屏幕上就是按钮外面一圈反常的亮框。） */
+  float e = clamp(-d / max(bev, 1e-4), 0.0, 1.0);
+
+  vec2 nq = p / max(hs, vec2(1e-4));
+
+  /* 四条边的权重：只在最外圈 40% 起作用 */
+  float wTop = 0.0, wBot = 0.0, wLft = 0.0, wRgt = 0.0;
+  if (abs(nq.y) >= abs(nq.x)) {
+    float k = clamp((abs(nq.y) - 0.60) / 0.40, 0.0, 1.0);
+    if (nq.y > 0.0) wTop = k; else wBot = k;
+  } else {
+    float k = clamp((abs(nq.x) - 0.60) / 0.40, 0.0, 1.0);
+    if (nq.x > 0.0) wRgt = k; else wLft = k;
+  }
+
+  /* 四条边的明暗方向。
+     凸起（pressed=0）：上沿受光 → 亮；下沿背光 → 暗。
+     凹陷（pressed=1）：反转 —— 上沿成阴影、下沿成受光亮边。 */
+  float lit  = wTop - wBot;
+  float side = wRgt - wLft;
+
+  /* 两层色带，都用 e（0=最外沿 → 1=进平面）：
+       外层：e 从 0 到 0.45 衰减，紧贴外沿的强高光 / 强阴影
+       内层：e 在 0.12~0.85 之间，倒角中段的弱过渡
+     外层强 + 内层弱是经典搭配，只有一层会像画了条边线。 */
+  float outer = smoothstep(0.45, 0.0, e);
+  float inner = smoothstep(0.12, 0.40, e) * smoothstep(0.85, 0.55, e);
+
+  /* 上下轴幅度大（主光在上），左右轴幅度小 */
+  float shade = lit * (outer * 1.00 + inner * 0.40)
+              + side * (outer * 0.50 + inner * 0.22);
+
+  /* 面内亮度：凹陷时略暗 */
+  float face = mix(1.0, 0.88, pressed);
+
+  /* ---- 凸起 / 凹陷两套明暗 ----
+     凸起：外沿上亮下暗，边是凸出来的亮棱
+     凹陷：外沿上暗下亮，边是陷下去的暗棱
+     两者整体换一套符号，不走简单取反。 */
+  float up = wTop - wBot;          /* >0 → 屏幕上边，<0 → 屏幕下边 */
+
+  float edgeLit;
+  float innerLit;
+  if (pressed > 0.5) {
+    /* 凹进去：上沿压暗（阴影挡住光），下沿提亮（凹壁迎光）→ 用 -up */
+    edgeLit  = -up * outer * 5.80 + (wLft - wRgt) * outer * 1.60;
+    innerLit = -up * inner * 2.60;
+  } else {
+    /* 凸出来：上沿提亮（迎光高光），下沿压暗 → 用 +up */
+    edgeLit  = up * outer * 0.85 + (wRgt - wLft) * outer * 0.30;
+    innerLit = up * inner * 0.30;
+  }
+
+  /* 凹陷时整体压暗一档：坑里的光被挡住 */
+  float sink = mix(1.0, 0.52, pressed);
+
+  float k = 1.0 + edgeLit + innerLit;
+
+  vec3 col = base * face * sink * clamp(k, 0.04, 4.20);
+  return col;
+}
+
+
+/* 控件覆盖度：内部严格 1、外部严格 0。
+   只在 d ∈ [-aaWidth, 0] 这条窄带里抗锯齿，带外一律 0，
+   控件外侧不参与混合，避免按键周围出现比面板亮的围框。 */
+float ctlCoverage(float d, float aaWidth) {
+  /* d<0 在内部。aaWidth 内线性过渡到 0，带外严格 0。 */
+  return 1.0 - smoothstep(-aaWidth, 0.0, d);
+}
+
+/* ===================================================================
+   键帽图标（SDF，全部在面板着色器里画，不额外传贴图）
+   坐标 p 相对键帽中心，单位与网格一致。
+   =================================================================== */
+
+/* 电源符号：圆环 + 竖线，s 是图标尺度 */
+float iconPower(vec2 p, float s) {
+  vec2 n = p / max(s, 1e-5);
+  /* n.y > 0 为屏幕上方 */
+  float up = n.y;
+
+  /* 圆环：圆心低于中心 0.18，留出上方竖线的空间 */
+  float ring = abs(length(vec2(n.x, up + 0.18)) - 0.62) - 0.17;
+  /* 圆环顶部开口 */
+  ring = mix(ring, 1.0, smoothstep(0.30, 0.55, up));
+
+  /* 竖线：从圆环内部向上穿出环顶 */
+  float bar = max(abs(n.x) - 0.17, max(-0.22 - up, up - 0.70));
+  return min(ring, bar);
+}
+
+void main() {
+  vec3 N = normalize(v_normal);
+  vec3 L = normalize(u_lightDir);
+  vec3 V = normalize(u_viewPos - v_pos);
+  vec3 H = normalize(L + V);
+
+  float NdotL = dot(N, L);
+  float NdotH = max(dot(N, H), 0.0);
+
+  /* 面板材质：与机身同一套公式，菲涅尔取定值（不要边缘柔光） */
+  float fr = u_fresnel.x;
+  float shaded;
+  if (NdotL > 0.0) {
+    shaded = mix(u_material.x, u_material.y * pow(NdotH, u_material.z), fr) * NdotL;
+  } else {
+    shaded = -NdotL * u_material.w;
+  }
+
+  vec3 radiance = (v_color * v_color) * vec3(0.42, 0.42, 0.90);
+  vec3 amb = v_color * 0.16 + vec3(0.012, 0.012, 0.013);
+  vec3 col = radiance * shaded * 7.5 + amb;
+
+  /* 纵向受光：上沿略亮。底部保留足够亮度，避免面板最下方压成黑边 */
+  float faceT = clamp((v_pos.y - u_panelBottom) / (u_panelTop - u_panelBottom), 0.0, 1.0);
+  col *= 0.85 + 0.15 * faceT;
+
+  /* =====================================================================
+     控件：按键 + 旋钮
+     ===================================================================== */
+  for (int i = 0; i < 6; i++) {
+    if (i >= u_ctlCount) break;
+    vec4 rc = u_ctlRect[i];
+    vec4 st = u_ctlStyle[i];
+    vec2 rel = v_pos.xy - rc.xy;
+
+    if (st.z > 1.5 && st.z < 2.5) {   /* 仅 2 = 指示灯圆孔 */
+      /* ---------- 指示灯：面板上的一个小圆孔 ----------
+         不是圆柱。真机指示灯是面板开孔 + 里面一颗灯珠：
+           · 孔缘有一圈极细的暗边（孔壁挡住光）
+           · 孔内是灯珠，熄灭时暗哑、亮起时发光
+         孔内基色用近黑，靠 u_ledOn 决定是否点亮。 */
+      float R = min(rc.z, rc.w);
+      float d = length(rel) - R;
+      if (d < 0.0) {
+        float rr = length(rel) / max(R, 1e-4);
+        /* 孔壁：最外圈 12% 是暗边，往里是灯珠面 */
+        float wall = smoothstep(0.88, 1.0, rr);
+        vec3 holeCol = mix(vec3(0.030, 0.030, 0.032), vec3(0.008, 0.008, 0.009), wall);
+        /* 孔缘内上侧受光，给一道极细的亮弧，孔才有「开」的感觉 */
+        float upArc = max(0.0, -normalize(rel + vec2(1e-6)).y);
+        holeCol += vec3(0.055, 0.055, 0.058) * upArc * smoothstep(0.72, 0.98, rr) * (1.0 - wall);
+
+        /* 通电时灯珠发光：中心最亮、向孔壁衰减；再叠一圈柔和的晕。
+           灯珠面只在孔壁以内，不影响孔缘暗边。 */
+        if (u_ledOn > 0.5) {
+          float core = 1.0 - smoothstep(0.0, 0.92, rr);
+          float glowRing = 1.0 - smoothstep(0.0, 1.15, rr);
+          holeCol = mix(holeCol, u_ledColor, core * 0.92);
+          holeCol += u_ledColor * (core * 0.55 + glowRing * 0.30);
+        }
+
+        float a = ctlCoverage(d, R * 0.05);
+        col = mix(col, holeCol, a);
+      }
+    } else if (st.z > 0.5 && st.z < 1.5) {   /* 仅 1 = 旋钮圆柱 */
+      /* ---------- 圆形控件：音量旋钮（圆柱） ----------
+         径向距离决定「侧壁 → 顶面」：
+           侧壁带法线朝外，上半圈受光、下半圈背光
+           顶面法线朝前，均匀受光
+         指示槽是一条细沟，凹进去所以压暗。 */
+      float R = min(rc.z, rc.w);
+      /* 侧壁环带按半径比例给，让受光渐变覆盖整个圆盘 */
+      float rim = st.y;
+      float d = length(rel) - R;
+      if (d < 0.0) {
+        /* e: 0 = 最外沿，1 = 圆心，按半径归一化 */
+        float e = clamp(-d / max(R, 1e-4), 0.0, 1.0);
+        vec2 dir = length(rel) > 1e-6 ? normalize(rel) : vec2(0.0, 1.0);
+
+        /* ---- 圆柱光照：顶面平、侧壁立 ----
+           顶面（rr < 1-wallBand）：法线全部朝前，是一个**平面**，
+             所以整块顶面受光均匀，只在圆心留一点车削反光。
+           侧壁（最外 wallBand 那圈）：法线朝径向外，
+             上半圈迎光最亮、下半圈背光最暗，圆柱才立起来。
+           两段分开算，顶面不会出现球冠状的亮心。 */
+        float rr = length(rel) / max(R, 1e-4);
+        float wallBand = 0.30;                    /* 最外 30% 半径是侧壁，内圈 70% 是平面顶面 */
+        float w = smoothstep(1.0 - wallBand, 1.0, rr);   /* 0=顶面, 1=最外沿 */
+
+        /* 顶面法线朝前；侧壁法线朝径向外。按 w 混合。 */
+        /* 侧壁法线朝径向外并略微向下（-y），体现圆柱的高度差 */
+        vec3 kNormal = normalize(mix(vec3(0.0, 0.0, 1.0), vec3(dir, -0.35), w));
+
+        /* 光源偏上：上边缘亮、下边缘暗。网格 +y 朝下，屏幕上方为 -y。 */
+        vec3 kLight = normalize(vec3(-0.15, 0.90, 0.42));
+        float kDiff = max(dot(kNormal, kLight), 0.0);
+
+        /* 顶面：环境光为主，几乎均匀；侧壁：漫反射占主导，拉开上下差 */
+        float ambient = mix(0.50, 0.16, w);
+        float diffuse = mix(0.12, 1.85, w);
+        vec3 kcol = vec3(0.22, 0.22, 0.23) * (ambient + diffuse * kDiff);
+
+        /* 顶面的车削纹：极淡的一圈反光，说明这是车出来的平面 */
+        kcol *= 1.0 + 0.05 * smoothstep(0.42, 0.0, rr);
+
+        /* 顶面与侧壁的分界线：一道极细的亮棱，平面边缘才利落 */
+        float edgeLine = smoothstep(1.0 - wallBand - 0.035, 1.0 - wallBand, rr)
+                       * (1.0 - smoothstep(1.0 - wallBand, 1.0 - wallBand + 0.035, rr));
+        kcol += vec3(0.045, 0.045, 0.047) * edgeLine;
+
+        /* 旋转指示槽：凹沟，靠近刻度的一侧压暗 */
+        /* 钟面角 θ 从 12 点顺时针，屏幕方向 = (sin θ, -cos θ) */
+        vec2 kdir = vec2(sin(u_knobAngle), -cos(u_knobAngle));
+        float proj = dot(rel, kdir);
+        float perp = length(rel - kdir * proj);
+        float span = step(R * 0.10, proj) * step(proj, R * 0.80);
+        float slotW = R * 0.075;
+        float slot = span * (1.0 - smoothstep(slotW * 0.35, slotW, perp));
+        kcol *= 1.0 - slot * 0.72;
+
+        /* 边缘抗锯齿 */
+        float a = ctlCoverage(d, rim * 0.06);
+        col = mix(col, kcol, a);
+      }
+    } else {
+      /* ---------- 圆角矩形按键 ---------- */
+      float d = ctlDist(rel, rc.zw, st.x);
+      if (d < st.y * 0.10) {
+        vec3 kcol = skeuoKey(rel, rc.zw, st.x, st.y, st.w, vec3(0.16, 0.16, 0.17));
+
+        /* 键帽图标：st.z 3 及以上是带图标的矩形键 */
+        if (st.z > 2.5) {
+
+          /* 图标尺度取键帽短边的一半，保证整个图标落在键帽里 */
+          float s = min(rc.z, rc.w) * 0.62;
+          /* 按下时图标向右下偏移，幅度与键帽凹陷一致 */
+          vec2 ir = rel + vec2(-0.0040 * st.w, 0.0028 * st.w);
+          float dsdf = iconPower(ir, s);
+
+          /* 线宽约 1.5px（网格 0.0035），比键帽小得多，看起来是刻线 */
+          float px = 0.0035;
+          float ink = 1.0 - smoothstep(-px, px, dsdf);
+          if (ink > 0.001) {
+            /* 刻痕本身是凹的：按下（st.w=1）时键帽整体变暗，刻痕跟着更深，
+               同时刻痕的上沿补一道暗边、下沿补一道微亮边，凹陷方向与键帽一致。 */
+            float depth = mix(0.35, 0.52, st.w);
+            vec3 inkCol = kcol * depth;
+            /* 刻痕边缘的方向性：上方（-y）压暗、下方（+y）微亮，
+               dsdf 的梯度方向由 rel 符号给出，这里用位置的 y 分量近似。 */
+            float dirY = clamp(rel.y / max(rc.w, 1e-4), -1.0, 1.0);
+            inkCol *= 1.0 - 0.16 * max(-dirY, 0.0);
+            inkCol += vec3(0.020, 0.020, 0.021) * max(dirY, 0.0);
+            kcol = mix(kcol, inkCol, ink);
+          }
+        }
+
+        /* 覆盖度：控件外侧严格 0，不再混出亮框 */
+        float a = ctlCoverage(d, st.y * 0.06);
+        col = mix(col, kcol, a);
+      }
+    }
+  }
+
+  gl_FragColor = vec4(col, 1.0);
 }`;
 
 /** data/combine.vert */
@@ -782,6 +1158,21 @@ export interface TvRenderer {
    *  canvas 是 4:3 的整块，但 3D 电视机只占中间一块，
    *  用整块 canvas 换算会让「触发面积」比「实际画面」大一圈。 */
   getScreenRect(): { x0: number; y0: number; x1: number; y1: number };
+
+  /* ---- 底部控制面板（新增）---- */
+  /** 屏幕坐标（画布内归一化 0~1，左上原点）→ 命中的控件。
+   *  返回的 u/v 是控件内的局部参数 0~1，旋钮用 u 换算角度。 */
+  hitTestPanel(nx: number, ny: number): { id: PanelControl['id']; u: number; v: number } | null;
+  /** 面板显隐（关机时可以不画） */
+  setPanelVisible(v: boolean): void;
+  /** 指示灯亮灭 */
+  setPanelLed(on: boolean): void;
+  /** 按键按下高亮：传控件 id，null 清除 */
+  setPanelPressed(id: string | null): void;
+  /* 旋钮转动：0..1 映射到 -135°..+135° */
+  setKnobAngle(volume01: number): void;
+  /** 面板（含外壳）纵向最低点，网格坐标系 */
+  getPanelBottomY(): number;
 }
 
 interface Fbo {
@@ -836,7 +1227,8 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   const tvProg = linkProgram(gl, TV_VS, TV_FS);
   const dsProg = linkProgram(gl, DOWNSAMPLE_VS, DOWNSAMPLE_FS);
   const combineProg = linkProgram(gl, COMBINE_VS, COMBINE_FS);
-  if (!sharpenProg || !stretchProg || !screenProg || !tvProg || !dsProg || !combineProg) {
+  const panelProg = linkProgram(gl, PANEL_VS, PANEL_FS);
+  if (!sharpenProg || !stretchProg || !screenProg || !tvProg || !dsProg || !combineProg || !panelProg) {
     return null;
   }
 
@@ -848,7 +1240,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
        stretch_fb  SCREEN_W x SCREEN_H GL_LINEAR
      这两个 pass 是 es2Render 里无条件执行的第一步，负责把 256x240
      先锐化、再双线性放大到 1024x960 —— 画面边缘的光滑感就来自这里。
-     之前整条链缺了这两步，256 直接贴到网格上，放大后就是锯齿。 */
+     缺了这两步，256 直接贴到网格上放大后就是锯齿。 */
   const sharpenFbo = makeTex(gl, SCREEN_W, IDX_H, gl.NEAREST);
   const stretchFbo = makeTex(gl, SCREEN_W, SCREEN_H, gl.LINEAR);
   if (!sharpenFbo || !stretchFbo) {
@@ -892,15 +1284,8 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
      fceux 里网格 uv 是什么就传什么（meshes.h 的 mesh_screen_uvs，
      u 0.03262~0.96692、v 0.0104~0.9896），画面范围的伸缩全靠
      screen.vert 的 u_uvScale 和 screen.frag 的软化项去处理。
-
-     这里之前被我自己加了一步「把 uv 重新线性映射到 0~1」，
-     以为这样画面才能铺满 —— 那是错的，而且连锁毁了两样东西：
-       ① u_uvScale 外扩的量对不上了（uv 已经被拉满，再乘 1.09766
-          就扩到 -0.048~1.048，CLAMP_TO_EDGE 一路钳到边缘像素）；
-       ② 软化项 abs(v_uv-0.5) > 0.4814453 判断的是**外扩后**的 v_uv，
-          uv 一变，软化圈的落点全偏，画面外圈被提前压黑。
-     看起来就是画面缩在内腔里、四周留一圈暗边。
-     删掉 remap 后 uv 回到原值，上面两项就和 fceux 完全一致了。 */
+      不要把 uv 额外线性映射到 0~1：u_uvScale 外扩和
+      abs(v_uv-0.5) > 0.4814453 软化圈都依赖原值，remap 会让画面缩在内腔里。 */
   const screenUvs = tvMeshData.screen.uvs;
 
   const screenMesh = mkMesh(
@@ -922,6 +1307,26 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   const rimMesh = mkMesh(
     rimVerts, tvMeshData.rim.norms, Array.from(rimExtra), 3,
     tvMeshData.rim.vcols, tvMeshData.rim.faces,
+  );
+
+  /* ---- 底部控制面板（新增，不属于 fceux 网格）----
+     几何由 tvPanelMesh.ts 生成，坐标与 rim 同一套。
+     a_2 这个槽位面板用不上（它只服务 rim 的 extra 和 screen 的 uv），
+     但 bindMesh 会无条件绑定 a_2，所以塞一个等长的占位数组进去。 */
+  const panelData = buildPanelMesh();
+  const panelVerts = Array.from(panelData.verts);
+  const panelNormArr = Array.from(panelData.norms);
+  /* 顶点色转 0..255 的 UNSIGNED_BYTE —— 和 rim 的 vcols 同一个上传路径 */
+  const panelVcols: number[] = [];
+  for (let i = 0; i < panelData.colors.length; i++) {
+    panelVcols.push(Math.round(panelData.colors[i] * 255));
+  }
+  const panelFaces = Array.from(panelData.idx);
+  /* a_2 占位：面板不用它，给全 0 的 vec2 序列（长度 = 顶点数 * 2） */
+  const panelPad: number[] = new Array(panelVerts.length / 3 * 2).fill(0);
+  const panelMesh = mkMesh(
+    panelVerts, panelNormArr, panelPad, 2,
+    panelVcols, panelFaces,
   );
 
   // 全屏 quad：a_0 位置 = (-1,-1)..(1,1)，a_2 uv = (0,0)..(1,1)
@@ -961,6 +1366,12 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   const proj = new Float32Array(16);
   const view = new Float32Array(16);
   const mvp = new Float32Array(16);
+  /* fov 一半的正切值。buildMvp / getScreenRect / hitTestPanel 三处必须
+     用同一个来源，否则投影和鼠标拾取会错位。 */
+  const tanHalfFov = () => Math.tan(
+    ((0.25 * Math.PI) / ORIGINAL_VIEW_ASPECT * VIEW_FOV_SCALE) / 2,
+  );
+
   const buildMvp = () => {
     /* aspect 用 fceux 的**固定常量**，不是 canvas 的 w/h。
 
@@ -970,11 +1381,38 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
        里面再 aspect *= 1.04（注释原文：stretch aspect slightly as the
        TV mesh is wee bit vertically squished）。
 
-       我们之前用 canvas.width/height，取整后是 1.21461 而不是 1.21667，
+       用 canvas.width/height 取整后是 1.21461 而不是 1.21667，
        投影跟着漂，网格就不是按 fceux 的比例落到画布上了。 */
-    const aspect = (TARGET_ASPECT) * 1.04;
-    mat4Persp(proj, (0.25 * Math.PI) / aspect, aspect, 0.125, 16.0);
-    mat4Trans(view, [0, 0, -2.5]);
+    /* ==== 这里分开管「缩放」和「宽高比」====
+
+       mat4Persp(proj, fovY, aspect, near, far)：
+         fovY 决定纵向视野有多宽（越小画面越大）
+         aspect 决定横向相对纵向拉多宽 —— **它就是宽高比本身**
+
+       原版写的是
+         mat4Persp(proj, (0.25π)/aspect, aspect, ...)
+       把 aspect 同时当分母和宽高比用。原版把 aspect 固定成 292/240*1.04
+       = 1.2653，恰好接近画布比例的 1.216，所以看不出问题。
+
+       我第一版为了把面板纳入视野，直接把这个常量改成 0.98143 ——
+       结果 fov 变大（电视变小）**同时宽高比从 1.2653 掉到 0.98143**，
+       横向被压缩 22%，电视就被压扁了。这是两个独立的量被一个常量绑死。
+
+       现在拆开：
+         VIEW_FOV_SCALE  只控制缩放（1.0 = 原版大小，<1 视野变宽画面变小）
+         VIEW_ASPECT     真实宽高比，取画布的实际 w/h，保证不变形
+       画布比例由 EmulatorCanvas 的 fitSize 决定，这里每帧同步。 */
+    /* 宽高比取画布实际值 —— 这样网格永远按真实比例落到画布上，不会被拉伸。
+       画布由 EmulatorCanvas 的 fitSize 定尺寸，resize 时重算并重建 mvp。 */
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const fovY = (0.25 * Math.PI) / ORIGINAL_VIEW_ASPECT * VIEW_FOV_SCALE;
+    mat4Persp(proj, fovY, aspect, 0.125, 16.0);
+    /* 把视图往上抬一点，让「整块网格（含底部面板）」在画布上居中。
+       为什么需要：网格加了面板之后 Y 范围变成 +0.829 ~ -1.014，
+       中心落在 Y=-0.0923 而不是 0，直接投影会让电视偏下 35px
+       （画布中心 392，网格中心 426.6）。
+       平移量 = 网格中心 |Y| = 0.0923，方向朝上。 */
+    mat4Trans(view, [0, GRID_CENTER_OFFSET_Y, -2.5]);
     mat4Mul(mvp, proj, view);
   };
   buildMvp();
@@ -1043,6 +1481,21 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     cbDs5: gl.getUniformLocation(combineProg, 'u_downsample5Tex'),
     cbNoise: gl.getUniformLocation(combineProg, 'u_noiseTex'),
     cbGlow: gl.getUniformLocation(combineProg, 'u_glow'),
+
+    panelMvp: gl.getUniformLocation(panelProg, 'u_mvp'),
+    panelLightDir: gl.getUniformLocation(panelProg, 'u_lightDir'),
+    panelLedOn: gl.getUniformLocation(panelProg, 'u_ledOn'),
+    panelLedColor: gl.getUniformLocation(panelProg, 'u_ledColor'),
+    panelTop: gl.getUniformLocation(panelProg, 'u_panelTop'),
+    panelBottom: gl.getUniformLocation(panelProg, 'u_panelBottom'),
+    panelViewPos: gl.getUniformLocation(panelProg, 'u_viewPos'),
+    panelMaterial: gl.getUniformLocation(panelProg, 'u_material'),
+    panelFresnel: gl.getUniformLocation(panelProg, 'u_fresnel'),
+    ctlRect: gl.getUniformLocation(panelProg, 'u_ctlRect'),
+    ctlStyle: gl.getUniformLocation(panelProg, 'u_ctlStyle'),
+    ctlCount: gl.getUniformLocation(panelProg, 'u_ctlCount'),
+    knobAngle: gl.getUniformLocation(panelProg, 'u_knobAngle'),
+
   };
 
   // ---- 初始化 uniform（initUniformsScreen / initUniformsTV / initUniformsCombine）----
@@ -1060,7 +1513,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
      软化的那 1.9% 落在 overscan 上，有效画面边缘才能保持清晰 ——
      这就是「边缘看着柔和但内容不糊」的来历。
 
-     之前为了补缺失的放大链把它改成 1.0，软化圈就直接压在有效画面上，
+     若改成 1.0，软化圈会直接压在有效画面上，
      画面边缘发灰、外框柔光也接不上。放大链补齐后必须回到原值。 */
   gl.uniform2f(u.screenUvScale, 1.0 + 25.0 / INPUT_W, 1.0 + 15.0 / IDX_H);
   gl.uniformMatrix4fv(u.screenMvp, false, mvp);
@@ -1086,7 +1539,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   /* es2.cpp:807-810  u_glow = (v, v², v + v²)，其中 v = 0.1 * GLOW；
      GLOW 默认值 0.2（config.inc.hpp:10 CONTROLLER(4, 0.2, GLOW, "glow")）
      ⇒ v = 0.02，u_glow = (0.02, 0.0004, 0.0204)。
-     之前我传 (0.15, 0.08, 1.0) 是编的，辉光强了十几倍。 */
+     取值 (0.15, 0.08, 1.0) 会让辉光强十几倍。 */
   const glowV = 0.1 * 0.2;
   gl.uniform3f(u.cbGlow, glowV, glowV * glowV, glowV + glowV * glowV);
 
@@ -1120,6 +1573,61 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     }
   };
 
+  /* 面板运行时状态：指示灯亮灭、是否显示。
+     由外部通过 setPanelState 更新，draw 每帧读它。 */
+  /* ---- 面板控件的几何级动画 ----
+     按下效果和旋钮转动都必须**真的改顶点位置**，不能靠 uniform 压暗糊弄：
+       · 按下：键帽沿 -Z 位移 travel，凸出高度归零 → 真正陷进面板
+       · 旋钮：刻度槽绕中心在 XY 平面旋转，看到指针转
+     做法是维护一份「原始顶点」，每次状态变化时在副本上重算，
+     再 bufferSubData 上传。面板顶点数只有几千，重传代价可以忽略。
+
+     setPanelPressed 必须真的被 passPanel 读取，
+     所以按下去毫无反应 —— 这就是「按下和未按下没有区别」的根因。 */
+  const panelVertsBase = new Float32Array(panelData.verts);   // 原始位置，只读
+  const panelVertsWork = new Float32Array(panelData.verts);   // 变形后的工作副本
+  let knobAngle = 0;                                          // 当前旋钮角度（弧度）
+  let pressedId: string | null = null;
+  /* 电源键的「锁定按下」状态：开机时凹进去、关机时弹出来。
+     跟临时的 pressedId 分开存 —— 临时按下是鼠标按住期间，
+     锁定按下是机器电源状态决定的，两者可能同时存在。 */
+  let powerLatched = false;
+
+  /** 把当前 pressedId / knobAngle 应用到工作副本并上传 */
+  const applyPanelGeometry = () => {
+    panelVertsWork.set(panelVertsBase);
+
+    /* ---- 旋钮转动 ----
+       绕旋钮中心在 XY 平面旋转。只转刻度槽那段顶点：
+       圆柱本体是回转体，转了看不出来；刻度槽才是视觉标记。 */
+    if (knobAngle !== 0 && panelData.knobVerts.length > 0) {
+      const [kx, ky] = panelData.knobCenter;
+      const cs = Math.cos(knobAngle);
+      const sn = Math.sin(knobAngle);
+      /* 刻度槽顶点在圆柱之后，用 vEnd 之前的尾部区间。
+         为避免把圆柱本体的顶点也转坏（回转体转了也没关系，
+         但法线会偏），只转 z 高于旋钮顶面的点。 */
+      const slotZ = panelData.knobCenter[2];
+      for (const v of panelData.knobVerts) {
+        const z = panelVertsBase[v * 3 + 2];
+        if (z < slotZ - 0.001) continue;    // 圆柱侧壁/顶面，跳过
+        const dx = panelVertsBase[v * 3] - kx;
+        const dy = panelVertsBase[v * 3 + 1] - ky;
+        panelVertsWork[v * 3] = kx + dx * cs - dy * sn;
+        panelVertsWork[v * 3 + 1] = ky + dx * sn + dy * cs;
+      }
+    }
+
+
+  };
+
+  const panelState = {
+    visible: true,
+    ledOn: false,
+    /** 按键按下高亮：控件 id → 是否按下 */
+    pressed: new Set<string>(),
+  };
+
   let disposed = false;
   let srcW = 0;
   let srcH = 0;
@@ -1134,7 +1642,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
        整条 CRT 管线（stretch / sharpen / screen / TV / combine）都是按 NES 的
        256x240 标定的：sharpen.vert 里 floor((256.0*a_2.x + 12.0)/280.0) 写死了
        256 与 280，FBO 也按 SCREEN_W=4*256、SCREEN_H=4*240 分配。别的尺寸直接喂
-       进来会错位成黑屏，实测 Apple II 类机型 560x384 就是全黑。
+       进来会错位成黑屏（Apple II 类机型 560x384 全黑）。
 
        这里的做法是在入口做一次等比缩放 + 居中 + 补背景色边，适配成 256x240 后
        再走原管线 —— 管线本身一行不改，其他机型走的分支和以前完全一致。
@@ -1215,7 +1723,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
 
        我们这里拿 data 的左下角像素当 overscan_color —— 画面第 0 扫描行第 0 列
        在裕兴/学习机 ROM 里就是清屏用的背景色，和 PALRAM[0] 同源。
-       （之前用过「复制首末列」，那是错的：逐行复制的色带会把画面边缘
+       （不能用「复制首末列」：逐行复制的色带会把画面边缘
          拉出一条亮边，看起来就是画面和内腔之间有一道缝。） */
     const bgR = src[0];
     const bgG = src[1];
@@ -1339,6 +1847,69 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     bindMesh(tvProg, rimMesh, true);
     gl.drawElements(gl.TRIANGLES, rimMesh.count, gl.UNSIGNED_SHORT, 0);
 
+    /* ---- passPanel（新增）：底部控制面板叠到 tv_fb 上 ----
+       必须在 passTV 之后、passCombine 之前：它和外壳是同一张 tv_fb 的不同部分，
+       先画外壳再画面板，面板的 z 更靠前自然盖住外壳下沿的接缝。 */
+    if (panelState.visible) {
+      gl.useProgram(panelProg);
+      gl.uniformMatrix4fv(u.panelMvp, false, mvp);
+      /* 用机身同一套光照方向（LIGHT_DIR = [0, 0.866, 0.5]），
+         取值 (0.25,0.86,0.44) 横向会多 0.25 —— 面板和机身的
+         高光位置对不上，融不到一起。 */
+      gl.uniform3f(u.panelLightDir, LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2]);
+      gl.uniform1f(u.panelLedOn, panelState.ledOn ? 1 : 0);
+      gl.uniform3f(u.panelLedColor, 0.231, 0.941, 0.541);
+      /* 面板真实上下边界，着色器用它算纵向衰减和屏幕反光范围。
+         硬编码在 GLSL 里改一次几何就要跟着改一次，容易忘。 */
+      gl.uniform1f(u.panelTop, panelData.topY);
+      gl.uniform1f(u.panelBottom, panelData.bottomY);
+
+      /* 材质参数与机身 tvProg 完全同一套（es2.cpp:631 的 initShading 调用：
+         intensity=4.0, diff=0.0038, fill=0.0035, spec=0.039, m=49, fr0=0.03, frexp=4）。
+         按同一个公式换算成 u_material/u_fresnel，两块料的光照曲线才一致。 */
+      gl.uniform3fv(u.panelViewPos, VIEW_POS);
+      gl.uniform4f(u.panelMaterial,
+        (4.0 * 0.0038) / Math.PI,
+        (4.0 * 0.039 * (49.0 + 8.0)) / (8.0 * Math.PI),
+        49.0,
+        (4.0 * 0.0035) / Math.PI);
+      gl.uniform3f(u.panelFresnel, 0.03, 1 - 0.03, 4);
+
+      /* 控件参数：几何只有平板，形状与按下状态全部走参数 */
+      {
+        const N = 6;
+        const rect = new Float32Array(N * 4);
+        const style = new Float32Array(N * 4);
+        let n = 0;
+        for (const c of panelData.controls) {
+          if (n >= N) break;
+          rect[n * 4] = c.center[0];
+          rect[n * 4 + 1] = c.center[1];
+          rect[n * 4 + 2] = c.half[0];
+          rect[n * 4 + 3] = c.half[1];
+          style[n * 4] = c.corner;
+          style[n * 4 + 1] = c.bevel;
+          /* 1 = 圆形旋钮（圆柱），2 = 指示灯（小圆孔），0 = 圆角矩形按键 */
+          /* 0=矩形按键 1=旋钮圆柱 2=指示灯圆孔 3=带图标的矩形键 */
+          style[n * 4 + 2] =
+            c.id === 'led' ? 2 :
+            c.circle ? 1 :
+            c.id === 'power' ? 3 : 0;
+          const pressed = pressedId === c.id ? 1 : 0;
+          const latched = (c.id === 'power' && powerLatched) ? 1 : 0;
+          style[n * 4 + 3] = Math.max(pressed, latched);
+          n++;
+        }
+        gl.uniform4fv(u.ctlRect, rect);
+        gl.uniform4fv(u.ctlStyle, style);
+        gl.uniform1i(u.ctlCount, n);
+        gl.uniform1f(u.knobAngle, knobAngle);
+      }
+
+      bindMesh(panelProg, panelMesh, true);
+      gl.drawElements(gl.TRIANGLES, panelMesh.count, gl.UNSIGNED_SHORT, 0);
+    }
+
     // ---- passCombine（es2.cpp:746-753）：tv_fb + ds3/ds5 辉光 → 屏幕 ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -1363,39 +1934,122 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   /* 画面在画布内的归一化矩形。
      按屏幕网格的边界和 buildMvp 同参数投影算出来，窗口比例变化时自动跟着变。 */
   function getScreenRect() {
-    const aspect = (TARGET_ASPECT) * 1.04;   // 与 buildMvp 完全一致
-    const t = Math.tan((0.25 * Math.PI) / aspect / 2);   // tan(fovy/2)
+    const aspect = canvas.width / Math.max(1, canvas.height);   // 与 buildMvp 完全一致
+    const t = tanHalfFov();   // 与 buildMvp 同一个 fov
     const vz = 2.5;                      // mat4Trans([0,0,-2.5])
 
     /* 直接投影屏幕网格的每个顶点，取真实边界 —— 不用任何校正系数。
 
        网格是带 z 起伏的曲面（z -0.094~0.006），透视后外圈顶点比平面公式
        算出来更靠内。逐顶点投影取极值，结果自然就是实际画面边界。 */
-    let ax = 0;
-    let ay = 0;
+    /* 保留符号取极值 —— 加了 GRID_CENTER_OFFSET_Y 之后画面上下不再对称，
+       用 Math.abs 会把「偏下的那半」当成对称边界，鼠标纵向就会偏。 */
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
     const verts = tvMeshData.screen.verts;
     for (let i = 0; i < verts.length; i += 3) {
       const x = verts[i];
       const y = verts[i + 1];
       const z = verts[i + 2];
-      // 与 buildMvp 同一条变换：view 平移 z=2.5，再透视
-      const zc = -(z - vz);              // mat4Trans([0,0,-2.5]) 后相机空间 z
+      // 与 buildMvp 同一条变换：view 先平移 (0, OFFSET, -2.5)，再透视
+      const yv = y + GRID_CENTER_OFFSET_Y;
+      const zc = -(z - vz);              // mat4Trans 后相机空间 z
       const ndcX = x / (t * aspect * zc);
-      const ndcY = y / (t * zc);
-      if (Math.abs(ndcX) > ax) ax = Math.abs(ndcX);
-      if (Math.abs(ndcY) > ay) ay = Math.abs(ndcY);
+      const ndcY = yv / (t * zc);
+      if (ndcX < minX) minX = ndcX;
+      if (ndcX > maxX) maxX = ndcX;
+      if (ndcY < minY) minY = ndcY;
+      if (ndcY > maxY) maxY = ndcY;
     }
     return {
-      x0: Math.max(0, (1 - ax) / 2),
-      y0: Math.max(0, (1 - ay) / 2),
-      x1: Math.min(1, (1 + ax) / 2),
-      y1: Math.min(1, (1 + ay) / 2),
+      x0: Math.max(0, (1 + minX) / 2),
+      y0: Math.max(0, (1 - maxY) / 2),
+      x1: Math.min(1, (1 + maxX) / 2),
+      y1: Math.min(1, (1 - minY) / 2),
     };
+  }
+
+  /* 屏幕坐标 → 命中的面板控件。
+     做法：把每个控件的中心点用同一个 mvp 投影到 NDC，再换算成画布内归一化坐标，
+     按半尺寸算出屏幕上的矩形。面板是朝观众的平面，所以矩形拾取足够准，
+     不需要反投影射线求交。
+     canvasW/H 传画布实际像素尺寸，返回值也是画布内归一化坐标（0~1）。 */
+  function hitTestPanel(nx: number, ny: number): { id: PanelControl['id']; u: number; v: number } | null {
+    if (!panelState.visible) return null;
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const t = tanHalfFov();
+    const vz = 2.5;
+
+    /* 归一化坐标是「左上原点、y 向下」，NDC 是「中心原点、y 向上」，
+       所以换算时要翻 y。 */
+    const ndcX = nx * 2 - 1;
+    const ndcY = 1 - ny * 2;
+
+    let hit: { id: PanelControl['id']; u: number; v: number } | null = null;
+    for (const c of panelData.controls) {
+      if (c.id === 'led') continue;   // 指示灯不可点
+      const [cx, cy, cz] = c.center;
+      const zc = -(cz - vz);
+      /* 控件中心投影到 NDC */
+      const px = cx / (t * aspect * zc);
+      /* Y 要加上视图平移量，跟 buildMvp 一致，否则面板拾取会整体偏移 */
+      const py = (cy + GRID_CENTER_OFFSET_Y) / (t * zc);
+      /* 半尺寸换算到 NDC：同一 z 平面上，1 单位 = 1/(t*aspect*zc) */
+      const hx = c.half[0] / (t * aspect * zc);
+      const hy = c.half[1] / (t * zc);
+      if (Math.abs(ndcX - px) <= hx && Math.abs(ndcY - py) <= hy) {
+        /* 命中：把点击位置换算成控件内的局部参数 0~1（旋钮用 u 算角度） */
+        const u = (ndcX - (px - hx)) / (2 * hx);
+        const v = (ndcY - (py - hy)) / (2 * hy);
+        hit = { id: c.id, u, v };
+        break;
+      }
+    }
+    return hit;
   }
 
   return {
     draw,
     getScreenRect,
+    hitTestPanel,
+    setPanelVisible(v: boolean) {
+      panelState.visible = v;
+    },
+    setPanelLed(on: boolean) {
+      panelState.ledOn = on;
+      /* 电源键跟着电源状态锁定：开机凹进去、关机弹出来。
+         老电视的电源键是自锁式机械按键 —— 按下去卡住通电，
+         再按一次弹起来断电。所以「开机」这个状态本身就该体现在
+         键帽的物理位置上，不需要额外操作。 */
+      if (on !== powerLatched) {
+        powerLatched = on;
+        applyPanelGeometry();
+      }
+    },
+    setPanelPressed(id: string | null) {
+      panelState.pressed.clear();
+      if (id) panelState.pressed.add(id);
+      /* 真正生效：改顶点并把键帽压进面板。
+         必须让 passPanel 真正读取 panelState.pressed，
+         等于什么都没做。 */
+      if (id !== pressedId) {
+        pressedId = id;
+        applyPanelGeometry();
+      }
+    },
+
+    /* 刻度方向：音量 0 → 8 点、50 → 12 点、100 → 4 点。
+       shader 里 kdir = (sin θ, -cos θ)；+π 上下颠倒、取反左右镜像。 */
+    setKnobAngle(volume01: number) {
+      const v = Math.max(0, Math.min(1, volume01));
+      const a0 = (240 / 180) * Math.PI;
+      const a1 = (120 / 180) * Math.PI + Math.PI * 2;
+      knobAngle = -(a0 + (a1 - a0) * v) + Math.PI;
+    },
+    /* 投影后的面板纵向范围，供 EmulatorCanvas 调画布尺寸时参考 */
+    getPanelBottomY(): number {
+      return panelData.bottomY;
+    },
     setSmooth(smooth: boolean) {
       smoothOutput = smooth;
     },

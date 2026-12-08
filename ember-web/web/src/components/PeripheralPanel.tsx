@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect } from 'react';
 import type { FloppyDriveState, PrinterPageInfo } from '../types/ember';
+import { FloppyDrive } from './FloppyDrive';
 
 interface PeripheralPanelProps {
   // 软驱
@@ -38,33 +39,6 @@ interface PeripheralPanelProps {
   tapePlaying: boolean;
   onTapeLoad: (file: File) => Promise<boolean>;
   onTapeRewind: () => void;
-}
-
-/**
- * 软驱读写指示灯。
- * 真机的灯跟驱动器的马达同亮同灭（马达一转就在读盘），所以这里直接跟着
- * floppyMotorRef 的高低电平走。用 rAF 直改 DOM 的 className，不走 React 状态：
- * 灯每帧都可能变，走 setState 会让整个面板每帧重渲染。
- */
-function FloppyLed({ motorRef, index }: { motorRef: React.MutableRefObject<boolean[]>; index: number }) {
-  const ledRef = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    let raf = 0;
-    let lit = false;
-    const tick = () => {
-      const on = motorRef.current[index] === true;
-      if (on !== lit) {
-        lit = on;
-        ledRef.current?.classList.toggle('led-on', on);
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [motorRef, index]);
-
-  return <span ref={ledRef} className="floppy-led" title="读盘指示" />;
 }
 
 /**
@@ -108,7 +82,6 @@ export function PeripheralPanel({
   onTapeLoad,
   onTapeRewind,
 }: PeripheralPanelProps) {
-  const fileInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const tapeInputRef = useRef<HTMLInputElement>(null);
   const [showPrinterView, setShowPrinterView] = useState(false);
   const printerCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -122,14 +95,6 @@ export function PeripheralPanel({
   // ------------------------------------------------------------------
   // 软驱
   // ------------------------------------------------------------------
-  const handleFloppyFileChange = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onFloppyInsert(index, file, false);
-    }
-    // 重置 input 以便重复选择同一文件
-    e.target.value = '';
-  };
 
   const handleSaveFloppy = (index: number) => {
     const data = onFloppySave(index);
@@ -157,10 +122,6 @@ export function PeripheralPanel({
    * 空盘没有文件系统，学习机会自己格式化 —— 它按自己支持的格式来，
    * 所以界面上不需要选大小。
    */
-  const handleBlankFloppy = (index: number) => {
-    onFloppyInsertBlank(index, BLANK_FLOPPY_BYTES, BLANK_FLOPPY_NAME);
-  };
-
   // ------------------------------------------------------------------
   // 打印机渲染
   // ------------------------------------------------------------------
@@ -217,73 +178,34 @@ export function PeripheralPanel({
         外设控制
       </h3>
 
-      {/* 软驱 */}
+      {/* 软驱 —— 每个驱动器一块独立的拟物面板（米白塑料 + 金属滑门） */}
       {floppyDriveCount > 0 && (
         <div className="periph-group">
-          <div className="periph-label">💾 软驱（{floppyDriveCount} 个）</div>
-          {Array.from({ length: floppyDriveCount }).map((_, i) => {
-            const st = floppyStates[i];
-            return (
-              <div key={i} className="periph-row">
-                <span className="periph-drive-no">驱动器 {i + 1}</span>
-                <FloppyLed motorRef={floppyMotorRef} index={i} />
-                <input
-                  ref={(el) => { fileInputRefs.current[i] = el; }}
-                  type="file"
-                  accept=".img,.dsk,.fdi,.td0,.86f"
-                  onChange={(e) => handleFloppyFileChange(i, e)}
-                  className="hidden-input"
-                />
-                {st?.inserted ? (
-                  <>
-                    <span className="periph-name" title={st.name}>
-                      {st.name}
-                      {st.modified && <span className="periph-modified">（已修改）</span>}
-                    </span>
-                    <label className="periph-wp" title="写保护：勾上后学习机写不进这张盘，等同真机磁盘角上的滑块拨到保护位置">
-                      <input
-                        type="checkbox"
-                        checked={st.writeProtected ?? false}
-                        onChange={(e) => onFloppyWriteProtect?.(i, e.target.checked)}
-                      />
-                      写保护
-                    </label>
-                    {st.modified && (
-                      <button
-                        className={btn('warn')}
-                        onClick={() => handleSaveFloppy(i)}
-                      >
-                        保存
-                      </button>
-                    )}
-                    <button
-                      className={btn('danger')}
-                      onClick={() => onFloppyEject(i)}
-                    >
-                      弹出
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="periph-empty">（空）</span>
-                    <button
-                      className={btn('primary')}
-                      onClick={() => fileInputRefs.current[i]?.click()}
-                    >
-                      插入
-                    </button>
-                    <button
-                      className={btn('primary')}
-                      onClick={() => handleBlankFloppy(i)}
-                      title="插入一张 1.44MB 空白盘；学习机会自己格式化，之后就能存文件"
-                    >
-                      新建空白盘
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })}
+          <div className="periph-label">
+            💾 软驱（{floppyDriveCount} 个）
+            {/* 只有单驱动器时在标题后显示盘名 —— 多个驱动器分不清是哪个的 */}
+            {floppyDriveCount === 1 && floppyStates[0]?.inserted ? (
+              <span className="periph-label-file" title={floppyStates[0].name}>
+                {floppyStates[0].name}
+                {floppyStates[0].modified ? ' *' : ''}
+              </span>
+            ) : null}
+          </div>
+          {Array.from({ length: floppyDriveCount }).map((_, i) => (
+            <FloppyDrive
+              key={i}
+              index={i}
+              state={floppyStates[i]}
+              motorRef={floppyMotorRef}
+              onInsert={onFloppyInsert}
+              onInsertBlank={onFloppyInsertBlank}
+              onEject={onFloppyEject}
+              onSave={(idx) => handleSaveFloppy(idx)}
+              onWriteProtect={onFloppyWriteProtect}
+              blankBytes={BLANK_FLOPPY_BYTES}
+              blankName={BLANK_FLOPPY_NAME}
+            />
+          ))}
         </div>
       )}
 

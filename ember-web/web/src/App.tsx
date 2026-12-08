@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmulator } from './hooks/useEmulator';
-import { useTheme } from './hooks/useTheme';
 import { EmulatorCanvas, type RenderMode } from './components/EmulatorCanvas';
 import { KeyboardController } from './components/KeyboardController';
 import { OnScreenController } from './components/OnScreenController';
 import { PeripheralPanel } from './components/PeripheralPanel';
 import { VirtualKeyboard, type VirtualKeyboardHandle } from './components/VirtualKeyboard';
 import { AboutDialog } from './components/AboutDialog';
+import { uiSfx, setUiSfxMuted } from './audio/uiSfx';
+import { Fader, Lever, Seg } from './components/RetroControls';
 
 /**
  * 把页面高度钉在「可视区」上，而不是 CSS 的 100dvh。
@@ -104,7 +105,7 @@ const RELEASE_VERSION: string = '1.2.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.4.1';
+export const WORK_VERSION: string = '3.15.100';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -262,8 +263,33 @@ export default function App() {
     tapeRewind,
   } = useEmulator();
 
+  /* ---- 界面音效 ----
+     一次事件委托搞定全站：所有 <button> 按下时自动发声，不用在每个
+     onClick 里手动加。用 pointerdown 而不是 click —— click 要等抬起，
+     手感会慢半拍；实体按键本来就是按下即响。
+
+     只挂 button，不挂 .lever 这类自定义控件（它们各自的 handler 里会
+     调 uiSfx.toggle，因为拨杆要看「拨到开还是关」，音高不同）。
+
+     静音跟随面板的静音开关：用户按静音是让整个程序闭嘴。 */
+  useEffect(() => {
+    setUiSfxMuted(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const el = e.target as HTMLElement | null;
+      const btn = el?.closest('button');
+      if (!btn || btn.disabled) return;
+      /* 拨杆自己会响，跳过避免双响 */
+      if (btn.closest('.lever')) return;
+      uiSfx.key();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, []);
+
   /* 主题：默认跟随系统，用户点顶栏图标后记住选择 */
-  const { theme, toggleTheme } = useTheme();
 
   const [renderMode, setRenderMode] = useState<RenderMode>('webgl');
   /* 画面平滑：默认开启双线性插值。
@@ -409,7 +435,7 @@ export default function App() {
 
   /* 面板展开高度的自适应上限。
 
-     量出「电视机下沿 → 把手上沿」之间的空隙：
+     量出「电视机下沿 → 抽屉容器底边」之间的空隙：
        · 空隙宽裕 → 面板只长到空隙里，不遮住电视机
        · 空隙紧张（宽屏横屏、画面很高）→ 不设限，按老逻辑向上覆盖画面
 
@@ -428,14 +454,20 @@ export default function App() {
 
     const apply = () => {
       const canvas = area.querySelector('canvas');
-      const handle = document.querySelector('.drawer-handle');
-      if (!canvas || !handle) return;
+      /* 下边界取抽屉容器的底边 —— 它已经让开了底栏栈 + 8px 缝，
+         就是面板展开后能到的最低位。
+         以前这里量的是 .drawer-handle（独立把手条）的 top；
+         把手删掉、入口挪进底栏之后，那个元素不存在了，
+         再按它取几何会拿到 null 直接 return，导致 panelMode 一次都没被设置过 ——
+         表现就是「面板明明盖住画面却不自动收起」。 */
+      const drawerEl = document.querySelector('.drawer');
+      if (!canvas || !drawerEl) return;
 
       const cRect = canvas.getBoundingClientRect();
-      const hRect = handle.getBoundingClientRect();
+      const dRect = drawerEl.getBoundingClientRect();
 
-      /* 画面下沿 → 把手上沿，就是可以安全占用的空隙 */
-      const gap = hRect.top - cRect.bottom;
+      /* 画面下沿 → 抽屉容器底边，就是可以安全占用的空隙 */
+      const gap = dRect.bottom - cRect.bottom;
       /* 面板内容自然高度，上限仍是 62vh */
       const need = Math.min(body.scrollHeight, Math.round(window.innerHeight * 0.62));
 
@@ -448,6 +480,20 @@ export default function App() {
         /* 空隙紧张：撤掉限制，CSS 退回 62vh，允许向上覆盖画面 */
         document.documentElement.style.removeProperty('--panel-max-h');
         document.documentElement.dataset.panelMode = 'overlay';
+      }
+
+      /* 上面那套「空隙 vs 需求」只决定**面板能长多高**，不等于面板真的没盖住画面。
+         面板实际的底边不是抽屉容器底边（容器高 0，底边在底栏上方），
+         面板自身 bottom:0 相对容器，再加 max-height 从底往上长 ——
+         最终顶边 = 容器底边 - 面板实际高度。
+         所以这里直接量「面板展开后会到哪」，跟画面下沿比一次：
+         只要顶边会高过画面底边，就是真遮挡，标记 overlay 让自动开机把它收掉。 */
+      const panelEl = document.querySelector('.sidebar');
+      if (panelEl && panelEl.classList.contains('open')) {
+        const pRect = panelEl.getBoundingClientRect();
+        if (pRect.top < cRect.bottom) {
+          document.documentElement.dataset.panelMode = 'overlay';
+        }
       }
     };
 
@@ -520,9 +566,9 @@ export default function App() {
   const collapseDrawerIfCoveringScreen = useCallback(() => {
     /* 桌面端直接跳过。它的侧栏是并排的常驻列，根本不存在「盖住画面」。
 
-       注意 panelMode 在桌面端也是 'overlay'，不能单凭它判断 ——
-       桌面 .drawer-handle 是 display:none，getBoundingClientRect() 全 0，
-       实测那段算出 gap = 0 - 画面下沿 = 负数，于是落入「空隙紧张」分支。
+       桌面端 .drawer 是 display:contents，没有自己的盒子，
+       getBoundingClientRect() 全 0，那段会算出 gap = 0 - 画面下沿 = 负数，
+       于是落入「空隙紧张」分支、panelMode 变成 'overlay'。
        那个 'overlay' 对桌面毫无意义（桌面没有抽屉层），是测量方式的副产品。
 
        所以先排除「没有抽屉」的情形：只要 .drawer 不是 fixed 浮层就不管。 */
@@ -532,6 +578,7 @@ export default function App() {
       setDrawerOpen(false);
     }
   }, []);
+
 
   /* 浏览本地文件：加载后直接开机，和选内置机型一样一气呵成。
      loadRom 只把状态置成 ready，这里补一次 powerOn。
@@ -550,7 +597,7 @@ export default function App() {
           setLoadedFromLocal(true);
           setSelectedMachine(OPTION_LOCAL_ROM);
           powerOn();
-          // 开机后把面板让开，面板盖着画面没法操作
+          // 开机后若面板盖住画面才收起
           collapseDrawerIfCoveringScreen();
         }
       } catch (e) {
@@ -577,7 +624,8 @@ export default function App() {
           // 换成内置机型了，下拉框回到「内置机型」语义
           setLoadedFromLocal(false);
           powerOn();
-          /* 开机了就把面板让开 —— 面板盖着画面没法操作机器。 */
+          /* 开机了就把面板让开 —— 面板盖着画面没法操作机器。
+             只在真的盖住画面时才收，没盖住就保持原样（用户可能还在面板里调设置）。 */
           collapseDrawerIfCoveringScreen();
         }
       } catch (e) {
@@ -612,6 +660,29 @@ export default function App() {
       setVolume(v);
     },
     [setVolume],
+  );
+
+  /* 3D 电视底部控制面板（真实渲染出来的物理键）被点击。
+     电源键按当前状态切换开/关机；旋钮用 hits 的 u 参数直接换算音量。 */
+  const handlePanelControl = useCallback(
+    (id: 'power' | 'volume', u: number) => {
+      switch (id) {
+        case 'power':
+          if (state.status === 'running') powerOff();
+          else if (state.status === 'ready' || state.status === 'paused') powerOn();
+          break;
+        case 'volume':
+          /* u 是旋钮横向命中位置的 0~1。旋钮是圆的、点击左右半边表示加减，
+             所以用「以中点为界」的二值判断比连续映射更好用 —— 连续映射会让
+             点中心附近音量乱跳。左半 = 减 10%，右半 = 加 10%。 */
+          {
+            const delta = u < 0.5 ? -0.1 : 0.1;
+            handleVolumeChange(Math.max(0, Math.min(1, volume + delta)));
+          }
+          break;
+      }
+    },
+    [state.status, powerOn, powerOff, volume, handleVolumeChange],
   );
 
   const handleModeInfo = useCallback((m: RenderMode, info: string) => {
@@ -665,6 +736,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <img className="brand-mark" src="./brand-mark.png" alt="" />
+          {/* 8 位点阵标题：用 Press Start 2P 开源点阵字体渲染 */}
           <span className="brand-name">Ember FC</span>
           <span className="brand-ver">v{RELEASE_VERSION}</span>
           {/* 学习机标记：宽屏显示文字，窄屏只留图标（CSS 切换）。
@@ -684,7 +756,23 @@ export default function App() {
             {/* 窄屏用圆点表示状态，颜色已由 status-* 的配色区分 */}
             <span className="lbl-icon status-dot" aria-hidden="true" />
           </span>
-          {running && <span className="fps">{state.fps.toFixed(1)} fps</span>}
+          {/* 帧率：七段数码管 + 蚀刻说明字。
+              用绿色变体（green → .seg.green .on 走 --sem-run）：
+              帧率是「运行指标」，绿色在仪表上就是正常运转的意思，
+              也和旁边琥珀色的状态读数区分开。 */}
+          {running && (
+            <span className="fps">
+              {/* 同样补零定长：9.9→09.9、14.1→14.1、60.0→60.0。
+                  否则帧率读数一变，顶栏里其他元素就左右跳。 */}
+              <Seg
+                value={state.fps.toFixed(1).padStart(4, '0')}
+                dimLeadingZero
+                green
+                className="seg-sm"
+              />
+              <span className="fps-lbl">帧率</span>
+            </span>
+          )}
           {modeInfo && (
             <span className="mode-badge" title={modeInfo}>
               <span className="lbl-full">{modeInfo}</span>
@@ -749,17 +837,6 @@ export default function App() {
               </span>
             </button>
           )}
-          {/* 主题切换：亮/暗之间切，点过之后记住选择（不再跟随系统）。
-              图标用太阳/月亮，含义直白，不需要文字说明。 */}
-          <button
-            type="button"
-            className="topbar-theme"
-            title={theme === 'dark' ? '切换到亮色' : '切换到暗色'}
-            aria-label={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
-            onClick={toggleTheme}
-          >
-            {theme === 'dark' ? '☀' : '☾'}
-          </button>
           <button
             type="button"
             className="topbar-about"
@@ -795,12 +872,13 @@ export default function App() {
             onModeError={handleModeError}
             powered={running}
             smooth={smooth}
+            onPanelControl={handlePanelControl}
+              panelVolume={volume}
           />
         </section>
 
-        {/* 窄屏下栏：把手 + 面板合成一列贴底。
-            把手必须在 aside 外面 —— 放里面会跟着面板一起滑出屏幕，
-            收起后就再也点不到，没法把面板拉回来。 */}
+        {/* 窄屏下栏：面板贴底悬浮。展开/收起入口在底栏右侧的「面板」按钮，
+            和呼出键盘同一个交互位置 —— 不再有单独的把手条。 */}
         <div className={drawerOpen ? 'drawer open' : 'drawer'}>
         <aside
           className={drawerOpen ? 'sidebar open' : 'sidebar'}
@@ -845,6 +923,9 @@ export default function App() {
               <button
                 className={`btn power-btn ${powerBtnStateClass}`}
                 onClick={() => {
+                  /* 按住不放时继电器音已经在 pointerdown 里响过一次，
+                     这里补一声「吸合」的尾音，和真机开机时继电器两次动作对应 */
+                  uiSfx.relay();
                   powerOn();
                   collapseDrawerIfCoveringScreen();
                 }}
@@ -855,6 +936,7 @@ export default function App() {
               <button
                 className="btn"
                 onClick={() => {
+                  uiSfx.relay();
                   powerOff();
                   collapseDrawerIfCoveringScreen();
                 }}
@@ -867,6 +949,7 @@ export default function App() {
               <button
                 className="btn"
                 onClick={() => {
+                  uiSfx.relay();
                   reset();
                   collapseDrawerIfCoveringScreen();
                 }}
@@ -955,9 +1038,7 @@ export default function App() {
                 e.target.value = '';
               }}
             />
-            <p className="builtin-hint">
-              {bootingId !== null ? '正在加载并开机…' : '选中即加载并开机'}
-            </p>
+            {/* 加载中的提示由「浏览」按钮旁的 spinner 表示，这里不再另起一行文字 */}
             {/* 当前运行的 ROM。下拉框已经显示名字了，这里只补一行说明来源。
                 来源做成独立的小标签（badge），和文件名分开放：
                 本地文件用强调色，内置机型用中性色，一眼能分出是在跑自己导入的卡
@@ -975,28 +1056,34 @@ export default function App() {
 
           <div className="panel">
             <h3 className="panel-title">声音</h3>
+            {/* 推子 + 七段数码管：照搬复古模板的控件形态，
+                读数接真实音量（0~100），不是模板里的假数据。 */}
             <div className="panel-row">
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={volume}
-                onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                aria-label="音量"
+              <Fader
+                value={Math.round(volume * 100)}
+                onChange={(v) => handleVolumeChange(v / 100)}
+                label="音量"
+                onTick={() => uiSfx.pick()}
               />
-              <span className="vol-val">{Math.round(volume * 100)}%</span>
-              {/* 一键静音：不动音量条的值，只把输出压 0，取消时恢复原音量 */}
-              <button
-                type="button"
-                className={`mini-btn${muted ? ' on' : ''}`}
-                onClick={toggleMute}
-                title={muted ? '取消静音' : '静音'}
-                aria-pressed={muted}
-              >
-                {muted ? '🔇' : '🔊'}
-              </button>
+              {/* 补前导零显示成定长：5→005、50→050、100→100。
+                  不补零的话位数一变，数码管宽度就变，旁边的推子跟着伸缩。
+                  前导零位用灭段色（不发光），只有有效数字才点亮 —— 真仪表就是这样。 */}
+              <Seg
+                value={String(Math.round(volume * 100)).padStart(3, '0')}
+                dimLeadingZero
+                className="seg-sm"
+              />
             </div>
+            {/* 一键静音：不动音量条的值，只把输出压 0，取消时恢复原音量。
+                拨杆的两种状态各有自己的音高，跟真机拨杆「咔」一声对应。 */}
+            <Lever
+              checked={muted}
+              onChange={(next) => {
+                toggleMute();
+                uiSfx.toggle(next);
+              }}
+              label="静音"
+            />
           </div>
 
           {/* ---- 截图：截的是机器画面本身，不含 3D 电视外壳和渲染效果 ---- */}
@@ -1049,22 +1136,19 @@ export default function App() {
           )}
 
           <div className="panel">
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={showTouchControls}
-                onChange={(e) => {
-                  setShowTouchControls(e.target.checked);
-                  /* 打开手柄时顺手收起侧栏面板 —— 窄屏上侧栏是抽屉，
-                     它展开时正好盖住底部的触屏手柄，用户会以为手柄
-                     没出来（实测：390px 视口下手柄在 y=699，面板覆盖
-                     同区域）。收起后手柄直接可见、也能立刻按。
-                     关闭手柄时不主动改面板，交给用户自己控制。 */
-                  if (e.target.checked) setDrawerOpen(false);
-                }}
-              />
-              触屏手柄
-            </label>
+            <Lever
+              checked={showTouchControls}
+              onChange={(next) => {
+                setShowTouchControls(next);
+                /* 打开手柄时顺手收起侧栏面板 —— 窄屏上侧栏是抽屉，
+                   它展开时正好盖住底部的触屏手柄，用户会以为手柄
+                   没出来（实测：390px 视口下手柄在 y=699，面板覆盖
+                   同区域）。收起后手柄直接可见、也能立刻按。
+                   关闭手柄时不主动改面板，交给用户自己控制。 */
+                if (next) setDrawerOpen(false);
+              }}
+              label="触屏手柄"
+            />
 
             {/* 虚拟键盘开关：学习机机型 + 触屏设备才出现。
                 两个条件都要 ——
@@ -1073,38 +1157,22 @@ export default function App() {
                 触点判据用 maxTouchPoints（与顶栏按钮同一套），
                 不用 pointer: coarse —— 触摸板会被报成 coarse，PC 上会误显示。 */}
             {state.isLearningMachine && kbCapable && (
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={showVirtualKeyboard}
-                  onChange={(e) => {
-                    setShowVirtualKeyboard(e.target.checked);
-                    /* 勾上就唤起系统输入法（用户此刻是要打字）；取消勾选时栏都没了，
-                       输入法状态一并归零，避免下次开栏时残留「以为已经唤起」的错状态。 */
-                    setImeOpen(e.target.checked);
-                    /* 和手柄一致：打开时收起面板，否则键盘被抽屉挡住 */
-                    if (e.target.checked) setDrawerOpen(false);
-                  }}
-                />
-                虚拟键盘
-              </label>
+              <Lever
+                checked={showVirtualKeyboard}
+                onChange={(next) => {
+                  setShowVirtualKeyboard(next);
+                  /* 打开就唤起系统输入法（用户此刻是要打字）；关闭时栏都没了，
+                     输入法状态一并归零，避免下次开栏时残留「以为已经唤起」的错状态。 */
+                  setImeOpen(next);
+                  /* 和手柄一致：打开时收起面板，否则键盘被抽屉挡住 */
+                  if (next) setDrawerOpen(false);
+                }}
+                label="虚拟键盘"
+              />
             )}
           </div>
           </div>
         </aside>
-        {/* 把手固定贴在容器底部，面板是绝对定位、叠在它上方单独滑动。
-            把手的 DOM 位置和视觉位置都不参与面板的动画，所以永远不会瞬移，
-            也不需要任何同步代码。
-            用真实按钮而不是伪元素 —— 伪元素收不到点击，手指按上去会被当成画面触摸。 */}
-        <button
-          className="drawer-handle"
-          onClick={() => setDrawerOpen((v) => !v)}
-          aria-label={drawerOpen ? '收起面板' : '展开面板'}
-          aria-expanded={drawerOpen}
-          type="button"
-        >
-          <span className="drawer-handle-bar" />
-        </button>
         </div>
       </main>
 
@@ -1232,6 +1300,22 @@ export default function App() {
             <span>方向键 移动 · Z = A · X = B · Shift = Select · Enter = Start</span>
           )}
           {state.hasMouse && <span className="hint-mouse">鼠标直接在画面上操作</span>}
+          {/* 面板展开入口：原来是一条独立的把手条贴在底栏上方，
+              面板从它下面滑出来时会穿过底栏和把手，视觉上很乱。
+              改成放在底栏最右侧，和「呼出键盘」同一个交互位置 ——
+              用户已经习惯在底栏这一行控制上下弹出的东西。
+              桌面端侧栏常驻，没有抽屉，这个按钮由 CSS 的 .is-drawer-only 隐藏。 */}
+          <button
+            className={`bottombar-panel${drawerOpen ? ' on' : ''}`}
+            onClick={() => setDrawerOpen((v) => !v)}
+            aria-label={drawerOpen ? '收起面板' : '展开面板'}
+            aria-expanded={drawerOpen}
+            type="button"
+            title={drawerOpen ? '收起面板' : '展开面板'}
+          >
+            <span className="bottombar-panel-icon">{drawerOpen ? '▾' : '▴'}</span>
+            <span className="bottombar-panel-text">面板</span>
+          </button>
         </footer>
       </div>
 
