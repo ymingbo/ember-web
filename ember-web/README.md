@@ -6,13 +6,13 @@ WebAssembly 模块。
 
 支持两种模式：
 - **FC 卡带模式**：经典 FC/NES，加载 iNES ROM，通过 mapper 插件运行卡带游戏
-- **学习机模式**：裕兴 / 小霸王 / 步步高 / 金字塔等整机机型，ROM 内置在主板上
+- **学习机模式**：裕兴 / 小霸王 / 步步高 / 金字塔 / 中华学习机 / 苹果 II 系列等整机机型，ROM 内置在主板上
 
 ```
 ember-web-full/
 ├── ember/            上游源码（与云盘一致，原样保留）
 │   ├── core/         核心 C++ 源码 + third_party
-│   ├── plugins/      234 个 mapper 插件（会被打进 wasm 的虚拟文件系统 /plugins）
+│   ├── plugins/      246 个 mapper 插件（会被打进 wasm 的虚拟文件系统 /plugins）
 │   ├── schema/       契约 schema
 │   └── tools/        schema-gen 等构建脚本
 ├── ember-web/        本移植工程
