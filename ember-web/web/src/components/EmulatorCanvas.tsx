@@ -140,6 +140,12 @@ export function EmulatorCanvas({
   const glRendererRef = useRef<TvRenderer | null>(null);
   /* 关机/未开机时喂给渲染器的全黑帧，让电视机边框照常出来、屏幕是灭的 */
   const blackFrameRef = useRef<Uint8Array | null>(null);
+  /* 最后一帧的副本。CRT 关机动画要在断电之后继续拿它做压缩，
+     但主机断电后 getFramebuffer 仍是上一帧的缓冲，随时可能被清零 ——
+     拷一份存着，动画期间不受主机状态影响。 */
+  const lastFrameRef = useRef<{ data: Uint8Array; w: number; h: number } | null>(null);
+  /* 上一帧的通电状态。用来在 render 循环内部捕捉刚断电的那一瞬间。 */
+  const wasPoweredRef = useRef(false);
   /* 指针回到画面时要用第一帧重新定位，不能让机器把绝对坐标当位移。 */
 
   /* ------------------------------------------------------------------
@@ -806,6 +812,44 @@ export function EmulatorCanvas({
          表现就是「关机了画面定住不灭」。 */
       const live = powered && data && fbW > 0 && fbH > 0;
 
+      /* ---- CRT 关机动画的启停 ----
+         判断依据是「上一帧还通着电、这一帧断了」，而不是 React 的 effect：
+         powered 一变，这个 render 循环本身就会被重建，effect 和循环谁先跑没有保证，
+         靠在 effect 里启动动画会漏掉那一瞬间。
+         只在 3D（WebGL）模式下播；2D 是另一条渲染路径，没有着色器可改，直接黑屏。
+         重新开机立刻取消，否则上一轮的余辉会残留在新画面后面。 */
+      if (glRenderer && mode === 'webgl') {
+        if (powered) {
+          glRenderer.cancelCrtOff();
+        } else if (wasPoweredRef.current && lastFrameRef.current && !glRenderer.isCrtOffPlaying()) {
+          /* 起点推迟到下一次绘制的时刻。
+
+             实测：点按 → 当前这一帧 之间有约 300ms 的空档（React 重渲染 + wasm 断电 +
+             首帧要重建整条后处理链）。若立刻 startCrtOff()，动画时钟从这一刻就开始走，
+             等下一次真画出来时已经过了 300/950，开头 1/3 直接蒸发 ——
+             看起来就是「按了没反应，然后画面突然塌下去」。
+
+             把起点设成 performance.now() + 一帧的时间，动画正好从下一次绘制开始计时。 */
+          glRenderer.startCrtOff(performance.now() + 1000 / 30);
+        }
+      }
+
+      /* CRT 关机动画期间：主机已经断电，但屏幕上要**继续画最后那一帧**，
+         让着色器按动画参数把它压缩、收敛、熄灭。否则一断电就只剩黑帧，
+         动画没有内容可播（画面会瞬间定死）。 */
+      const crtAnimating = glRenderer ? glRenderer.isCrtOffPlaying() : false;
+      if (!live && crtAnimating && glRenderer && lastFrameRef.current) {
+        if (sizeChangedRef.current) {
+          glRenderer.resize(canvas.width, canvas.height);
+          sizeChangedRef.current = false;
+        }
+        const lf = lastFrameRef.current;
+        glRenderer.draw(lf.data, lf.w, lf.h);
+        wasPoweredRef.current = powered;
+        animationRef.current = requestAnimationFrame(render);
+        return;
+      }
+
       if (!live) {
         // 用固定尺寸的黑帧喂渲染器：边框照常出来，屏幕是灭的
         const bw = 256;
@@ -825,6 +869,7 @@ export function EmulatorCanvas({
           ctx2d.fillStyle = '#000000';
           ctx2d.fillRect(0, 0, canvas.width, canvas.height);
         }
+        wasPoweredRef.current = powered;
         animationRef.current = requestAnimationFrame(render);
         return;
       }
@@ -836,6 +881,12 @@ export function EmulatorCanvas({
             glRenderer.resize(canvas.width, canvas.height);
             sizeChangedRef.current = false;
           }
+          /* 存一份当帧，供关机动画压缩用。只在尺寸变化时重新分配。 */
+          const lf = lastFrameRef.current;
+          if (!lf || lf.w !== fbW || lf.h !== fbH) {
+            lastFrameRef.current = { data: new Uint8Array(data.length), w: fbW, h: fbH };
+          }
+          lastFrameRef.current!.data.set(data as unknown as Uint8Array);
           glRenderer.draw(data as unknown as Uint8Array, fbW, fbH);
         } else if (ctx2d) {
           let img = imageDataRef.current;
@@ -868,6 +919,7 @@ export function EmulatorCanvas({
         }
       }
 
+      wasPoweredRef.current = powered;
       animationRef.current = requestAnimationFrame(render);
     };
 
@@ -890,6 +942,7 @@ export function EmulatorCanvas({
       glRenderer?.dispose();
     };
   }, [getFramebuffer, width, height, mode, onModeInfo, onModeError, fitSize, mouseEnabled, onMouseEvent, screenToFrame, powered]);
+
 
   /* ---- 关机提示：未开机时在屏幕正中显示的电源图标与文字 ----
      canvas 的显示尺寸由 fitSize 算出来写进 style.width/height，

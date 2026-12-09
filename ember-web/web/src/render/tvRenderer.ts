@@ -213,14 +213,59 @@ uniform highp vec3 u_fresnel;
 uniform highp vec4 u_shadowPlane;
 uniform sampler2D u_stretchTex;
 uniform sampler2D u_noiseTex;
+/* CRT 关机动画。
+   u_crtPhase = 0 正常显示；>0 关机进行中（0..1）。
+   u_crtCollapse 纵向压缩量：1 = 原高，0 = 压成一条线。
+   u_crtWidth    横向压缩量：1 = 原宽，0 = 收成一点。
+   u_crtGlow     收成一点后的余辉亮度（0..1）。
+   三个阶段：画面压成一条横线 → 横线收成一个点 → 亮点渐灭。 */
+uniform float u_crtPhase;
+uniform float u_crtCollapse;
+uniform float u_crtWidth;
+uniform float u_crtGlow;
 varying highp vec2 v_uv;
 varying highp vec3 v_norm;
 varying highp vec3 v_pos;
 varying highp vec2 v_noiseUV;
+
+/* 真实显像管关机时，偏转线圈电流消失，光栅先塌成水平亮线再收成中心点，
+   亮度在这个过程中反而升高（能量集中），最后随余辉一同熄灭。
+   这里把这个过程参数化：uv 先按 collapse/width 向中心挤压采样，
+   再按压缩量提升亮度补偿（面积越小越亮）。 */
 void main() {
   lowp vec3 color_1;
-  lowp vec4 tmpvar_2 = texture2D(u_stretchTex, v_uv);
+  /* 采样坐标向中心挤压。0.5 是屏幕中心，乘缩放系数后画面就被压扁。 */
+  highp vec2 crtUv = v_uv;
+  if (u_crtPhase > 0.001) {
+    crtUv = 0.5 + (v_uv - 0.5) / vec2(max(u_crtWidth, 0.0008), max(u_crtCollapse, 0.0008));
+  }
+  lowp vec4 tmpvar_2 = texture2D(u_stretchTex, crtUv);
   color_1 = (tmpvar_2.xyz * tmpvar_2.xyz);
+
+  /* 挤压后的有效区域之外全黑：只保留缩放后区域内的采样，外面是屏幕玻璃本身。
+     不做这一步，挤压系数让 uv 越界后 CLAMP_TO_EDGE 会把边缘像素拉成横条。
+     羽化宽度必须是**相对**的：压缩到很小时区域本身只有几个像素宽，
+     固定 0.004 的绝对羽化会把整片区域都吃掉（曾经因此画面直接消失）。 */
+  if (u_crtPhase > 0.001) {
+    highp vec2 lo = 0.5 - 0.5 * vec2(u_crtWidth, u_crtCollapse);
+    highp vec2 hi = 0.5 + 0.5 * vec2(u_crtWidth, u_crtCollapse);
+    highp float inside =
+      step(lo.x, v_uv.x) * step(v_uv.x, hi.x) *
+      step(lo.y, v_uv.y) * step(v_uv.y, hi.y);
+    /* 羽化带取区域自身尺寸的 10%，上下限各卡一道，避免极小区域被吃穿。 */
+    highp vec2 fw = max(vec2(u_crtWidth, u_crtCollapse) * 0.1, vec2(0.0008));
+    highp vec2 dEdge = min(v_uv - lo, hi - v_uv) / fw;
+    highp float feather = clamp(min(dEdge.x, dEdge.y), 0.0, 1.0);
+    color_1 *= inside * feather;
+    /* 亮度补偿：面积缩到 1/10 时亮度抬到约 3 倍，模拟能量集中；
+       上限 4.0 避免过曝成死白。 */
+    highp float areaGain = sqrt(1.0 / max(u_crtCollapse * u_crtWidth, 0.000001));
+    color_1 *= min(areaGain, 4.0);
+    /* 收成一点之后，由 u_crtGlow 控制的中心亮点接管（余辉）。 */
+    highp vec2 fromCenter = (v_uv - 0.5) * vec2(1.0, 1.6);
+    highp float spot = exp(-dot(fromCenter, fromCenter) * 900.0);
+    color_1 += vec3(1.0, 0.97, 0.92) * spot * u_crtGlow;
+  }
   highp vec3 tmpvar_3 = normalize(v_norm);
   /* 屏幕玻璃的高光「重影」采样 —— 关掉。
      原版把画面沿法线反方向偏移 0.021 个 uv 再取一次色，乘 0.018 叠上去，
@@ -1173,6 +1218,16 @@ export interface TvRenderer {
   setKnobAngle(volume01: number): void;
   /** 面板（含外壳）纵向最低点，网格坐标系 */
   getPanelBottomY(): number;
+
+  /* ---- CRT 关机动画 ---- */
+  /** 开始播放关机动画。之后每次 draw 都按内部时钟推进，
+   *  播放完毕自动回到正常显示状态（全黑画面）。
+   *  @param atMs 起始时刻，默认用 performance.now() */
+  startCrtOff(atMs?: number): void;
+  /** 是否正在播放关机动画 */
+  isCrtOffPlaying(): boolean;
+  /** 立即结束动画（开机时要调用，否则上一轮的余辉会残留） */
+  cancelCrtOff(): void;
 }
 
 interface Fbo {
@@ -1635,6 +1690,68 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   /* 非 256x240 画面的适配缓冲（见 draw 开头的等比缩放）。 */
   let fitBuf: Uint8Array | null = null;
 
+  /* ---- CRT 关机动画状态机 ----
+
+     三段式，时长按真实显像管断电的观感定：
+       ① 塌成横线 0.06 → 0.34s：纵向迅速压扁，横向基本不动，
+          同时亮度抬升（能量集中到一条线上）
+       ② 收成一点 0.34 → 0.52s：横向跟着收，整条线缩到中心
+       ③ 余辉渐灭 0.45 → 0.95s：中心亮点亮度衰减到 0
+
+     第②③段有重叠：线还在收的时候亮点已经出现并开始衰减，
+     这样过渡是连续的，不会出现「线没了才冒出一个点」的断层。
+
+     全部用时间驱动而不是帧计数 —— 帧率不同（50Hz/60Hz/掉帧）
+     动画速度必须一致。 */
+  /* 时长按 WebGL 链路的实际帧率定：这条管线（3D 外壳 + 4 级降采样 + 锐化 +
+     拉伸 + 合并）实测只有 15fps 左右，一帧 66ms。
+     950ms 的动画在这种帧率下只有 14 帧，塌陷段基本被跳过去。
+     拉到 1500ms 后每段能分到 8~10 帧，低帧率下也看得清过程。 */
+  const CRT_OFF_TOTAL = 1500;       // 整段时长（毫秒）
+  const CRT_SQUASH_END = 520;       // 压成横线的时刻（毫秒）
+  const CRT_COLLAPSE_END = 820;     // 收成一点的时刻（毫秒）
+  const CRT_GLOW_START = 720;       // 中心亮点何时开始出现（毫秒）
+  const CRT_GLOW_END = 1500;        // 亮点完全熄灭（毫秒）
+
+  /** 动画起始时刻（performance.now 口径），null 表示没在播放 */
+  let crtOffStart: number | null = null;
+
+  /** 缓动：先快后慢，模拟电流衰减 */
+  const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+  /**
+   * 按当前时刻算出四个动画参数。
+   * @returns [phase, collapse, width, glow]
+   */
+  const computeCrtParams = (now: number): [number, number, number, number] => {
+    if (crtOffStart === null) return [0, 1, 1, 0];
+    /* 起点可能被推迟到未来（见调用处的说明），这里把负时间夹到 0，
+       动画从 t=0 开始算，不会出现负值把缓动算飞。 */
+    const t = Math.max(0, now - crtOffStart);
+    if (t >= CRT_OFF_TOTAL) return [1, 0.0008, 0.0008, 0];
+
+    /* ① 纵向压缩：0..CRT_SQUASH_END 从 1 掉到极小值。
+       曲线用 1-(1-t)^2 的反向（即 t^2 的补），保证 t=0 处立刻开始变化 ——
+       之前用 (1-t)^0.55，t 很小时 1-那个值仍是 1 附近，前 300ms 看不出任何压缩。
+       显像管塌陷是电流瞬断，起手就该动，而且越来越快（t^2 型）。 */
+    const squashT = Math.min(t / CRT_SQUASH_END, 1);
+    const collapse = Math.pow(1 - squashT, 1.6);
+
+    /* ② 横向压缩：纵向压到一半时就开始，两条曲线叠着走才像真显像管 ——
+       先塌成线、线再收成点，中间没有「什么都不动」的空档。
+       起点取 CRT_SQUASH_END 的 40%，缓动用 easeOut 收尾更利落。 */
+    const wStart = CRT_SQUASH_END * 0.4;
+    const widthT = Math.max(0, Math.min((t - wStart) / (CRT_COLLAPSE_END - wStart), 1));
+    const width = 1 - easeOutCubic(widthT);
+
+    /* ③ 余辉：CRT_GLOW_START 出现，CRT_GLOW_END 熄灭 */
+    const glowT = Math.max(0, Math.min((t - CRT_GLOW_START) / (CRT_GLOW_END - CRT_GLOW_START), 1));
+    /* 出现时立刻接近满亮度，然后指数式衰减 */
+    const glow = glowT <= 0 ? 0 : Math.pow(1 - glowT, 2.2) * Math.min(1, glowT * 8);
+
+    return [1, Math.max(collapse, 0.0008), Math.max(width, 0.0008), glow];
+  };
+
   const draw = (data: Uint8Array, width: number, height: number) => {
     if (disposed || width < 1 || height < 1) return;
 
@@ -1814,6 +1931,21 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(screenProg);
+    /* CRT 关机动画参数：按当前时刻算，动画播完自动归零。 */
+    {
+      const [crtPhase, crtCollapse, crtWidth, crtGlow] = computeCrtParams(performance.now());
+      if (crtOffStart !== null && performance.now() - crtOffStart >= CRT_OFF_TOTAL) {
+        crtOffStart = null;   // 播完复位，下一帧回到正常显示
+      }
+      const uPhase = gl.getUniformLocation(screenProg, 'u_crtPhase');
+      const uCollapse = gl.getUniformLocation(screenProg, 'u_crtCollapse');
+      const uWidth = gl.getUniformLocation(screenProg, 'u_crtWidth');
+      const uGlow = gl.getUniformLocation(screenProg, 'u_crtGlow');
+      gl.uniform1f(uPhase, crtPhase);
+      gl.uniform1f(uCollapse, crtCollapse);
+      gl.uniform1f(uWidth, crtWidth);
+      gl.uniform1f(uGlow, crtGlow);
+    }
     gl.activeTexture(gl.TEXTURE0);
     // 采放大链的输出（1024x960），不是 256x240 原纹理
     gl.bindTexture(gl.TEXTURE_2D, stretchFbo.tex);
@@ -2011,6 +2143,15 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
   return {
     draw,
     getScreenRect,
+    startCrtOff(atMs?: number) {
+      crtOffStart = atMs ?? performance.now();
+    },
+    isCrtOffPlaying() {
+      return crtOffStart !== null;
+    },
+    cancelCrtOff() {
+      crtOffStart = null;
+    },
     hitTestPanel,
     setPanelVisible(v: boolean) {
       panelState.visible = v;
