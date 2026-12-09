@@ -1724,15 +1724,19 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
 
      所以压缩段放到约 4 帧（260ms）：比真实慢，但能看清「压成线→收成点」，
      而且整体仍在 0.6 秒内结束，不会拖沓。余辉尾巴保留长衰减，这部分本就该慢。 */
-  /* 压缩段的帧数下限：15fps 下各给 3 帧和 2 帧，保证过程能被看见。 */
-  const CRT_SQUASH_FRAMES = 3;
-  const CRT_COLLAPSE_FRAMES = 5;
+  /* 整段 200ms —— 真实显像管的断电速度。
+     这条管线实测 15fps（一帧 66ms），200ms 内只有 3 帧：
+     第 1 帧开始塌，第 2 帧压到线，第 3 帧收成点，余辉跟着最后两帧一起暗下去。
+     帧数就是按这个可用帧数定的，不多给。 */
+  /* 200ms ÷ 66ms ≈ 3 帧。压缩用满这 3 帧：第 1 帧 1/3、第 2 帧 2/3、第 3 帧到底。 */
+  const CRT_SQUASH_FRAMES = 3;      // 压成横线：3 帧
+  const CRT_COLLAPSE_FRAMES = 4;    // 收成一点：再 1 帧
 
-  const CRT_OFF_TOTAL = 760;        // 整段时长（毫秒）
-  /* 压缩段不用时间刻度，只用帧数（见 computeCrtParams 里的说明）。
-     CRT_GLOW_START 取「压缩刚好收完」的时刻：3+2 帧 × 66ms ≈ 330ms 之后再留点余量。 */
-  const CRT_GLOW_START = 290;       // 中心亮点出现（毫秒）
-  const CRT_GLOW_END = 760;         // 亮点完全熄灭（毫秒）—— 余辉尾巴
+  const CRT_OFF_TOTAL = 200;        // 整段时长（毫秒）
+  /* 200ms 只有 3 帧，余辉不能等压缩结束才开始 —— 那样只剩 1 帧可用。
+     起点提前到压缩中途（第 2 帧附近），跟塌缩过程叠着衰减。 */
+  const CRT_GLOW_START = 50;        // 中心亮点出现（毫秒）
+  const CRT_GLOW_END = 200;         // 亮点完全熄灭（毫秒）—— 余辉尾巴
 
   /** 动画起始时刻（performance.now 口径），null 表示没在播放 */
   let crtOffStart: number | null = null;
@@ -1762,21 +1766,28 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     const t = Math.max(0, now - crtOffStart);
     if (t >= CRT_OFF_TOTAL) return [1, 0.0008, 0.0008, 0];
 
-    /* ① 纵向压缩 —— **只按帧数推进**，不掺时间。
+    /* ① 纵向压缩 —— 按帧数推进，但**每帧的步子按总时长摊平**。
 
-       为什么不掺时间：断电后第二帧实测要等 290ms（首帧要重建整条后处理链，
-       之后才恢复 15fps）。按时间算的话，第二帧的时间进度已经 290/210 = 138%，
-       压缩直接跳到 1.0，中间那几帧全被吞掉。按帧数走就稳：
-       无论卡多久，第 1 帧压 1/3、第 2 帧压 2/3、第 3 帧到底，过程一定看得见。
+       为什么要帧数：断电后第二帧实测要等 290ms（首帧重建整条后处理链，
+       之后才恢复 15fps）。纯按时间算，第二帧时间进度已超 100%，
+       压缩直接跳到底，中间帧全被吞掉。
 
-       曲线用 ^1.6，起手立刻开始变化、越压越快，符合电流瞬断的观感。 */
-    const squashT = Math.min(crtOffFrames / CRT_SQUASH_FRAMES, 1);
+       为什么还要除以总时长：整段只有 200ms，这条管线一帧 66ms ≈ 3 帧。
+       光靠帧数分配（第 1 帧 1/2、第 2 帧 1），首帧卡 290ms 之后只剩 1 帧可画，
+       等于没有过程。所以把「200ms / 一帧 66ms ≈ 3 帧」当作参考帧数，
+       同时保证帧数进度不低于时间进度 —— 两者取大，慢帧时帧数顶住、
+       快帧时时间顶住，200ms 一到必定结束。 */
+    /* 帧数进度直接按「已画帧数 / 分配帧数」算，第 1 帧就走 1/3。
+       时间进度只在超过总时长时兜底，保证 200ms 一到必定结束。 */
+    const squashByFrame = crtOffFrames / CRT_SQUASH_FRAMES;
+    const squashT = Math.min(Math.max(squashByFrame, t / CRT_OFF_TOTAL), 1);
     const collapse = Math.pow(1 - squashT, 1.6);
 
-    /* ② 横向压缩：纵向压到约 40% 时跟上，两条曲线叠着走。同样按帧数。 */
+    /* ② 横向压缩：纵向压到约 40% 时跟上，两条曲线叠着走。 */
     const wFrame = Math.max(0, crtOffFrames - CRT_SQUASH_FRAMES * 0.4);
-    const wSpan = CRT_COLLAPSE_FRAMES - CRT_SQUASH_FRAMES * 0.4;
-    const widthT = Math.min(wFrame / wSpan, 1);
+    const wSpan = Math.max(0.5, CRT_COLLAPSE_FRAMES - CRT_SQUASH_FRAMES * 0.4);
+    const wByFrame = Math.min(wFrame / wSpan, 1);
+    const widthT = Math.min(Math.max(wByFrame, Math.max(0, t / CRT_OFF_TOTAL - 0.25) / 0.6), 1);
     const width = 1 - easeOutCubic(widthT);
 
     /* ③ 余辉：CRT_GLOW_START 出现，CRT_GLOW_END 熄灭。

@@ -146,6 +146,11 @@ export function EmulatorCanvas({
   const lastFrameRef = useRef<{ data: Uint8Array; w: number; h: number } | null>(null);
   /* 上一帧的通电状态。用来在 render 循环内部捕捉刚断电的那一瞬间。 */
   const wasPoweredRef = useRef(false);
+  /* 通电状态用 ref 给渲染循环读，不放进 effect 依赖。
+     放到依赖里的话，一关机整个 effect 就被销毁重建 —— dispose() 要拆掉
+     并重建整条后处理链，实测顿 290ms，200ms 的关机动画会被整个吃掉。 */
+  const poweredRef = useRef(powered);
+  poweredRef.current = powered;
   /* 指针回到画面时要用第一帧重新定位，不能让机器把绝对坐标当位移。 */
 
   /* ------------------------------------------------------------------
@@ -773,7 +778,7 @@ export function EmulatorCanvas({
         screenRectRef.current = glRenderer.getScreenRect();
         /* 指示灯跟着通电状态走：开机绿亮、关机暗。
            每帧设一次，开销只是一个 uniform 写入。 */
-        glRenderer.setPanelLed(powered);
+        glRenderer.setPanelLed(poweredRef.current);
         /* 旋钮刻度槽跟着音量转 —— 音量变了才重算，内部有阈值判断 */
         glRenderer.setKnobAngle(panelVolumeRef.current);
       }
@@ -789,6 +794,32 @@ export function EmulatorCanvas({
          追赶/限速逻辑在**核心侧**（MouseYuxing::setPointer + syncFrame +
          loadPacket 的 pointerOld 结算），不放前端 —— 那是基线版定过的方案，
          前端不要再加一层。 */
+
+      /* ---- CRT 关机动画：必须在取帧缓冲**之前**拦住 ----
+
+         关机后 getFramebuffer() 每次都要走一遍主机侧状态查询，实测阻塞约 290ms。
+         动画只有 200ms，被这一下就整个吃掉了 —— 首帧之后再也画不出第二帧。
+
+         所以动画期间完全不碰帧缓冲，直接用缓存的最后一帧重绘。
+         这段放在这里（而不是下面 live 判断之后）就是为了跳过 getFramebuffer。 */
+      if (glRenderer && mode === 'webgl') {
+        /* 重新开机：立刻取消，否则上一轮余辉会残留在新画面后面。 */
+        if (poweredRef.current) glRenderer.cancelCrtOff();
+      }
+      if (glRenderer && mode === 'webgl' && !poweredRef.current) {
+        if (wasPoweredRef.current && lastFrameRef.current && !glRenderer.isCrtOffPlaying()) {
+          /* 起点设在下一帧：点按到这一帧之间要跑 React 重渲染 + wasm 断电，
+             若从点按时刻算，动画头一段会被直接跳过。 */
+          glRenderer.startCrtOff(performance.now() + 1000 / 15);
+        }
+        if (glRenderer.isCrtOffPlaying() && lastFrameRef.current) {
+          const lf = lastFrameRef.current;
+          glRenderer.draw(lf.data, lf.w, lf.h);
+          wasPoweredRef.current = false;
+          animationRef.current = requestAnimationFrame(render);
+          return;
+        }
+      }
 
       const { data, width: fbW, height: fbH } = getFramebuffer();
 
@@ -810,29 +841,7 @@ export function EmulatorCanvas({
       /* 判据是**机器是否通电**，不是「有没有帧」——
          关机后 getFramebuffer 仍返回最后一帧的缓冲，按帧判断会一直画那帧，
          表现就是「关机了画面定住不灭」。 */
-      const live = powered && data && fbW > 0 && fbH > 0;
-
-      /* ---- CRT 关机动画的启停 ----
-         判断依据是「上一帧还通着电、这一帧断了」，而不是 React 的 effect：
-         powered 一变，这个 render 循环本身就会被重建，effect 和循环谁先跑没有保证，
-         靠在 effect 里启动动画会漏掉那一瞬间。
-         只在 3D（WebGL）模式下播；2D 是另一条渲染路径，没有着色器可改，直接黑屏。
-         重新开机立刻取消，否则上一轮的余辉会残留在新画面后面。 */
-      if (glRenderer && mode === 'webgl') {
-        if (powered) {
-          glRenderer.cancelCrtOff();
-        } else if (wasPoweredRef.current && lastFrameRef.current && !glRenderer.isCrtOffPlaying()) {
-          /* 起点推迟到下一次绘制的时刻。
-
-             实测：点按 → 当前这一帧 之间有约 300ms 的空档（React 重渲染 + wasm 断电 +
-             首帧要重建整条后处理链）。若立刻 startCrtOff()，动画时钟从这一刻就开始走，
-             等下一次真画出来时已经过了 300/950，开头 1/3 直接蒸发 ——
-             看起来就是「按了没反应，然后画面突然塌下去」。
-
-             把起点设成 performance.now() + 一帧的时间，动画正好从下一次绘制开始计时。 */
-          glRenderer.startCrtOff(performance.now() + 1000 / 15);
-        }
-      }
+      const live = poweredRef.current && data && fbW > 0 && fbH > 0;
 
       /* CRT 关机动画期间：主机已经断电，但屏幕上要**继续画最后那一帧**，
          让着色器按动画参数把它压缩、收敛、熄灭。否则一断电就只剩黑帧，
@@ -845,7 +854,7 @@ export function EmulatorCanvas({
         }
         const lf = lastFrameRef.current;
         glRenderer.draw(lf.data, lf.w, lf.h);
-        wasPoweredRef.current = powered;
+        wasPoweredRef.current = poweredRef.current;
         animationRef.current = requestAnimationFrame(render);
         return;
       }
@@ -869,7 +878,7 @@ export function EmulatorCanvas({
           ctx2d.fillStyle = '#000000';
           ctx2d.fillRect(0, 0, canvas.width, canvas.height);
         }
-        wasPoweredRef.current = powered;
+        wasPoweredRef.current = poweredRef.current;
         animationRef.current = requestAnimationFrame(render);
         return;
       }
@@ -919,7 +928,7 @@ export function EmulatorCanvas({
         }
       }
 
-      wasPoweredRef.current = powered;
+      wasPoweredRef.current = poweredRef.current;
       animationRef.current = requestAnimationFrame(render);
     };
 
@@ -941,7 +950,7 @@ export function EmulatorCanvas({
       glRendererRef.current = null;
       glRenderer?.dispose();
     };
-  }, [getFramebuffer, width, height, mode, onModeInfo, onModeError, fitSize, mouseEnabled, onMouseEvent, screenToFrame, powered]);
+  }, [getFramebuffer, width, height, mode, onModeInfo, onModeError, fitSize, mouseEnabled, onMouseEvent, screenToFrame]);
 
 
   /* ---- 关机提示：未开机时在屏幕正中显示的电源图标与文字 ----
