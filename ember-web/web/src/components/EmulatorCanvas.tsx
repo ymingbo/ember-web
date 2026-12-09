@@ -857,6 +857,16 @@ export function EmulatorCanvas({
       }
 
       if (!live) {
+        /* 开机过渡期：powered 已经是 true，但核心还没产出第一帧
+           （getFramebufferPtr 短暂返回 0，fbW/fbH 都是 0）。
+           **这里绝对不能停** —— 停了就没有人再去读帧缓冲，
+           等核心出帧后画面也没人画，表现就是「关机后再开机有声音没画面」，
+           画面是一片空（不是黑屏，是 canvas 被清空后的透明）。
+           所以通电状态下继续等下一帧，核心一出帧 live 就会变 true。 */
+        if (poweredRef.current) {
+          animationRef.current = requestAnimationFrame(render);
+          return;
+        }
         // 用固定尺寸的黑帧喂渲染器：边框照常出来，屏幕是灭的
         const bw = 256;
         const bh = 240;
@@ -882,7 +892,14 @@ export function EmulatorCanvas({
            原来这里无条件续 rAF，等于空转着重复上传同一张黑帧、重跑整条
            后处理链（3D 电视外壳 + 4 级降采样 + 锐化 + 拉伸），实测把整页
            拖到 13fps —— 拖动侧栏音量推子时正是和它抢帧，手感发黏。
-           现在画完就停，等 powered/尺寸/模式变化时由下面的 effect 重新拉起。 */
+           现在画完就停，等 powered/尺寸/模式变化时由下面的 effect 重新拉起。
+
+           **必须把 animationRef 置回 null**：它记的是「当前排队的 rAF」。
+           停在 return 这里时，那个 rAF 已经执行完了、队列里是空的，
+           但 animationRef 还留着旧 id。不清空的话，kick 里的
+           「animationRef.current === null 才重启」判断永远不成立，
+           开机后渲染循环拉不起来 —— 表现就是「关机后再开机有声音没画面」。 */
+        animationRef.current = null;
         idleDrawnRef.current = true;
         return;
       }
@@ -947,9 +964,15 @@ export function EmulatorCanvas({
        同时清掉 idle 标记 —— 下次进待机分支必须真的重画一帧。 */
     kickRenderRef.current = () => {
       idleDrawnRef.current = false;
-      if (animationRef.current === null) {
-        animationRef.current = requestAnimationFrame(render);
+      /* 无条件重启：先 cancel 掉可能还挂着的那个，再排一个新的。
+         不做「animationRef.current === null 才重启」的判断 ——
+         animationRef 记的是「最后排队的 rAF id」，循环停下来后它仍是旧值，
+         拿它当判空条件会漏掉「循环其实已经停了」的情况，
+         开机后渲染就再也拉不起来（有声音没画面）。 */
+      if (animationRef.current !== null) {
+        cancelAnimationFrame(animationRef.current);
       }
+      animationRef.current = requestAnimationFrame(render);
     };
 
     animationRef.current = requestAnimationFrame(render);
