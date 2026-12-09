@@ -269,20 +269,21 @@ void main() {
     highp float gainWeight = squashProgress * squashProgress;
     highp float areaGain = pow(1.0 / max(crtArea, 0.000001), 0.5);
     color_1 *= mix(1.0, min(areaGain, 6.0), gainWeight);
-    /* 光栅往白里推也一样按进度加权：能量过载时三色荧光粉同时饱和，
-       颜色从原色偏向白炽。压缩越狠越白，刚开始压缩时几乎不改变颜色。 */
+    /* 光栅往白里推：只**放大原有颜色**，绝不加常数项。
+       之前写了 +0.35 的加法，暗部画面会被整体抬亮成灰白一片 —— 那就是白屏的来源。 */
     highp float overdrive = squashProgress * squashProgress * squashProgress;
-    color_1 = mix(color_1, vec3(max(max(color_1.r, color_1.g), color_1.b)) * 1.3 + 0.35, overdrive * 0.8);
+    color_1 = mix(color_1, color_1 * 1.25, overdrive * 0.8);
 
     /* 收成一点后的中心光点。真实余辉不是一个柔和的高斯光斑，
        而是一个**炽白的硬核 + 一圈光晕**：核心几乎纯白过曝，外围才渐暗。 */
     highp vec2 fromCenter = (v_uv - 0.5) * vec2(1.0, 1.5);
     highp float d2 = dot(fromCenter, fromCenter);
-    /* 硬核：半径极小，亮度极高 */
-    highp float core = exp(-d2 * 5200.0);
-    /* 光晕：范围大、亮度低 */
-    highp float halo = exp(-d2 * 320.0);
-    highp vec3 spotCol = vec3(1.0, 0.98, 0.94) * (core * 2.6 + halo * 0.85);
+    /* 硬核：很小的点，纯白过曝 */
+    highp float core = exp(-d2 * 9000.0);
+    /* 光晕：只贴核心一圈。系数必须够大，否则 exp 在屏幕边缘还有残余值，
+       乘以 0.85 就成了整屏泛白 —— 那是白屏的第二个来源。 */
+    highp float halo = exp(-d2 * 1400.0);
+    highp vec3 spotCol = vec3(1.0, 0.98, 0.94) * (core * 1.8 + halo * 0.45);
     color_1 += spotCol * u_crtGlow;
   }
   highp vec3 tmpvar_3 = normalize(v_norm);
