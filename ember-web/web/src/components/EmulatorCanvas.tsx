@@ -830,7 +830,7 @@ export function EmulatorCanvas({
              看起来就是「按了没反应，然后画面突然塌下去」。
 
              把起点设成 performance.now() + 一帧的时间，动画正好从下一次绘制开始计时。 */
-          glRenderer.startCrtOff(performance.now() + 1000 / 30);
+          glRenderer.startCrtOff(performance.now() + 1000 / 15);
         }
       }
 

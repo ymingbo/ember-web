@@ -257,14 +257,27 @@ void main() {
     highp vec2 dEdge = min(v_uv - lo, hi - v_uv) / fw;
     highp float feather = clamp(min(dEdge.x, dEdge.y), 0.0, 1.0);
     color_1 *= inside * feather;
-    /* 亮度补偿：面积缩到 1/10 时亮度抬到约 3 倍，模拟能量集中；
-       上限 4.0 避免过曝成死白。 */
-    highp float areaGain = sqrt(1.0 / max(u_crtCollapse * u_crtWidth, 0.000001));
-    color_1 *= min(areaGain, 4.0);
-    /* 收成一点之后，由 u_crtGlow 控制的中心亮点接管（余辉）。 */
-    highp vec2 fromCenter = (v_uv - 0.5) * vec2(1.0, 1.6);
-    highp float spot = exp(-dot(fromCenter, fromCenter) * 900.0);
-    color_1 += vec3(1.0, 0.97, 0.92) * spot * u_crtGlow;
+    /* 亮度补偿：电子束被压到极小的面积上，能量密度暴涨，真实显像管
+       在这一瞬间是**过曝**的 —— 塌下来的那条线亮得发白，比正常画面亮得多。
+       用 1/面积 的 0.75 次方（不是平方根），压得越狠涨得越快；
+       上限 12 倍 —— 8 位色深下就是彻底打到白，这正是要的效果。 */
+    highp float areaGain = pow(1.0 / max(u_crtCollapse * u_crtWidth, 0.000001), 0.75);
+    color_1 *= min(areaGain, 12.0);
+    /* 光栅本身也往白里推：能量过载时三色荧光粉同时饱和，
+       颜色从画面原色偏向白炽。压缩越狠越白。 */
+    highp float overdrive = clamp((1.0 - u_crtCollapse * u_crtWidth) * 1.6, 0.0, 1.0);
+    color_1 = mix(color_1, vec3(max(max(color_1.r, color_1.g), color_1.b)) * 1.6 + 0.7, overdrive * 0.85);
+
+    /* 收成一点后的中心光点。真实余辉不是一个柔和的高斯光斑，
+       而是一个**炽白的硬核 + 一圈光晕**：核心几乎纯白过曝，外围才渐暗。 */
+    highp vec2 fromCenter = (v_uv - 0.5) * vec2(1.0, 1.5);
+    highp float d2 = dot(fromCenter, fromCenter);
+    /* 硬核：半径极小，亮度极高 */
+    highp float core = exp(-d2 * 5200.0);
+    /* 光晕：范围大、亮度低 */
+    highp float halo = exp(-d2 * 320.0);
+    highp vec3 spotCol = vec3(1.0, 0.98, 0.94) * (core * 2.6 + halo * 0.85);
+    color_1 += spotCol * u_crtGlow;
   }
   highp vec3 tmpvar_3 = normalize(v_norm);
   /* 屏幕玻璃的高光「重影」采样 —— 关掉。
@@ -1703,18 +1716,30 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
 
      全部用时间驱动而不是帧计数 —— 帧率不同（50Hz/60Hz/掉帧）
      动画速度必须一致。 */
-  /* 时长按 WebGL 链路的实际帧率定：这条管线（3D 外壳 + 4 级降采样 + 锐化 +
-     拉伸 + 合并）实测只有 15fps 左右，一帧 66ms。
-     950ms 的动画在这种帧率下只有 14 帧，塌陷段基本被跳过去。
-     拉到 1500ms 后每段能分到 8~10 帧，低帧率下也看得清过程。 */
-  const CRT_OFF_TOTAL = 1500;       // 整段时长（毫秒）
-  const CRT_SQUASH_END = 520;       // 压成横线的时刻（毫秒）
-  const CRT_COLLAPSE_END = 820;     // 收成一点的时刻（毫秒）
-  const CRT_GLOW_START = 720;       // 中心亮点何时开始出现（毫秒）
-  const CRT_GLOW_END = 1500;        // 亮点完全熄灭（毫秒）
+  /* 时长取值：真实显像管和「看得见」之间取平衡。
+
+     物理上偏转线圈断电后光栅塌缩只有 20~40ms，整段 0.3 秒内结束。
+     但这条 WebGL 管线实测 15fps，一帧 66ms —— 90ms 的压缩段只有 1 帧，
+     从 1.000 直接跳到 0.001，观感是「闪一下黑了」，看不到塌缩过程。
+
+     所以压缩段放到约 4 帧（260ms）：比真实慢，但能看清「压成线→收成点」，
+     而且整体仍在 0.6 秒内结束，不会拖沓。余辉尾巴保留长衰减，这部分本就该慢。 */
+  /* 压缩段的帧数下限：15fps 下各给 3 帧和 2 帧，保证过程能被看见。 */
+  const CRT_SQUASH_FRAMES = 3;
+  const CRT_COLLAPSE_FRAMES = 5;
+
+  const CRT_OFF_TOTAL = 760;        // 整段时长（毫秒）
+  /* 压缩段不用时间刻度，只用帧数（见 computeCrtParams 里的说明）。
+     CRT_GLOW_START 取「压缩刚好收完」的时刻：3+2 帧 × 66ms ≈ 330ms 之后再留点余量。 */
+  const CRT_GLOW_START = 290;       // 中心亮点出现（毫秒）
+  const CRT_GLOW_END = 760;         // 亮点完全熄灭（毫秒）—— 余辉尾巴
 
   /** 动画起始时刻（performance.now 口径），null 表示没在播放 */
   let crtOffStart: number | null = null;
+  /** 已经画过的动画帧数。压缩段用帧数推进而不是纯时间 ——
+      断电后第一帧要重建整条后处理链，实测会卡 290ms 左右，
+      按时间推进的话压缩段（210~350ms）会被这一帧整个跳过。 */
+  let crtOffFrames = 0;
 
   /** 缓动：先快后慢，模拟电流衰减 */
   const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
@@ -1725,29 +1750,47 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
    */
   const computeCrtParams = (now: number): [number, number, number, number] => {
     if (crtOffStart === null) return [0, 1, 1, 0];
+    /* 待启动（起点在未来）：说明这是断电后第一帧之前 —— 从这一刻起算，
+       让压缩段完整地从第一帧开始。 */
+    if (crtOffStart > now) {
+      crtOffStart = now;
+    }
+    /* 帧计数在真正参与计算之前递增：这次绘制算第 1 帧。 */
+    crtOffFrames += 1;
     /* 起点可能被推迟到未来（见调用处的说明），这里把负时间夹到 0，
        动画从 t=0 开始算，不会出现负值把缓动算飞。 */
     const t = Math.max(0, now - crtOffStart);
     if (t >= CRT_OFF_TOTAL) return [1, 0.0008, 0.0008, 0];
 
-    /* ① 纵向压缩：0..CRT_SQUASH_END 从 1 掉到极小值。
-       曲线用 1-(1-t)^2 的反向（即 t^2 的补），保证 t=0 处立刻开始变化 ——
-       之前用 (1-t)^0.55，t 很小时 1-那个值仍是 1 附近，前 300ms 看不出任何压缩。
-       显像管塌陷是电流瞬断，起手就该动，而且越来越快（t^2 型）。 */
-    const squashT = Math.min(t / CRT_SQUASH_END, 1);
+    /* ① 纵向压缩 —— **只按帧数推进**，不掺时间。
+
+       为什么不掺时间：断电后第二帧实测要等 290ms（首帧要重建整条后处理链，
+       之后才恢复 15fps）。按时间算的话，第二帧的时间进度已经 290/210 = 138%，
+       压缩直接跳到 1.0，中间那几帧全被吞掉。按帧数走就稳：
+       无论卡多久，第 1 帧压 1/3、第 2 帧压 2/3、第 3 帧到底，过程一定看得见。
+
+       曲线用 ^1.6，起手立刻开始变化、越压越快，符合电流瞬断的观感。 */
+    const squashT = Math.min(crtOffFrames / CRT_SQUASH_FRAMES, 1);
     const collapse = Math.pow(1 - squashT, 1.6);
 
-    /* ② 横向压缩：纵向压到一半时就开始，两条曲线叠着走才像真显像管 ——
-       先塌成线、线再收成点，中间没有「什么都不动」的空档。
-       起点取 CRT_SQUASH_END 的 40%，缓动用 easeOut 收尾更利落。 */
-    const wStart = CRT_SQUASH_END * 0.4;
-    const widthT = Math.max(0, Math.min((t - wStart) / (CRT_COLLAPSE_END - wStart), 1));
+    /* ② 横向压缩：纵向压到约 40% 时跟上，两条曲线叠着走。同样按帧数。 */
+    const wFrame = Math.max(0, crtOffFrames - CRT_SQUASH_FRAMES * 0.4);
+    const wSpan = CRT_COLLAPSE_FRAMES - CRT_SQUASH_FRAMES * 0.4;
+    const widthT = Math.min(wFrame / wSpan, 1);
     const width = 1 - easeOutCubic(widthT);
 
-    /* ③ 余辉：CRT_GLOW_START 出现，CRT_GLOW_END 熄灭 */
-    const glowT = Math.max(0, Math.min((t - CRT_GLOW_START) / (CRT_GLOW_END - CRT_GLOW_START), 1));
-    /* 出现时立刻接近满亮度，然后指数式衰减 */
-    const glow = glowT <= 0 ? 0 : Math.pow(1 - glowT, 2.2) * Math.min(1, glowT * 8);
+    /* ③ 余辉：CRT_GLOW_START 出现，CRT_GLOW_END 熄灭。
+       真实荧光粉余辉不是线性衰减：先是短暂维持在很亮的水平（这段时间
+       光点还是刺眼的），然后陡降，最后拖一条很长的暗尾巴。
+       用 (1-t)^3 让前段保持亮、后段快速下去，尾巴自然。
+
+       起点就是压缩收完的时刻 —— 亮点在光栅收成一点之后才接管，
+       两者不重叠出现。 */
+    const glowElapsed = Math.max(0, t - CRT_GLOW_START);
+    const glowT = Math.min(glowElapsed / (CRT_GLOW_END - CRT_GLOW_START), 1);
+    /* 起始 8% 时间做一次极快的淡入，避免光点凭空冒出；之后按 (1-t)^3 衰减。 */
+    const glowIn = Math.min(1, glowT * 12);
+    const glow = glowT <= 0 ? 0 : Math.pow(1 - glowT, 3.0) * glowIn;
 
     return [1, Math.max(collapse, 0.0008), Math.max(width, 0.0008), glow];
   };
@@ -2144,13 +2187,18 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     draw,
     getScreenRect,
     startCrtOff(atMs?: number) {
-      crtOffStart = atMs ?? performance.now();
+      /* 传 null 表示「待启动」：等下一次真正绘制时才开始计时。
+         断电瞬间到首帧之间要跑 React 重渲染 + wasm 断电 + 重建后处理链，
+         实测约 300ms —— 若此刻就计时，压缩段会被整个跳过。 */
+      crtOffStart = atMs === undefined ? performance.now() : atMs;
+      crtOffFrames = 0;
     },
     isCrtOffPlaying() {
       return crtOffStart !== null;
     },
     cancelCrtOff() {
       crtOffStart = null;
+      crtOffFrames = 0;
     },
     hitTestPanel,
     setPanelVisible(v: boolean) {
