@@ -41,7 +41,10 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
             {/* 产品 logo 与顶栏用的是同一张图（public/brand-mark.png） */}
             <img className="about-logo" src="./brand-mark.png" alt="Ember FC" />
             <div className="about-brand-text">
-              <h2 className="about-title">Ember FC</h2>
+              <h2 className="about-title">
+                Ember FC
+                <span className="about-title-ver">v{version}</span>
+              </h2>
               <span className="about-subtitle">网页版学习机 / FC 模拟器</span>
             </div>
           </div>
@@ -52,8 +55,22 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
 
         <div className="about-body">
           <div className="about-row">
-            <span className="about-label">软件版本</span>
-            <span className="about-value about-ver">v{version}</span>
+            <span className="about-label">作者</span>
+            <span className="about-value">ymb</span>
+          </div>
+
+          <div className="about-row">
+            <span className="about-label">邮箱</span>
+            <span className="about-value">
+              <a className="about-link about-link-inline" href="mailto:ymingbo@qq.com">
+                ymingbo@qq.com
+              </a>
+            </span>
+          </div>
+
+          <div className="about-row">
+            <span className="about-label">QQ</span>
+            <span className="about-value">79771524</span>
           </div>
 
           <div className="about-row">

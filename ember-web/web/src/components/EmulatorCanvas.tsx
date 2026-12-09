@@ -146,6 +146,11 @@ export function EmulatorCanvas({
   const lastFrameRef = useRef<{ data: Uint8Array; w: number; h: number } | null>(null);
   /* 上一帧的通电状态。用来在 render 循环内部捕捉刚断电的那一瞬间。 */
   const wasPoweredRef = useRef(false);
+  /* 待机画面是否已经画过。待机会停止 rAF，靠这个标记避免重复绘制，
+     并在状态变化时把它复位以便重画。 */
+  const idleDrawnRef = useRef(false);
+  /* 重新拉起渲染循环的回调。effect 里挂上，powered 变化时调用。 */
+  const kickRenderRef = useRef<(() => void) | null>(null);
   /* 通电状态用 ref 给渲染循环读，不放进 effect 依赖。
      放到依赖里的话，一关机整个 effect 就被销毁重建 —— dispose() 要拆掉
      并重建整条后处理链，实测顿 290ms，200ms 的关机动画会被整个吃掉。 */
@@ -580,14 +585,6 @@ export function EmulatorCanvas({
      触摸期间同时屏蔽浏览器派发的模拟鼠标事件，否则两套都送会让
      位移翻倍、指针跑得比手指快一倍。
      ------------------------------------------------------------------ */
-  /* 触摸圆圈已删除。
-     圆圈原本是「虚拟指针位置」的视觉补偿 —— 界面自己维护一份坐标，
-     只能靠它显示指针走到了哪。
-
-     现在坐标彻底解耦（触摸只送位移、走核心 move() 路径），
-     指针位置只存在于 ROM 显存里，圆圈再画也只是画一个和 ROM 不同的位置，
-     反而误导。真机上只有一支笔，不需要额外的指示圈。 */
-
   const handleTouchStart = useCallback(
     (e: React.TouchEvent<HTMLCanvasElement>) => {
       if (!mouseEnabled || !onMouseEvent || e.touches.length !== 1) return;
@@ -872,6 +869,8 @@ export function EmulatorCanvas({
           if (sizeChangedRef.current) {
             glRenderer.resize(canvas.width, canvas.height);
             sizeChangedRef.current = false;
+            /* 尺寸变了要重画，否则黑帧还是旧尺寸的那张 */
+            idleDrawnRef.current = false;
           }
           glRenderer.draw(blackFrameRef.current, bw, bh);
         } else if (ctx2d) {
@@ -879,7 +878,12 @@ export function EmulatorCanvas({
           ctx2d.fillRect(0, 0, canvas.width, canvas.height);
         }
         wasPoweredRef.current = poweredRef.current;
-        animationRef.current = requestAnimationFrame(render);
+        /* 待机画面是静止的：这一帧之后如果没有尺寸变化，就没有任何东西会变。
+           原来这里无条件续 rAF，等于空转着重复上传同一张黑帧、重跑整条
+           后处理链（3D 电视外壳 + 4 级降采样 + 锐化 + 拉伸），实测把整页
+           拖到 13fps —— 拖动侧栏音量推子时正是和它抢帧，手感发黏。
+           现在画完就停，等 powered/尺寸/模式变化时由下面的 effect 重新拉起。 */
+        idleDrawnRef.current = true;
         return;
       }
 
@@ -939,10 +943,20 @@ export function EmulatorCanvas({
       onModeInfo?.(mode, mode === 'webgl' ? '3D 电视模型' : 'Canvas2D');
     }, 1000);
 
+    /* 待机静止后循环会停掉。这个函数把它重新拉起来，
+       同时清掉 idle 标记 —— 下次进待机分支必须真的重画一帧。 */
+    kickRenderRef.current = () => {
+      idleDrawnRef.current = false;
+      if (animationRef.current === null) {
+        animationRef.current = requestAnimationFrame(render);
+      }
+    };
+
     animationRef.current = requestAnimationFrame(render);
 
     return () => {
       alive = false;
+      kickRenderRef.current = null;
       window.clearInterval(timer);
       window.removeEventListener('resize', fitSize);
       ro?.disconnect();
@@ -951,6 +965,15 @@ export function EmulatorCanvas({
       glRenderer?.dispose();
     };
   }, [getFramebuffer, width, height, mode, onModeInfo, onModeError, fitSize, mouseEnabled, onMouseEvent, screenToFrame]);
+
+  /* 待机静止后渲染循环会停。开机/关机这类状态变化必须把它重新拉起来，
+     否则画面会停在旧的那个状态上（开机了但屏幕还是灭的）。
+     powered 不在上面那个 effect 的依赖数组里 —— 放进去会让整条后处理链
+     在每次开关机时被 dispose 重建，一次要顿 290ms（CRT 关机动画就是被这个吃掉的）。
+     所以这里只做「叫醒」，不重建任何资源。 */
+  useEffect(() => {
+    kickRenderRef.current?.();
+  }, [powered]);
 
 
   /* ---- 关机提示：未开机时在屏幕正中显示的电源图标与文字 ----

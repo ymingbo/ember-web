@@ -97,7 +97,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.3.1';
+const RELEASE_VERSION: string = '1.3.2';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -105,7 +105,7 @@ const RELEASE_VERSION: string = '1.3.1';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.16.5';
+export const WORK_VERSION: string = '3.16.19';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -270,6 +270,16 @@ export default function App() {
      塞进 state 会让整个界面在每次存档后重渲染一遍。 */
   const savedStateRef = useRef<Uint8Array | null>(null);
   const [hasSavedState, setHasSavedState] = useState(false);
+  /* 作废旧存档。只在**换机型 / 换卡带**时调 —— 存档里记着机型和卡带指纹，
+     换过之后对不上，loadState 必抛 stateCorrupt，界面会死机。
+     复位不清：复位没有换机型/卡带，存档依然有效，读完能回到存的那一刻。
+     ref 和 state 必须一起清：只清 ref 的话「读档」按钮还是可点的，
+     点下去拿到 null 直接 return，看着像按钮坏了；只清 state 更糟，
+     ref 里还留着旧数据，读进去照样崩。 */
+  const clearSavedState = useCallback(() => {
+    savedStateRef.current = null;
+    setHasSavedState(false);
+  }, []);
 
   /* ---- 界面音效 ----
      一次事件委托搞定全站：所有 <button> 按下时自动发声，不用在每个
@@ -308,6 +318,20 @@ export default function App() {
   const smooth = true;
   const [modeInfo, setModeInfo] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
+  /* 提示是「警告」还是「错误」。存档不支持这类只是说明限制，不是故障，配色不同。
+     两者都允许手动关闭，并且 5 秒后自动消失 —— 之前复用同一个 state 又没人清，
+     一条「这台机型还不支持存档」会一直挂在页面上直到刷新。 */
+  const [noticeLevel, setNoticeLevel] = useState<'ok' | 'warn' | 'error'>('error');
+  const noticeTimerRef = useRef<number | null>(null);
+  const showNotice = useCallback((msg: string, level: 'ok' | 'warn' | 'error') => {
+    setRenderError(msg);
+    setNoticeLevel(level);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setRenderError(null);
+      noticeTimerRef.current = null;
+    }, 5000);
+  }, []);
   const [volume, setVolumeState] = useState(0.5);
   /* 截图后的提示文字，几秒后自动消失 */
   const [shotMsg, setShotMsg] = useState('');
@@ -416,8 +440,7 @@ export default function App() {
     };
   }, []);
 
-  /* 虚拟键盘锚点的引用。目前用于栏内 ⌨ 键之外的外部调用
-     （如将来需要从别处唤起/收起系统键盘）。 */
+  /* 虚拟键盘锚点。栏内那个 ⌨ 键之外的唤起/收起都走这里。 */
   const vkbRef = useRef<VirtualKeyboardHandle | null>(null);
 
   /* 把底部栏栈的实测高度写进根节点 --stack-h。
@@ -604,17 +627,20 @@ export default function App() {
              和实际在跑的东西对不上，看着像在跑学习机。 */
           setLoadedFromLocal(true);
           setSelectedMachine(OPTION_LOCAL_ROM);
+          /* 换了卡带，旧存档同样作废 —— 之前这条路径漏了清，
+             换 ROM 后按钮还亮着，一点读档就把上一张卡带的状态灌进来，直接死机。 */
+          clearSavedState();
           powerOn();
           // 开机后若面板盖住画面才收起
           collapseDrawerIfCoveringScreen();
         }
       } catch (e) {
-        setRenderError(`加载「${file.name}」失败：${(e as Error).message}`);
+        showNotice(`加载失败：${(e as Error).message}`, 'error');
       } finally {
         setBootingId(null);
       }
     },
-    [loadRom, powerOn, collapseDrawerIfCoveringScreen],
+    [loadRom, powerOn, collapseDrawerIfCoveringScreen, showNotice, clearSavedState],
   );
 
   /* 点内置机型：取 ROM → 加载 → 自动开机。三步一气呵成，
@@ -632,8 +658,7 @@ export default function App() {
           // 换成内置机型了，下拉框回到「内置机型」语义
           setLoadedFromLocal(false);
           /* 换了机型，旧存档的机型与卡带都对不上，读回去必然抛 stateCorrupt —— 直接作废。 */
-          savedStateRef.current = null;
-          setHasSavedState(false);
+          clearSavedState();
           powerOn();
           /* 开机了就把面板让开 —— 面板盖着画面没法操作机器。
              只在真的盖住画面时才收，没盖住就保持原样（用户可能还在面板里调设置）。 */
@@ -641,12 +666,12 @@ export default function App() {
         }
       } catch (e) {
         // 错误对象不能直接拼字符串，取 message
-        setRenderError(`加载「${item.label}」失败：${(e as Error).message}`);
+        showNotice(`加载失败：${(e as Error).message}`, 'error');
       } finally {
         setBootingId(null);
       }
     },
-    [loadRom, powerOn, collapseDrawerIfCoveringScreen],
+    [loadRom, powerOn, collapseDrawerIfCoveringScreen, showNotice, clearSavedState],
   );
 
   /* 即时存档与读档。
@@ -658,23 +683,25 @@ export default function App() {
       /* 上游到 0.10.7 只有 FC 卡带机型实现了存档，学习机（裕兴、步步高、
          小霸王、邦谷、金字塔、中华学习机、苹果）都还没实现，会抛
          hardware.stateUnsupported。这不是移植缺漏，是上游的功能边界。 */
-      setRenderError('这台机型还不支持存档（目前只有普通 FC 卡带可以存）');
+      showNotice('此机型不支持存档', 'warn');
       return;
     }
     savedStateRef.current = data;
     setHasSavedState(true);
     uiSfx.relay();
-  }, [saveState]);
+    showNotice('已存档', 'ok');
+  }, [saveState, showNotice]);
 
   const handleLoadState = useCallback(() => {
     const data = savedStateRef.current;
     if (!data) return;
     if (!loadState(data)) {
-      setRenderError('读档失败：存档与当前机型或卡带对不上');
+      showNotice('读档失败：卡带不匹配', 'error');
       return;
     }
     uiSfx.relay();
-  }, [loadState]);
+    showNotice('已恢复存档', 'ok');
+  }, [loadState, showNotice]);
 
   /* 下拉框选择：选中内置机型就加载并开机。
      浏览本地 ROM 由下拉框旁边的按钮负责，不占选项；
@@ -729,7 +756,12 @@ export default function App() {
     setModeInfo(info);
   }, []);
 
-  const handleModeError = useCallback((msg: string) => setRenderError(msg), []);
+  /* 渲染器的报错信息来自底层，长度不可控（WebGL 编译失败的日志能上千字）。
+     截断到 60 字，保证提示条不撑开成一大片。 */
+  const handleModeError = useCallback(
+    (msg: string) => showNotice(msg.length > 60 ? `${msg.slice(0, 60)}…` : msg, 'error'),
+    [showNotice],
+  );
 
   const hasAnyPeripheral = useMemo(
     () => state.floppyDriveCount > 0 || state.hasPrinter || state.hasTape || state.hasMouse,
@@ -782,9 +814,20 @@ export default function App() {
           {state.isLearningMachine && (
             <span className="tag-learn" title="学习机">
               <span className="lbl-full">学习机</span>
-              <span className="lbl-icon" aria-hidden="true">
-                ⌨
-              </span>
+              <svg
+                className="lbl-icon topbar-glyph"
+                width="12" height="12" viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <rect
+                  x="1.3" y="3.8" width="13.4" height="8.4" rx="1.4"
+                  fill="none" stroke="currentColor" strokeWidth="1.5"
+                />
+                <path
+                  d="M4 6.3h1M6.7 6.3h1M9.4 6.3h1M12 6.3h.1M4 8.5h1M6.7 8.5h1M9.4 8.5h1M12 8.5h.1M5.4 10.5h5.2"
+                  stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"
+                />
+              </svg>
             </span>
           )}
         </div>
@@ -842,10 +885,31 @@ export default function App() {
               if (!showTouchControls) setDrawerOpen(false);
             }}
           >
-            <span className="lbl-full">{showTouchControls ? '🕹 收起' : '🕹 手柄'}</span>
-            <span className="lbl-icon" aria-hidden="true">
-              🕹
+            <span className="lbl-full">
+              <svg className="lbl-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M4.6 3.4h6.8c1.5 0 2.1 1 2.3 2.4l.7 4.2c.2 1.4-.5 2.2-1.5 2.2-.8 0-1.2-.4-1.7-1.1l-.7-1c-.3-.4-.6-.5-1-.5H6.5c-.4 0-.7.1-1 .5l-.7 1c-.5.7-.9 1.1-1.7 1.1-1 0-1.7-.8-1.5-2.2l.7-4.2C2.5 4.4 3.1 3.4 4.6 3.4Z"
+                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"
+                />
+                <path d="M5.5 6.2h1.5M9 6.2h1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                <circle cx="6" cy="8.5" r="0.8" fill="currentColor" />
+                <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
+              </svg>
+              {showTouchControls ? '收起' : '手柄'}
             </span>
+              <svg
+                className="lbl-icon topbar-glyph"
+                width="14" height="14" viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.6 3.4h6.8c1.5 0 2.1 1 2.3 2.4l.7 4.2c.2 1.4-.5 2.2-1.5 2.2-.8 0-1.2-.4-1.7-1.1l-.7-1c-.3-.4-.6-.5-1-.5H6.5c-.4 0-.7.1-1 .5l-.7 1c-.5.7-.9 1.1-1.7 1.1-1 0-1.7-.8-1.5-2.2l.7-4.2C2.5 4.4 3.1 3.4 4.6 3.4Z"
+                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"
+                />
+                <path d="M5.5 6.2h1.5M9 6.2h1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                <circle cx="6" cy="8.5" r="0.8" fill="currentColor" />
+                <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
+              </svg>
           </button>
           {/* 虚拟键盘开关：只在学习机机型出现（FC 卡带没有键盘）。 */}
           {state.isLearningMachine && kbCapable && (
@@ -868,11 +932,32 @@ export default function App() {
               }}
             >
               <span className="lbl-full">
-                {showVirtualKeyboard ? '⌨ 收起' : '⌨ 键盘'}
+                <svg className="lbl-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect
+                    x="1.3" y="3.8" width="13.4" height="8.4" rx="1.4"
+                    fill="none" stroke="currentColor" strokeWidth="1.5"
+                  />
+                  <path
+                    d="M4 6.3h1M6.7 6.3h1M9.4 6.3h1M12 6.3h.1M4 8.5h1M6.7 8.5h1M9.4 8.5h1M12 8.5h.1M5.4 10.5h5.2"
+                    stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"
+                  />
+                </svg>
+                {showVirtualKeyboard ? '收起' : '键盘'}
               </span>
-              <span className="lbl-icon" aria-hidden="true">
-                ⌨
-              </span>
+              <svg
+                className="lbl-icon topbar-glyph"
+                width="14" height="14" viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <rect
+                  x="1.3" y="3.8" width="13.4" height="8.4" rx="1.4"
+                  fill="none" stroke="currentColor" strokeWidth="1.4"
+                />
+                <path
+                  d="M4 6.3h1M6.7 6.3h1M9.4 6.3h1M12 6.3h.1M4 8.5h1M6.7 8.5h1M9.4 8.5h1M12 8.5h.1M5.4 10.5h5.2"
+                  stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"
+                />
+              </svg>
             </button>
           )}
           <button
@@ -886,14 +971,23 @@ export default function App() {
         </div>
       </header>
 
+      {/* 提示条悬浮在画面上方，不占布局位 —— 出现/消失都不会把下面的画面和面板顶来顶去 */}
       {state.error && (
-        <div className="banner banner-error">
-          <strong>错误</strong> {state.error}
+        <div className="toast toast-error" role="alert">
+          <span>{state.error}</span>
         </div>
       )}
       {renderError && (
-        <div className="banner banner-warn">
-          <strong>渲染</strong> {renderError}
+        <div className={`toast toast-${noticeLevel}`} role="alert">
+          <span>{renderError}</span>
+          <button
+            type="button"
+            className="toast-close"
+            aria-label="关闭提示"
+            onClick={() => setRenderError(null)}
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -989,6 +1083,8 @@ export default function App() {
                 onClick={() => {
                   uiSfx.relay();
                   reset();
+                  /* 存档不清 —— 复位没有换机型/卡带，存档依然对得上，
+                     用户复位后想读回之前存的进度是合理用法。 */
                   collapseDrawerIfCoveringScreen();
                 }}
                 disabled={!running}

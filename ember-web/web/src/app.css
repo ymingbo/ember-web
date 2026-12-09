@@ -30,28 +30,22 @@
   --accent-hover: #388bfd;
   --accent-soft: #79c0ff;
   --success: #238636;
-  --success-bright: #3fdc72;
   --success-text: #7ee787;
   --warning: #d29922;
   --warning-deep: #9e6a03;
   --danger: #f85149;
   --danger-text: #ff7b72;
   --white: #fff;
-  --black: #000;
   --power-off-icon: #4a5568;
   --power-off-sub: #586069;
   --tag-learn-bg: #3d2b00;
-  --floppy-led-off: #253d2c;
   --bg-surface-a72: rgba(22, 27, 34, 0.72);
   --bg-surface-a78: rgba(22, 27, 34, 0.78);
   --bg-surface-a55: rgba(22, 27, 34, 0.55);
   --text-muted-a28: rgba(139, 148, 158, 0.28);
   --accent-hover-a12: rgba(56, 139, 253, 0.12);
   --border-a80: rgba(48, 54, 61, 0.8);
-  --success-bright-a85: rgba(63, 220, 114, 0.85);
   --danger-a22: rgba(248, 81, 73, 0.133333);
-  --accent-strong-a33: rgba(31, 111, 235, 0.2);
-  --warning-deep-a33: rgba(158, 106, 3, 0.2);
   --warning-deep-a22: rgba(158, 106, 3, 0.133333);
   --success-a33: rgba(35, 134, 54, 0.2);
   --bg-surface-acc: rgba(22, 27, 34, 0.8);
@@ -145,6 +139,8 @@ body {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  /* 提示条用 absolute 悬浮，定位基准必须是这一层 */
+  position: relative;
   /* 整页铺点阵：三条栏都做成悬浮卡片浮在这层之上，
      栏与栏之间的缝里能透出点阵，浮起来的关系才成立。 */
   background-color: #22262b;
@@ -384,8 +380,8 @@ body {
   color: var(--etch);
 }
 
-/* 顶栏用的紧凑版数码管：数码管默认 13×23 太大，顶栏一行挤不下。
-   （保留备用 —— 顶栏实际用的是原尺寸版本，见 App.tsx 的 fps 标记。） */
+/* 顶栏用的紧凑版数码管：默认尺寸一行挤不下，收紧内边距和间隙。
+   App.tsx 的帧率读数和面板读数都用这一档。 */
 .seg.seg-sm {
   padding: 2px 4px;
   gap: 2px;
@@ -402,30 +398,87 @@ body {
 
 /* ------------------------------------------------------------------ 横幅 */
 
-.banner {
-  flex: 0 0 auto;
-  margin: 8px 14px 0;
-  padding: 7px 12px;
+/* ------------------------------------------------------------------ 提示条
+
+悬浮在最上层，不参与布局流 —— 用 absolute 而不是固定高度条，
+出现和消失都不会让下面的画面/面板位移。parent 需要 position: relative。 */
+
+.toast {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  /* 宽度尽量宽，让短文案一行就放得下；两侧留 12px 不贴边 */
+  max-width: calc(100% - 24px);
+  padding: 8px 10px 8px 12px;
   border-radius: 6px;
   font-size: 12px;
-  line-height: 1.5;
-  word-break: break-all;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 45%);
+  pointer-events: auto;
 }
 
-.banner strong {
-  margin-right: 6px;
+/* 最多两行：第一行尽量放完，真放不下才折到第二行，再多就省略号。
+   不用 word-break:break-word —— 那会把中英文混排的词从中间劈开，
+   反而更容易多出一行。 */
+.toast > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
 }
 
-.banner-error {
+/* 关闭按钮：只占一个字符宽，颜色跟随横景色，鼠标悬停才明显 */
+.toast-close {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 0.15s;
+}
+
+.toast-close:hover {
+  opacity: 1;
+}
+
+.toast-error {
   background: var(--danger-a22);
   border: 1px solid var(--danger);
   color: var(--danger-text);
 }
 
-.banner-warn {
+.toast-warn {
   background: var(--warning-deep-a22);
   border: 1px solid var(--warning-deep);
   color: var(--warning);
+}
+
+.toast-ok {
+  background: var(--success-a33);
+  border: 1px solid var(--success);
+  color: var(--success-text);
+}
+
+/* 窄屏：把提示条铺满可用宽度，尽量让文案一行放完 */
+@media (max-width: 560px) {
+  .toast {
+    top: 8px;
+    max-width: calc(100% - 16px);
+    padding: 7px 9px 7px 11px;
+    font-size: 12px;
+  }
 }
 
 /* ------------------------------------------------------------------ 主区 */
@@ -581,6 +634,23 @@ body {
   display: none;
 }
 
+/* 宽屏（带文字）时按钮里的图标：和文字同一行，垂直居中，
+   右边留 4px 跟文字拉开。尺寸固定 13×13，跟字号无关。 */
+.lbl-glyph {
+  vertical-align: -2px;
+  margin-right: 4px;
+  flex: 0 0 auto;
+}
+
+/* 顶栏矢量图标：尺寸写死 14×14（学习机标签 12×12），
+   不跟着字号走 —— emoji 的字形大小由系统字体决定，
+   🕹 实测只有 7.8px 宽、⌨ 却有 18.8px 宽，并排一大一小。
+   换成自绘 SVG 后两边完全一致。 */
+.topbar-glyph {
+  vertical-align: middle;
+  flex: 0 0 auto;
+}
+
 /* 状态圆点：颜色继承 .status，靠 background 显示，
    不同状态下自动变色，不用再写一套主题色 */
 .status-dot {
@@ -598,6 +668,11 @@ body {
 
   .lbl-icon {
     display: inline;
+  }
+
+  /* SVG 图标在窄屏下要让按钮的 flex 居中生效 */
+  .lbl-icon.topbar-glyph {
+    display: block;
   }
 
   /* 圆点需要 block 才有尺寸 */
@@ -674,14 +749,16 @@ body {
   }
 
   /* 手柄 / 键盘按钮在手机上只剩图标：文字藏在 .lbl-full 里。
-     定成**等宽**，否则 ⌨ 字形比 🕹 宽，两个并排按钮一大一小很难看。 */
+     等宽 + flex 居中，两个按钮的键帽和图标都完全对齐。 */
   .topbar-pad,
   .topbar-kb {
     box-sizing: border-box;
     width: 32px;
     padding: 0;
     font-size: 13px;
-    text-align: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   /* 手机上状态只留灯珠，文字省掉（原来省的是填充色徽标，现在徽标已改成灯+字） */
@@ -953,7 +1030,7 @@ body {
    --------------------------------------------------------------------------
    照搬 EMBER-FC 复古改造版模板的控件形态：
      · 推子 = 凹槽 + 刻度 + 金属滑块，滑块位置由 --p(0~1) 驱动
-     · 拨杆 = 两步式（steps(2,end)），开态滑块转琥珀色，右侧带「开/关」状态字
+     · 拨杆 = 平滑滑动（0.22s 阻尼缓动），开态滑块转琥珀色，右侧带「开/关」状态字
      · 数码管 = 纯 SVG 七段，亮段琥珀色带辉光，灭段深棕
    数值取自模板，避免两套材质打架。
    ========================================================================== */
@@ -987,7 +1064,19 @@ body {
   border-radius: 1px;
   background: linear-gradient(180deg, #545b61, #2e343a);
   box-shadow: inset 0 1px 0 #6b7278, 0 1px 2px rgba(0, 0, 0, 0.8);
-  transition: transform 0.13s steps(2, end), background 0.13s steps(2, end);
+  /* 平滑滑过去，不再是两步跳变。
+     原来用 steps(2, end) 想在 0.13s 里模拟真机拨杆「咔一下到位」，
+     但这台机器的开关是带阻尼的滑动件，两步跳看着像卡了两下 ——
+     用户反馈「不丝滑」就是它。
+     缓动选 cubic-bezier(.32,.72,0,1)：起步快、尾巴带一点柔和的收束，
+     像拨杆被手指推到位后轻轻停住，不是生硬地「啪」停在终点。
+     background 跟着一起过渡（灰 → 琥珀），只改颜色不改尺寸，
+     不会触发重排。 */
+  transition:
+    transform 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    background 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
 }
 
 .lever[aria-checked='true'] .nub {
@@ -1520,76 +1609,6 @@ input[type='range'] {
   border-radius: 5px;
 }
 
-.periph-drive-no {
-  color: var(--text-dim);
-  flex: 0 0 auto;
-}
-
-/* 软驱读写指示灯：真机驱动器面板上那盏长方形的绿灯，读盘时点亮。
-   用长方形而不是圆点，贴真机面板的样子；熄灭时只留暗底，不抢视觉。 */
-.floppy-led {
-  display: inline-block;
-  flex: 0 0 auto;
-  width: 11px;
-  height: 6px;
-  border-radius: 1px;
-  background: var(--floppy-led-off);
-  box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.6);
-  transition: background 60ms linear, box-shadow 60ms linear;
-}
-
-.floppy-led.led-on {
-  background: var(--success-bright);
-  box-shadow: 0 0 6px 1px var(--success-bright-a85);
-}
-
-.periph-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--success-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.periph-modified {
-  color: var(--warning);
-  margin-left: 4px;
-}
-
-.periph-empty {
-  flex: 1 1 auto;
-  color: var(--border-strong);
-}
-
-/* 写保护勾选框：跟真机磁盘角上的滑块对应，勾上后学习机写不进去。 */
-.periph-wp {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: 0 0 auto;
-  font-size: 10px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-}
-
-.periph-wp:hover {
-  color: var(--text-primary);
-}
-
-/* 勾上时整行文字变警示色，一眼看出这张盘是只读的。 */
-.periph-wp:has(input:checked) {
-  color: var(--warning);
-}
-
-.periph-wp input {
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--warning);
-}
-
 .periph-head {
   display: flex;
   align-items: center;
@@ -2066,6 +2085,19 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   font-size: 14px;
   font-weight: 600;
   color: var(--text-bright);
+  /* 标题和版本号排一行，版本号贴着标题往后站 */
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+/* 标题后面的版本号徽标：等宽字体，比标题小一号，用强调色区分 */
+.about-title-ver {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  letter-spacing: 0.02em;
 }
 
 .about-close {
@@ -2107,13 +2139,6 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   font-size: 13px;
   color: var(--text-bright);
   word-break: break-all;
-}
-
-/* 版本号用等宽字体，数字更好认 */
-.about-ver {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 600;
-  color: var(--accent);
 }
 
 .about-link {
@@ -2491,12 +2516,6 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     line-height: 1;
   }
 
-  /* 底栏高度给抽屉定位用：收起时把手停在底栏之上，不和它重叠。
-     底栏 padding 6px + 10px 字号的行高，实测 29px。 */
-  .app {
-    --bottombar-h: 29px;
-  }
-
   .hint-mouse {
     display: none;
   }
@@ -2510,11 +2529,6 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 
   .bottombar {
     display: none;
-  }
-
-  /* 横屏没有底栏，抽屉贴到屏幕最底边，不用再让位 */
-  .app {
-    --bottombar-h: 0px;
   }
 
   .screen-area {

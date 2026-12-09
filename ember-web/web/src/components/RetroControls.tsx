@@ -9,7 +9,7 @@
  * 与模板不同的是数据来源：模板的读数是假数据（随机帧率、写死磁盘扇区），
  * 这里全部接真实状态。
  */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useRef } from 'react';
 
 /* ---------- 七段数码管 ---------- */
 
@@ -201,13 +201,9 @@ interface LeverProps {
 }
 
 /**
- * 拨杆开关。滑块用 steps(2,end) 做两步位移（不是弹性滑动），
- * 模拟真机拨杆「咔」一下到位的手感。
+ * 拨杆开关。滑块在轨道上平滑滑过去（阻尼缓动），开态转琥珀色。
  */
 export function Lever({ checked, onChange, label, stateText, className }: LeverProps) {
-  const [fire] = useState(0); // 保留 state 以便未来加动画，当前行为由 aria-checked 驱动
-  void fire;
-
   const toggle = useCallback(() => {
     onChange(!checked);
   }, [checked, onChange]);
