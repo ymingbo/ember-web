@@ -29,8 +29,13 @@
 #include "platform/audio/miniaudio-output.hpp"
 #include "platform/audio/null-audio-output.hpp"
 #include "requests/output/output-requests.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::bootstrap {
+
+using ::ember::i18n::trNoop;
+
+using ::ember::i18n::tr;
 
 std::shared_ptr<platform::AudioOutput> openAudioOutputOrFallback(const AudioOpener& opener, unsigned sampleRate, platform::ErrorLog& errors) {
   std::string failure;
@@ -41,31 +46,31 @@ std::shared_ptr<platform::AudioOutput> openAudioOutputOrFallback(const AudioOpen
     failure = error.what();
   }
   if (device != nullptr) return device;
-  errors.write({"output", "output.deviceUnavailable", "无法打开系统声音设备，已降级为无声输出", {{"reason", failure}}});
+  errors.write({"output", "output.deviceUnavailable", tr("无法打开系统声音设备，已降级为无声输出"), {{"reason", failure}}});
   return std::make_shared<platform::NullAudioOutput>(sampleRate);
 }
 
 void registerSoundSettings(contracts::preferences::PreferenceService& service) {
   namespace setting = contracts::output;
   namespace api = contracts::preferences;
-  service.addGroup({std::string(setting::SETTING_GROUP), "声音"});
+  service.addGroup({std::string(setting::SETTING_GROUP), trNoop("声音")});
   service.addSetting({.id = std::string(setting::SETTING_BUFFER),
                       .group = std::string(setting::SETTING_GROUP),
-                      .label = "缓冲大小",
-                      .description = "缓冲越小延迟越低，电脑负载高时容易爆音。",
+                      .label = trNoop("缓冲大小"),
+                      .description = trNoop("缓冲越小延迟越低，电脑负载高时容易爆音。"),
                       .kind = api::SettingKind::Choice,
-                      .options = {{"low", "低延迟"}, {"standard", "标准"}, {"stable", "稳定"}},
+                      .options = {{"low", trNoop("低延迟")}, {"standard", trNoop("标准")}, {"stable", trNoop("稳定")}},
                       .defaultValue = std::string("standard")});
   service.addSetting({.id = std::string(setting::SETTING_START_MUTED),
                       .group = std::string(setting::SETTING_GROUP),
-                      .label = "启动时静音",
-                      .description = "音量在底部面板的“运行”页签里调整。",
+                      .label = trNoop("启动时静音"),
+                      .description = trNoop("音量在底部面板的“运行”页签里调整。"),
                       .kind = api::SettingKind::Switch,
                       .defaultValue = false});
   service.addSetting({.id = std::string(setting::SETTING_VOLUME),
                       .group = std::string(setting::SETTING_GROUP),
-                      .label = "音量",
-                      .description = "底部面板的音量滑块调整后保存，重启后保持。",
+                      .label = trNoop("音量"),
+                      .description = trNoop("底部面板的音量滑块调整后保存，重启后保持。"),
                       .kind = api::SettingKind::Integer,
                       .minimum = 0,
                       .maximum = 100,

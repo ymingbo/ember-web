@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <deque>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** DAC 采样流的重新定时器。 */
@@ -41,6 +43,39 @@ class DacRetimer {
    * @param cycle 当前周期（单调不减）。
    */
   bool poll(std::int64_t cycle, std::uint8_t& level);
+
+  /** 存档：采样流的估计与缓冲；时间门限由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("DRT6"));
+    out.boolean(seen_);
+    out.i64(lastPush_);
+    out.f64(interval_);
+    out.u32(stable_);
+    out.u32(writes_);
+    out.boolean(buffered_);
+    out.boolean(playing_);
+    out.f64(nextPlay_);
+    out.u32(static_cast<std::uint32_t>(queue_.size()));
+    for (const std::uint8_t value : queue_) out.u8(value);
+    out.boolean(hasDirect_);
+    out.u8(directLevel_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("DRT6"));
+    seen_ = in.boolean();
+    lastPush_ = in.i64();
+    interval_ = in.f64();
+    stable_ = in.u32();
+    writes_ = in.u32();
+    buffered_ = in.boolean();
+    playing_ = in.boolean();
+    nextPlay_ = in.f64();
+    queue_.clear();
+    for (std::uint32_t count = in.count(CAPACITY); count > 0; --count) queue_.push_back(in.u8());
+    hasDirect_ = in.boolean();
+    directLevel_ = in.u8();
+  }
 
  private:
   /** 攒够这么多采样才开始输出，也是缓冲的目标水位。 */

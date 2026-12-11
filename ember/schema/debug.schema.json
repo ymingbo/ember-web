@@ -15,16 +15,15 @@
   },
   "requests": {
     "hello": {
-      "description": "握手：每条连接上第一个请求必须是它，令牌不对时连接被关闭（关闭码 4001）。成功后才能调用其他请求。",
+      "description": "握手：每条连接上第一个请求必须是它，没有先握手就发其他请求时连接被关闭（关闭码 4001）。成功后才能调用其他请求。",
       "debugOnly": true,
       "params": {
         "type": "object",
         "properties": {
           "client": { "type": "string", "minLength": 1, "maxLength": 64, "description": "客户端名称，如 copilot、ember-debug-cli" },
-          "token": { "type": "string", "minLength": 1, "maxLength": 128, "description": "调试服务的令牌" },
           "protocol": { "type": "integer", "minimum": 1, "maximum": 1, "description": "客户端使用的协议版本，目前只有 1；省略时按 1" }
         },
-        "required": ["client", "token"]
+        "required": ["client"]
       },
       "result": {
         "type": "object",
@@ -36,7 +35,7 @@
         },
         "required": ["protocol", "coreVersion", "appVersion", "session"]
       },
-      "errors": ["debug.unauthorized", "debug.unsupportedProtocol"]
+      "errors": ["debug.unsupportedProtocol"]
     },
     "subscribe": {
       "description": "订阅事件。事件名写成“模块.事件”，也可以写“模块.*”订阅一个模块的全部事件，或“*”订阅全部；已经订阅的重复订阅没有效果。高频事件默认不推送，要订阅才有。",
@@ -91,6 +90,21 @@
         "required": ["enabled", "listening", "port", "connections"]
       },
       "errors": []
+    }
+  },
+  "mainRequests": {
+    "saveSkillPackage": {
+      "description": "弹出系统的“另存为”窗口，把随程序带的 Skill 包（ember-emulator.zip，根目录直接是 SKILL.md 与 references/，给聊天工具导入）原样写到用户选定的文件；用户取消选择时 canceled 为 true，不是错误。路径只来自用户在系统窗口里的选择，界面不能指定。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "canceled": { "type": "boolean", "description": "用户取消了选择（不是错误）" },
+          "path": { "type": "string", "description": "Skill 包写到的文件路径；取消时没有这一项" }
+        },
+        "required": ["canceled"]
+      },
+      "errors": ["debug.skillPackageUnavailable", "debug.skillPackageWriteFailed"]
     }
   },
   "events": {

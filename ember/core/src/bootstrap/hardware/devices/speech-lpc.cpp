@@ -78,6 +78,16 @@ class SpeechDevice final : public hw::CartridgeDevice {
 
   void mixAudio(std::vector<float>& samples) override { unit_.mixInto(samples); }
 
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DSPL"));
+    unit_.saveState(out);
+  }
+
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DSPL"));
+    unit_.loadState(in);
+  }
+
  private:
   /** 语音芯片与混音器。 */
   SpeechUnit unit_;

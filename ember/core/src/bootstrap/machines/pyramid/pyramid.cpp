@@ -16,7 +16,9 @@
 #include <variant>
 
 #include "bootstrap/hardware/peripheral-timing.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -60,11 +62,11 @@ PyramidMachine::PyramidMachine(PyramidBoard::Model model, std::vector<std::uint8
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
-      apu_(cpuBus_, scheduler_, irq_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, MASTER_CLOCK_HZ / static_cast<double>(CPU_TICKS_PER_CYCLE)),
+      apu_(cpuBus_, scheduler_, irq_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, MASTER_CLOCK_HZ / static_cast<double>(CPU_TICKS_PER_CYCLE), false),
       /* 精灵取色是否后移由主板决定；回调只在渲染时调用，那时主板已经建好。 */
       ppu_(scheduler_, ppuBus_, nmi_, hw::ClockDomain{PPU_TICKS_PER_DOT}, PPU_PHASE_TICKS,
            [this] {
-             logic::hardware::Ppu2c02::Options options{logic::hardware::Ppu2c02::SCANLINES_PER_FRAME, true};
+             logic::hardware::Ppu2c02::Options options{SCANLINES_PER_FRAME, false, VBLANK_LINE};
              options.spritePaletteShifted = [this] { return board_.textMode(); };
              return options;
            }()),
@@ -87,6 +89,7 @@ PyramidMachine::PyramidMachine(PyramidBoard::Model model, std::vector<std::uint8
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
+  debug_.setAudioDebug(&apu_);
   inputPort_.setLayers({&keyboardLines_, &printerReadyLine_});
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, board_.cpuSide());
@@ -189,6 +192,87 @@ void PyramidMachine::setButtons(unsigned port, std::uint8_t buttons) {
 void PyramidMachine::input(const hw::InputEvent& event) {
   /* 键位表里没有的键与鼠标事件丢弃。 */
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) keyboard_.setKey(key->code, key->down);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view PYRAMID_STATE_MACHINE = "pyramid";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的型号、
+ * 时钟与盘片身份，再是信号线、总线、各片与部件，最后是 CPU；
+ * 盘片与磁带的内容不在存档里，存的是它们的身份（盘片的大小与来源、
+ * 磁带的文件与位置），读档时不是同一份就从原来的文件放回去；
+ * 打印机进行中的页也不存。
+ */
+std::vector<std::uint8_t> PyramidMachine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("PYRM"));
+  out.text(std::string(PYRAMID_STATE_MACHINE));
+  out.u8(static_cast<std::uint8_t>(board_.model()));
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  if (hasFloppy_) saveFloppyIdentity(out, *floppy_);
+  saveTapeIdentity(out, *tapeDeck_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  ppuBus_.saveState(out);
+  ram_.saveState(out);
+  apu_.saveState(out);
+  ppu_.saveState(out);
+  dma_.saveState(out);
+  for (const logic::hardware::Joypad& joypad : joypads_) joypad.saveState(out);
+  keyboard_.saveState(out);
+  if (hasFloppy_) disk2_.saveState(out);
+  board_.saveState(out);
+  cpu_.saveState(out);
+  return out.take();
+}
+
+void PyramidMachine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("PYRM"));
+  if (in.text() != PYRAMID_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是金字塔学习机的存档");
+  if (in.u8() != static_cast<std::uint8_t>(board_.model())) throw hw::StateReader::corrupt("主板型号（pec9588 还是 pec586）与存档不同");
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 盘片身份的检查在改动任何状态之前。 */
+  if (hasFloppy_) checkFloppyIdentity(in, *floppy_, "软驱");
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  if (printer_ != nullptr) printer_->reset();
+  /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
+  tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
+  scheduler_.restoreClock(now, nextEventId);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  ppuBus_.loadState(in);
+  ram_.loadState(in);
+  apu_.loadState(in);
+  ppu_.loadState(in);
+  dma_.loadState(in);
+  for (logic::hardware::Joypad& joypad : joypads_) joypad.loadState(in);
+  keyboard_.loadState(in);
+  if (hasFloppy_) disk2_.loadState(in);
+  board_.loadState(in);
+  cpu_.loadState(in);
+  in.finish();
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 /* ---------------------------------------------------------------- 调试接口 */

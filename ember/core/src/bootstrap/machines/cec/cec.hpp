@@ -7,7 +7,7 @@
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
  * 备注：时钟：主时钟 14,318,180 Hz，CPU 14 分频（约 1.0227 MHz），每行 65 个 CPU 周期、
- *       每帧 262 行（约 60 Hz）；
+ *       每帧 262 行（约 60 Hz）；机内扫描和苹果 II 一样，直接输出 NTSC；
  *       CPU 总线：整个 $0000-$FFFF 由主板译码（存储、ROM、软开关与 I/O，见 cec-board.hpp）；
  *       没有 PPU、APU、中断源与卡带：整机机型没有卡带，Machine 契约要求的卡槽是一个空的、
  *       不挂载的卡槽；槽 1 的打印机接口卡接 ESC/P 打印机（没有打印机输出时不接）；
@@ -99,6 +99,8 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return video_.frame(); }
   [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / static_cast<double>(MASTER_TICKS_PER_LINE * logic::hardware::VideoApple2::SCANLINES_PER_FRAME); }
+  /** 电视输出的制式（显示用的标签）；机内的扫描仍是 262 行。 */
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return contracts::hardware::Region::Ntsc; }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -117,6 +119,10 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : index == 1 ? floppyB_.get() : nullptr; }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override { keyboard_.releaseAll(); }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] CecBoard& board() { return board_; }
@@ -158,6 +164,7 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
   /** 低分辨率图形的 16 种颜色（没有 64 色调色板）。 */
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override;
 
   logic::hardware::MasterScheduler scheduler_;

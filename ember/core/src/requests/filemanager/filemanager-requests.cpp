@@ -48,6 +48,12 @@ void addFileManagerRequests(platform::RequestRouter& router, std::shared_ptr<con
   router.add("filemanager", contract::FILEMANAGER_IMPORT_FILES_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->importFiles(contract::parseFilemanagerImportFilesParams(params, "params")));
   });
+  router.add("filemanager", contract::FILEMANAGER_EXPORT_TO_OUTPUT_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->exportToOutput(contract::parseFilemanagerExportToOutputParams(params, "params")));
+  });
+  router.add("filemanager", contract::FILEMANAGER_IMPORT_FROM_OUTPUT_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->importFromOutput(contract::parseFilemanagerImportFromOutputParams(params, "params")));
+  });
   router.add("filemanager", contract::FILEMANAGER_CREATE_IMAGE_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->createImage(contract::parseFilemanagerCreateImageParams(params, "params")));
   });

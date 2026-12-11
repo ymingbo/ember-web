@@ -14,11 +14,14 @@
 
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/mapper-chips/nametable-band/nametable-band.hpp"
 
 namespace {
 
 using ember::contracts::hardware::BankSpace;
+using ember::contracts::hardware::StateReader;
+using ember::contracts::hardware::StateWriter;
 using ember::logic::hardware::mapper_chips::NametableBand;
 
 TEST(NametableBand, PageIsOneWhileBandingIsOff) {
@@ -63,6 +66,34 @@ TEST(NametableBand, SwitchingBandingOffGivesPageOneAgain) {
   chip.onVideoAddress(0x2200);
   chip.writeRegister(0, 0);
   EXPECT_EQ(chip.bank(BankSpace::Character, 0), 1U);
+}
+
+TEST(NametableBand, SavedBandingTheBandAndThePendingChangeComeBack) {
+  NametableBand saver;
+  saver.reset();
+  saver.writeRegister(0, 1);
+  saver.onVideoAddress(0x2300);
+  StateWriter out;
+  saver.saveState(out);
+
+  NametableBand loader;
+  loader.reset();
+  StateReader in(out.data());
+  loader.loadState(in);
+  EXPECT_NO_THROW(in.finish());
+  EXPECT_EQ(loader.bank(BankSpace::Character, 0), 7U);
+  EXPECT_TRUE(loader.takeBankChange()) << "带号变化还没有被取走时，读档后仍然要报告";
+}
+
+TEST(NametableBand, ABandNumberOutOfRangeIsRefused) {
+  StateWriter out;
+  out.section(ember::contracts::hardware::stateTag("NTBD"));
+  out.boolean(true);
+  out.u8(4);
+  out.boolean(false);
+  NametableBand chip;
+  StateReader in(out.data());
+  EXPECT_THROW(chip.loadState(in), ember::shared::CoreError);
 }
 
 }  /* namespace */

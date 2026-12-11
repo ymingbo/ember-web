@@ -17,7 +17,13 @@
 #include <cstdio>
 #include <string>
 
+#include "shared/i18n/i18n.hpp"
+
+
+
 namespace ember::logic::filemanager::dos_catalog {
+
+using ::ember::i18n::tr;
 
 /** 卷目录表所在的磁道。 */
 inline constexpr unsigned VTOC_TRACK = 17;
@@ -43,14 +49,14 @@ inline constexpr std::size_t MAX_CHAIN = 1000;
 /** 文件类型的显示名称。 */
 [[nodiscard]] inline std::string typeName(std::uint8_t type) {
   switch (type & 0x7FU) {
-    case 0x00: return "文本";
-    case 0x01: return "整数 BASIC";
+    case 0x00: return tr("文本");
+    case 0x01: return tr("整数 BASIC");
     case 0x02: return "Applesoft";
-    case 0x04: return "二进制";
-    case 0x08: return "S 型";
-    case 0x10: return "可重定位";
-    case 0x20: return "A 型";
-    case 0x40: return "B 型";
+    case 0x04: return tr("二进制");
+    case 0x08: return tr("S 型");
+    case 0x10: return tr("可重定位");
+    case 0x20: return tr("A 型");
+    case 0x40: return tr("B 型");
     default: {
       char text[8];
       std::snprintf(text, sizeof(text), "$%02X", type & 0x7FU);

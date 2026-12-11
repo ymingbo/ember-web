@@ -72,6 +72,11 @@ class PrinterParallelDevice final : public hw::CartridgeDevice {
     unknownRegister(TYPE, name);
   }
 
+  /* 寄存器入口没有自己的状态，并口与打印机在主机里，进行中的页不存。 */
+  void saveState(hw::StateWriter& out) const override { out.section(hw::stateTag("DPRP")); }
+
+  void loadState(hw::StateReader& in) override { in.section(hw::stateTag("DPRP")); }
+
  private:
   hw::ParallelPort& port_;
 };

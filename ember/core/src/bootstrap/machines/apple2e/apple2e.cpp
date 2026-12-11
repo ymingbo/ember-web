@@ -20,7 +20,9 @@
 #include "bootstrap/machines/apple2e/apple2e-charset.hpp"
 #include "bootstrap/machines/apple2e/apple2e-prom.hpp"
 #include "bootstrap/hardware/peripheral-timing.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -171,6 +173,83 @@ void Apple2eMachine::runFrame() {
 void Apple2eMachine::takeAudio(std::vector<float>& samples) {
   speaker_.take(samples, scheduler_.now());
   tapeDeck_->mixAudio(samples);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view APPLE2E_STATE_MACHINE = "apple2e";
+
+}  /* namespace */
+
+/** 顺序与约定同 Apple2Machine::saveState。 */
+std::vector<std::uint8_t> Apple2eMachine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("A2EM"));
+  out.text(std::string(APPLE2E_STATE_MACHINE));
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  out.boolean(z80Card_.has_value());
+  out.boolean(ramCard_.has_value());
+  saveFloppyIdentity(out, *floppy_);
+  saveFloppyIdentity(out, *floppyB_);
+  saveTapeIdentity(out, *tapeDeck_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  slot_.saveState(out);
+  keyboard_.saveState(out);
+  speaker_.saveState(out);
+  disk_.saveState(out);
+  board_.saveState(out);
+  video_.saveState(out);
+  cpu_.saveState(out);
+  if (z80Card_) z80Card_->saveState(out);
+  if (ramCard_) ramCard_->saveState(out);
+  return out.take();
+}
+
+void Apple2eMachine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("A2EM"));
+  if (in.text() != APPLE2E_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是苹果 IIe 的存档");
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 插的卡必须与存档时一致；这些检查也在改动任何状态之前。 */
+  const bool withZ80Card = in.boolean();
+  const bool withRamCard = in.boolean();
+  if (withZ80Card != z80Card_.has_value() || withRamCard != ramCard_.has_value()) throw hw::StateReader::corrupt("Z80 卡或汉卡的插法与存档不同");
+  checkFloppyIdentity(in, *floppy_, "软驱 A");
+  checkFloppyIdentity(in, *floppyB_, "软驱 B");
+  parallel_.reset();
+  board_.resetPrinter();
+  tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
+  scheduler_.restoreClock(now, nextEventId);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  slot_.loadState(in);
+  keyboard_.loadState(in);
+  speaker_.loadState(in);
+  disk_.loadState(in);
+  board_.loadState(in);
+  video_.loadState(in);
+  cpu_.loadState(in);
+  if (z80Card_) z80Card_->loadState(in);
+  if (ramCard_) ramCard_->loadState(in);
+  in.finish();
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 void Apple2eMachine::setButtons(unsigned port, std::uint8_t buttons) {

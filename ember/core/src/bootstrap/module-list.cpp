@@ -12,6 +12,7 @@
 #include "bootstrap/module-list.hpp"
 
 #include "bootstrap/modules/cartridges.hpp"
+#include "bootstrap/modules/cheats.hpp"
 #include "bootstrap/modules/debug.hpp"
 #include "bootstrap/modules/devices.hpp"
 #include "bootstrap/modules/filemanager.hpp"
@@ -23,6 +24,7 @@
 #include "bootstrap/modules/output.hpp"
 #include "bootstrap/modules/preferences.hpp"
 #include "bootstrap/modules/runtime.hpp"
+#include "bootstrap/modules/states.hpp"
 #include "bootstrap/modules/system.hpp"
 
 namespace ember::bootstrap {
@@ -39,6 +41,8 @@ constexpr ModuleRegistration MODULES[] = {
     {"devices", registerDevices},
     {"input", registerInput},
     {"inspector", registerInspector},
+    {"cheats", registerCheats},
+    {"states", registerStates},
     {"cartridges", registerCartridges},
     {"machines", registerMachines},
     {"media", registerMedia},

@@ -30,6 +30,7 @@
 #include "contracts/filemanager/file-manager-storage.hpp"
 #include "contracts/filemanager/filemanager-service.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
+#include "contracts/output/debug-file-writer.hpp"
 #include "contracts/runtime/runtime-service.hpp"
 #include "platform/events/event-sink.hpp"
 #include "platform/files/file-watcher.hpp"
@@ -48,10 +49,11 @@ class FileManager final : public contracts::filemanager::FileManagerService {
    * @param codec 位流格式（.nib、.woz）的编解码器；为空时这两种镜像认不出，也不能新建金字塔镜像。
    * @param events 事件发布。
    * @param errors 错误日志，可以为空。
+   * @param debugFiles 调试输出目录的文件读写（导出、导入盘里的文件用）。
    */
   FileManager(std::shared_ptr<contracts::filemanager::FileManagerStorage> storage, std::shared_ptr<platform::FileWatchFactory> watchFactory, std::shared_ptr<contracts::runtime::RuntimeService> runtime,
                    std::vector<std::shared_ptr<contracts::hardware::FloppyDrive>> drives, std::shared_ptr<contracts::filemanager::FloppyBitstreamCodec> codec, std::shared_ptr<platform::EventSink> events,
-                   std::shared_ptr<platform::ErrorLog> errors);
+                   std::shared_ptr<platform::ErrorLog> errors, std::shared_ptr<contracts::output::DebugFileWriter> debugFiles);
   ~FileManager() override;
 
   FileManager(const FileManager&) = delete;
@@ -71,6 +73,8 @@ class FileManager final : public contracts::filemanager::FileManagerService {
   contracts::filemanager::FilemanagerUndoResult undo(const contracts::filemanager::FilemanagerUndoParams& params) override;
   [[nodiscard]] contracts::filemanager::FilemanagerReadEntriesResult readEntries(const contracts::filemanager::FilemanagerReadEntriesParams& params) override;
   contracts::filemanager::FilemanagerImportFilesResult importFiles(const contracts::filemanager::FilemanagerImportFilesParams& params) override;
+  contracts::filemanager::FilemanagerExportToOutputResult exportToOutput(const contracts::filemanager::FilemanagerExportToOutputParams& params) override;
+  contracts::filemanager::FilemanagerImportFromOutputResult importFromOutput(const contracts::filemanager::FilemanagerImportFromOutputParams& params) override;
   contracts::filemanager::FilemanagerCreateImageResult createImage(const contracts::filemanager::FilemanagerCreateImageParams& params) override;
   contracts::filemanager::FilemanagerRenameItemResult renameItem(const contracts::filemanager::FilemanagerRenameItemParams& params) override;
   contracts::filemanager::FilemanagerRemoveItemsResult removeItems(const contracts::filemanager::FilemanagerRemoveItemsParams& params) override;
@@ -133,6 +137,7 @@ class FileManager final : public contracts::filemanager::FileManagerService {
   std::shared_ptr<contracts::filemanager::FloppyBitstreamCodec> codec_;
   std::shared_ptr<platform::EventSink> events_;
   std::shared_ptr<platform::ErrorLog> errors_;
+  std::shared_ptr<contracts::output::DebugFileWriter> debugFiles_;
 
   /** 一次修改的全程（读、改、写回、记撤销）。 */
   std::mutex editMutex_;

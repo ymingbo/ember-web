@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware::mapper_chips {
 
@@ -55,6 +56,38 @@ class Mmc2 final : public contracts::hardware::MapperCircuit {
 
   /** 内部状态：prg、left0、left1、right0、right1、leftLatch、rightLatch、horizontalMirroring。 */
   [[nodiscard]] std::vector<contracts::hardware::CircuitStateField> state() const override;
+
+  /** 存档：寄存器、两个锁存器与待生效的标志；型号由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const override {
+    out.section(contracts::hardware::stateTag("MMC2"));
+    out.u8(prg_);
+    out.bytes(left_);
+    out.bytes(right_);
+    out.u8(leftLatch_);
+    out.u8(rightLatch_);
+    out.u8(shownLeft_);
+    out.u8(shownRight_);
+    out.boolean(needUpdate_);
+    out.boolean(bankChanged_);
+    out.boolean(mirrorSet_);
+    out.boolean(horizontal_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) override {
+    in.section(contracts::hardware::stateTag("MMC2"));
+    prg_ = in.u8();
+    in.bytes(left_);
+    in.bytes(right_);
+    leftLatch_ = in.u8();
+    rightLatch_ = in.u8();
+    shownLeft_ = in.u8();
+    shownRight_ = in.u8();
+    needUpdate_ = in.boolean();
+    bankChanged_ = in.boolean();
+    mirrorSet_ = in.boolean();
+    horizontal_ = in.boolean();
+    if (leftLatch_ > 1 || rightLatch_ > 1 || shownLeft_ > 1 || shownRight_ > 1) throw contracts::hardware::StateReader::corrupt("MMC2 的锁存器选择超出范围");
+  }
 
  private:
   Model model_;

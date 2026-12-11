@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-session-test.cpp
- * 说明：调试连接会话逻辑的测试：JSON-RPC 报文校验（解析错误、非法请求、参数类型、通知、id 原样返回）、握手与令牌（关闭码）、核心错误到 JSON-RPC 错误码的映射、订阅写法与事件过滤、二进制结果与事件的帧格式、状态与接口描述、取消。
+ * 说明：调试连接会话逻辑的测试：JSON-RPC 报文校验（解析错误、非法请求、参数类型、通知、id 原样返回）、握手（关闭码）、核心错误到 JSON-RPC 错误码的映射、订阅写法与事件过滤、二进制结果与事件的帧格式、状态与接口描述、取消。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -31,8 +31,6 @@ namespace ws = ember::platform::websocket;
 namespace debug = ember::infra::debug;
 using nlohmann::json;
 
-constexpr const char* TOKEN = "secret-token";
-
 /** 一个带假分发函数的会话。 */
 struct Rig {
   Rig() : errors(std::make_shared<ember::test::RecordingErrorLog>()) {
@@ -40,7 +38,6 @@ struct Rig {
     context->errors = errors;
     context->coreVersion = "1.2.3";
     context->appVersion = "4.5.6";
-    context->token = [] { return std::string(TOKEN); };
     context->status = [] {
       ember::contracts::debug::DebugStatusResult result;
       result.enabled = true;
@@ -78,7 +75,7 @@ struct Rig {
   json request(const std::string& method, const json& params = json::object(), const json& id = 1) { return json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}}; }
 
   void login() {
-    const auto response = call(request("debug.hello", {{"client", "tester"}, {"token", TOKEN}}));
+    const auto response = call(request("debug.hello", {{"client", "tester"}}));
     ASSERT_TRUE(response.contains("result")) << response.dump();
   }
 
@@ -139,7 +136,7 @@ TEST(DebugSessionProtocol, NotificationsRunButGetNoResponse) {
   EXPECT_TRUE(result.outgoing.empty());
 }
 
-TEST(DebugSessionAuth, MustSayHelloFirstAndTheConnectionIsClosedOtherwise) {
+TEST(DebugSessionHandshake, MustSayHelloFirstAndTheConnectionIsClosedOtherwise) {
   Rig rig;
   HandleResult result;
   const auto response = rig.call(rig.request("runtime.status"), &result);
@@ -147,49 +144,33 @@ TEST(DebugSessionAuth, MustSayHelloFirstAndTheConnectionIsClosedOtherwise) {
   ASSERT_TRUE(result.closeCode.has_value());
   EXPECT_EQ(*result.closeCode, ws::CLOSE_UNAUTHORIZED);
   EXPECT_TRUE(rig.calls.empty());
-  EXPECT_FALSE(rig.session->authenticated());
+  EXPECT_FALSE(rig.session->handshaken());
 }
 
-TEST(DebugSessionAuth, AWrongTokenClosesTheConnection) {
+TEST(DebugSessionHandshake, HelloOpensTheSession) {
   Rig rig;
   HandleResult result;
-  const auto response = rig.call(rig.request("debug.hello", {{"client", "x"}, {"token", "wrong"}}), &result);
-  EXPECT_EQ(response["error"]["data"]["code"], "debug.unauthorized");
-  ASSERT_TRUE(result.closeCode.has_value());
-  EXPECT_EQ(*result.closeCode, ws::CLOSE_UNAUTHORIZED);
-  EXPECT_FALSE(rig.session->authenticated());
-  // 长度相同但内容不同、前缀相同但更短、空令牌都不能通过。
-  for (const std::string token : {"secret-tokeX", "secret", "secret-token-and-more"}) {
-    Rig other;
-    HandleResult other_result;
-    other.call(other.request("debug.hello", {{"client", "x"}, {"token", token}}), &other_result);
-    EXPECT_TRUE(other_result.closeCode.has_value()) << token;
-  }
-}
-
-TEST(DebugSessionAuth, HelloWithTheRightTokenOpensTheSession) {
-  Rig rig;
-  HandleResult result;
-  const auto response = rig.call(rig.request("debug.hello", {{"client", "copilot"}, {"token", TOKEN}}), &result);
+  const auto response = rig.call(rig.request("debug.hello", {{"client", "copilot"}}), &result);
   EXPECT_FALSE(result.closeCode.has_value());
   EXPECT_EQ(response["result"]["protocol"], 1);
   EXPECT_EQ(response["result"]["coreVersion"], "1.2.3");
   EXPECT_EQ(response["result"]["appVersion"], "4.5.6");
   EXPECT_EQ(response["result"]["session"], 7);
-  EXPECT_TRUE(rig.session->authenticated());
+  EXPECT_TRUE(rig.session->handshaken());
   EXPECT_EQ(rig.session->client(), "copilot");
   // 握手后可以调用请求，重复握手没有害处。
   EXPECT_EQ(rig.call(rig.request("runtime.status"))["result"]["power"], "on");
-  EXPECT_TRUE(rig.call(rig.request("debug.hello", {{"client", "copilot"}, {"token", TOKEN}})).contains("result"));
+  EXPECT_TRUE(rig.call(rig.request("debug.hello", {{"client", "copilot"}})).contains("result"));
 }
 
-TEST(DebugSessionAuth, HelloParametersAreValidated) {
+TEST(DebugSessionHandshake, HelloParametersAreValidated) {
   Rig rig;
-  EXPECT_EQ(rig.call(rig.request("debug.hello", {{"client", "x"}}))["error"]["code"], debug::RPC_INVALID_PARAMS);
-  EXPECT_EQ(rig.call(rig.request("debug.hello", {{"client", ""}, {"token", TOKEN}}))["error"]["code"], debug::RPC_INVALID_PARAMS);
-  EXPECT_EQ(rig.call(rig.request("debug.hello", {{"client", "x"}, {"token", TOKEN}, {"protocol", 2}}))["error"]["code"], debug::RPC_INVALID_PARAMS);
-  EXPECT_FALSE(rig.session->authenticated());
-  EXPECT_TRUE(rig.call(rig.request("debug.hello", {{"client", "x"}, {"token", TOKEN}, {"protocol", 1}})).contains("result"));
+  EXPECT_EQ(rig.call(rig.request("debug.hello", json::object()))["error"]["code"], debug::RPC_INVALID_PARAMS);
+  EXPECT_EQ(rig.call(rig.request("debug.hello", {{"client", ""}}))["error"]["code"], debug::RPC_INVALID_PARAMS);
+  EXPECT_EQ(rig.call(rig.request("debug.hello", {{"client", "x"}, {"token", "abc"}}))["error"]["code"], debug::RPC_INVALID_PARAMS);
+  EXPECT_EQ(rig.call(rig.request("debug.hello", {{"client", "x"}, {"protocol", 2}}))["error"]["code"], debug::RPC_INVALID_PARAMS);
+  EXPECT_FALSE(rig.session->handshaken());
+  EXPECT_TRUE(rig.call(rig.request("debug.hello", {{"client", "x"}, {"protocol", 1}})).contains("result"));
 }
 
 TEST(DebugSessionErrors, MapsCoreErrorsToJsonRpcCodes) {
@@ -236,7 +217,7 @@ TEST(DebugSessionSubscriptions, ValidatesAndMatchesPatterns) {
   EXPECT_FALSE(debug::subscriptionMatches("runtime.frame", "runtime.frames"));
 }
 
-TEST(DebugSessionSubscriptions, EventsOnlyReachSubscribedAuthenticatedSessions) {
+TEST(DebugSessionSubscriptions, EventsOnlyReachSubscribedHandshakenSessions) {
   Rig rig;
   const json data{{"power", "on"}};
   EXPECT_FALSE(rig.session->eventMessage("runtime.stateChanged", data).has_value());

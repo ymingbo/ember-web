@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -74,7 +75,7 @@ const BbgVariant& BbgVariant::floppyOne() {
 }
 
 const BbgVariant& BbgVariant::model98() {
-  static const BbgVariant variant{"bbg98", 2048 * 1024, 2048 * 1024, 0xFF};
+  static const BbgVariant variant{"bbg98", 2048 * 1024, 512 * 1024, 0xFF};
   return variant;
 }
 
@@ -417,6 +418,75 @@ void BbgBoard::writeRegister(std::uint16_t address, std::uint8_t value) {
   } else if (address <= 0xFFB8U) {
     floppy_.writePcPort((address >> 3) & 7U, value);
   }
+}
+
+// ---------------------------------------------------------------- 存档
+
+void BbgBoard::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("BBGB"));
+  out.block(dram_);
+  out.block(characterRam_);
+  out.bytes(nametable_);
+  out.u8(videoControl_);
+  out.boolean(irqEnable_);
+  out.boolean(mapRam_);
+  out.boolean(mmc3Mode_);
+  out.boolean(splitMode_);
+  out.bytes(prgBank_);
+  out.boolean(ramEnable_);
+  out.u8(cdBank_);
+  out.u8(efBank_);
+  out.boolean(forceRam_);
+  out.bytes(characterReg_);
+  for (const unsigned page : characterEffective_) out.u32(page);
+  out.u8(scanlineCounter_);
+  out.u8(gameDataSize_);
+  out.boolean(speechResetBit_);
+  out.block(splitLines_);
+  out.block(splitBanks_);
+  out.block(pendingLines_);
+  out.block(pendingBanks_);
+  out.u64(splitIndex_);
+  out.u32(mmc3ProgramMask_);
+  out.u32(mmc3CharacterMask_);
+  hw::saveEvent(out, scheduler_, lineEvent_);
+  out.i64(nextLineTime_);
+  out.i32(line_);
+}
+
+void BbgBoard::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("BBGB"));
+  in.fillBlock(dram_);
+  in.fillBlock(characterRam_);
+  in.bytes(nametable_);
+  videoControl_ = in.u8();
+  irqEnable_ = in.boolean();
+  mapRam_ = in.boolean();
+  mmc3Mode_ = in.boolean();
+  splitMode_ = in.boolean();
+  in.bytes(prgBank_);
+  ramEnable_ = in.boolean();
+  cdBank_ = in.u8();
+  efBank_ = in.u8();
+  forceRam_ = in.boolean();
+  in.bytes(characterReg_);
+  for (unsigned& page : characterEffective_) page = in.u32();
+  scanlineCounter_ = in.u8();
+  gameDataSize_ = in.u8();
+  speechResetBit_ = in.boolean();
+  splitLines_ = in.block();
+  splitBanks_ = in.block();
+  pendingLines_ = in.block();
+  pendingBanks_ = in.block();
+  splitIndex_ = static_cast<std::size_t>(in.u64());
+  mmc3ProgramMask_ = in.u32();
+  mmc3CharacterMask_ = in.u32();
+  lineEvent_ = hw::loadEvent(in, scheduler_, *this);
+  nextLineTime_ = in.i64();
+  line_ = in.i32();
+  if (line_ < 0 || line_ >= LINES_PER_FRAME) throw hw::StateReader::corrupt("行时钟的行号超出范围");
+  if (mmc3ProgramMask_ > 0x3FU) throw hw::StateReader::corrupt("MMC3 模式的程序页掩码超出范围");
+  if (splitIndex_ > splitLines_.size() || splitIndex_ > splitBanks_.size()) throw hw::StateReader::corrupt("分屏队列的进度超出范围");
 }
 
 // ---------------------------------------------------------------- 行时钟

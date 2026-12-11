@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-server-test.cpp
- * 说明：调试服务器的测试（真实的本机套接字）：握手与来源检查、令牌与超时、请求与响应、二进制帧、事件订阅与有界队列、多连接、关闭与停止、令牌更换、端点文件、端口占用、协议违规的关闭码。
+ * 说明：调试服务器的测试（真实的本机套接字）：握手与来源检查、超时、请求与响应、二进制帧、事件订阅与有界队列、多连接、关闭与停止、端点文件、端口占用、协议违规的关闭码。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -34,12 +34,9 @@ using ember::test::DebugTestClient;
 namespace ws = ember::platform::websocket;
 using nlohmann::json;
 
-constexpr const char* TOKEN = "server-test-token";
-
 /** 一个监听在空闲端口上的服务器，假的请求分发。 */
 struct Fixture {
   explicit Fixture(DebugServerOptions options = {}) : errors(std::make_shared<ember::test::RecordingErrorLog>()) {
-    options.token = TOKEN;
     options.coreVersion = "9.9.9";
     options.appVersion = "8.8.8";
     server = std::make_unique<DebugServer>(
@@ -47,7 +44,7 @@ struct Fixture {
         [this](std::string_view name, const json& params, const ember::platform::CancellationToken& token) -> json {
           if (name == "runtime.status") return json{{"power", "on"}, {"echo", params}};
           if (name == "test.binary") return json{{"format", "raw"}, {"data", json::binary(std::vector<std::uint8_t>(1000, 0xAB))}};
-          if (name == "test.slow") {
+          if (name == "test.slow" || name == "runtime.run") {
             slowStarted = true;
             while (!token.isCancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
             token.throwIfCancelled();
@@ -67,7 +64,7 @@ struct Fixture {
     auto client = connect();
     EXPECT_TRUE(client != nullptr && client->handshake().status == 101);
     if (client == nullptr) return nullptr;
-    const auto response = client->hello(TOKEN, name);
+    const auto response = client->hello(name);
     EXPECT_TRUE(response.contains("result")) << response.dump();
     return client;
   }
@@ -109,7 +106,7 @@ TEST(DebugServer, ListensOnLoopbackAndAnswersRequests) {
   EXPECT_EQ(client->handshake().status, 101);
   EXPECT_NE(client->handshake().response.find("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), std::string::npos);
 
-  const auto hello = client->hello(TOKEN, "unit-test");
+  const auto hello = client->hello("unit-test");
   EXPECT_EQ(hello["result"]["coreVersion"], "9.9.9");
   EXPECT_EQ(hello["result"]["appVersion"], "8.8.8");
   const auto response = client->call("runtime.status", {{"x", 1}}, 5);
@@ -158,17 +155,6 @@ TEST(DebugServer, RejectsHostOriginPathAndNonUpgradeRequests) {
   const auto reply = garbage->read(buffer, sizeof(buffer), 3000);
   ASSERT_EQ(reply.kind, ember::platform::TcpSocket::ReadResult::Kind::Data);
   EXPECT_TRUE(std::string(reinterpret_cast<char*>(buffer), reply.size).starts_with("HTTP/1.1 400"));
-}
-
-TEST(DebugServer, AWrongTokenAnswersThenClosesWith4001) {
-  Fixture fixture;
-  ASSERT_TRUE(fixture.started);
-  auto client = fixture.connect();
-  ASSERT_TRUE(client != nullptr);
-  const auto response = client->hello("wrong-token");
-  EXPECT_EQ(response["error"]["data"]["code"], "debug.unauthorized");
-  EXPECT_EQ(expectClose(*client), ws::CLOSE_UNAUTHORIZED);
-  EXPECT_TRUE(fixture.server->status().connections.empty());
 }
 
 TEST(DebugServer, RequestsBeforeHelloCloseTheConnection) {
@@ -329,7 +315,7 @@ TEST(DebugServer, RejectsRequestsLargerThanTheLimit) {
   EXPECT_EQ(expectClose(*client), ws::CLOSE_TOO_BIG);
 }
 
-TEST(DebugServer, ListsAuthenticatedConnectionsInTheStatus) {
+TEST(DebugServer, ListsHandshakenConnectionsInTheStatus) {
   Fixture fixture;
   ASSERT_TRUE(fixture.started);
   std::atomic<int> notified{0};
@@ -355,22 +341,6 @@ TEST(DebugServer, ListsAuthenticatedConnectionsInTheStatus) {
   EXPECT_GE(notified.load(), 3);
   // 其他连接不受影响。
   EXPECT_EQ(second->call("runtime.status", json::object(), 9)["result"]["power"], "on");
-}
-
-TEST(DebugServer, ChangingTheTokenClosesExistingConnectionsWith4002) {
-  Fixture fixture;
-  ASSERT_TRUE(fixture.started);
-  auto client = fixture.login();
-  ASSERT_TRUE(client != nullptr);
-  fixture.server->setToken("brand-new-token");
-  EXPECT_EQ(expectClose(*client), ws::CLOSE_TOKEN_CHANGED);
-
-  auto old = fixture.connect();
-  ASSERT_TRUE(old != nullptr);
-  EXPECT_EQ(old->hello(TOKEN)["error"]["data"]["code"], "debug.unauthorized");
-  auto fresh = fixture.connect();
-  ASSERT_TRUE(fresh != nullptr);
-  EXPECT_TRUE(fresh->hello("brand-new-token").contains("result"));
 }
 
 TEST(DebugServer, StopSendsCloseCancelsRunningRequestsAndReleasesThePort) {
@@ -409,13 +379,6 @@ TEST(DebugServer, ReportsAnOccupiedPort) {
   EXPECT_FALSE(second.server->listening());
 }
 
-TEST(DebugServer, RefusesToStartWithoutAToken) {
-  DebugServer server(DebugServerOptions{}, nullptr, nullptr, nullptr);
-  std::string error;
-  EXPECT_FALSE(server.start(error));
-  EXPECT_FALSE(error.empty());
-}
-
 TEST(DebugServer, WritesTheEndpointFileAndRemovesItOnStop) {
   const auto directory = std::filesystem::temp_directory_path() / "ember-debug-endpoint-test";
   std::filesystem::remove_all(directory);
@@ -432,15 +395,103 @@ TEST(DebugServer, WritesTheEndpointFileAndRemovesItOnStop) {
   auto content = read();
   EXPECT_EQ(content["url"], "ws://127.0.0.1:" + std::to_string(fixture.server->port()) + "/");
   EXPECT_EQ(content["port"], fixture.server->port());
-  EXPECT_EQ(content["token"], TOKEN);
+  EXPECT_FALSE(content.contains("token"));
   EXPECT_EQ(content["coreVersion"], "9.9.9");
   EXPECT_TRUE(content["pid"].is_number_integer());
 
-  fixture.server->setToken("rotated");
-  EXPECT_EQ(read()["token"], "rotated");
   fixture.server->stop();
   EXPECT_FALSE(std::filesystem::exists(file));
   std::filesystem::remove_all(directory);
+}
+
+/** 一条 MCP 的 JSON-RPC 请求文本。 */
+std::string mcpRequest(const std::string& method, const json& params = json::object(), int id = 1) { return json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}}.dump(); }
+
+TEST(DebugServer, AnswersMcpRequestsOverPlainHttpOnTheSamePort) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.started);
+  const auto port = fixture.server->port();
+
+  const auto initialized = ember::test::httpRequest(port, "POST", "/mcp", mcpRequest("initialize", {{"protocolVersion", "2025-11-25"}}));
+  ASSERT_EQ(initialized.status, 200);
+  EXPECT_EQ(initialized.headers.at("content-type"), "application/json");
+  EXPECT_EQ(json::parse(initialized.body)["result"]["serverInfo"]["version"], "8.8.8");
+
+  const auto accepted = ember::test::httpRequest(port, "POST", "/mcp", json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}.dump());
+  EXPECT_EQ(accepted.status, 202);
+  EXPECT_TRUE(accepted.body.empty());
+
+  const auto listed = json::parse(ember::test::httpRequest(port, "POST", "/mcp", mcpRequest("tools/list", json::object(), 2)).body);
+  ASSERT_EQ(listed["result"]["tools"].size(), 34u);
+  EXPECT_EQ(listed["result"]["tools"][0]["name"], "emu_run");
+  EXPECT_EQ(listed["result"]["tools"][11]["name"], "emu_load");
+  EXPECT_EQ(listed["result"]["tools"][33]["name"], "emu_map");
+  for (const auto& tool : listed["result"]["tools"]) {
+    EXPECT_NE(tool["name"], "emu_api");
+    EXPECT_NE(tool["name"], "emu_call");
+  }
+
+  const auto called = json::parse(ember::test::httpRequest(port, "POST", "/mcp", mcpRequest("tools/call", {{"name", "emu_status"}, {"arguments", json::object()}}, 3)).body);
+  EXPECT_EQ(called["result"]["isError"], false);
+  const auto shown = json::parse(called["result"]["content"][0]["text"].get<std::string>());
+  EXPECT_EQ(shown["power"], "on");
+
+  // 没有按名字调用任意调试请求的工具
+  const auto general = json::parse(ember::test::httpRequest(port, "POST", "/mcp", mcpRequest("tools/call", {{"name", "emu_call"}, {"arguments", {{"method", "runtime.status"}}}}, 4)).body);
+  EXPECT_TRUE(general.contains("error") || general["result"]["isError"] == true);
+
+  // 同一个端口上的 WebSocket 仍然可用，MCP 请求不算调试连接。
+  auto client = fixture.login("alongside");
+  ASSERT_TRUE(client != nullptr);
+  EXPECT_EQ(client->call("runtime.status", json::object(), 7)["result"]["power"], "on");
+  EXPECT_EQ(fixture.server->status().connections.size(), 1u);
+}
+
+TEST(DebugServer, McpEndpointChecksHostAndOriginAndTheMethod) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.started);
+  const auto port = fixture.server->port();
+  const auto body = mcpRequest("ping");
+
+  EXPECT_EQ(ember::test::httpRequest(port, "POST", "/mcp", body, {"Origin: http://evil.example"}).status, 403);
+  EXPECT_EQ(ember::test::httpRequest(port, "POST", "/mcp", body, {}, "evil.example:" + std::to_string(port)).status, 403);
+  EXPECT_EQ(ember::test::httpRequest(port, "POST", "/mcp", body, {"Origin: http://localhost:3000"}).status, 200);
+
+  const auto get = ember::test::httpRequest(port, "GET", "/mcp");
+  EXPECT_EQ(get.status, 405);
+  EXPECT_EQ(get.headers.at("allow"), "POST");
+  EXPECT_EQ(ember::test::httpRequest(port, "DELETE", "/mcp").status, 405);
+  EXPECT_EQ(ember::test::httpRequest(port, "POST", "/mcp", body, {"MCP-Protocol-Version: 1999-01-01"}).status, 400);
+}
+
+TEST(DebugServer, McpEndpointValidatesTheRequestBody) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.started);
+  const auto port = fixture.server->port();
+  const std::string head = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\n";
+
+  EXPECT_EQ(ember::test::httpRaw(port, head + "\r\n{}").status, 411);
+  EXPECT_EQ(ember::test::httpRaw(port, head + "Content-Length: abc\r\n\r\n{}").status, 400);
+  EXPECT_EQ(ember::test::httpRaw(port, head + "Content-Length: 99999999\r\n\r\n").status, 413);
+  EXPECT_EQ(ember::test::httpRaw(port, head + "Content-Length: 4\r\n\r\n{不").status, 400);
+}
+
+TEST(DebugServer, StoppingCancelsARunningMcpRequest) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.started);
+  const auto port = fixture.server->port();
+  ember::test::HttpResult result;
+  std::thread worker([&] { result = ember::test::httpRequest(port, "POST", "/mcp", mcpRequest("tools/call", {{"name", "emu_run"}, {"arguments", {{"frames", 1}}}})); });
+  ASSERT_TRUE(Fixture::waitFor([&] { return fixture.slowStarted.load(); }));
+
+  const auto started = std::chrono::steady_clock::now();
+  fixture.server->stop();
+  worker.join();
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(5));
+  ASSERT_EQ(result.status, 200);
+  const auto message = json::parse(result.body);
+  EXPECT_EQ(message["result"]["isError"], true);
+  EXPECT_NE(message["result"]["content"][0]["text"].get<std::string>().find("core.cancelled"), std::string::npos);
 }
 
 }  // namespace

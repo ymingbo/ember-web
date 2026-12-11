@@ -335,14 +335,9 @@ TEST_F(DebugInspectorTest, MemoryTravelsAsABinaryFrameOverTheDebugConnection) {
   listener.reset();
   ASSERT_TRUE(call(core, "preferences.set", {{"id", "debug.port"}, {"value", port}}).ok);
   ASSERT_TRUE(call(core, "preferences.set", {{"id", "debug.enabled"}, {"value", true}}).ok);
-  std::string token;
-  const auto listed = call(core, "preferences.list");
-  for (const auto& item : listed.payload["settings"]) {
-    if (item["id"] == "debug.token") token = item["value"].get<std::string>();
-  }
   auto client = DebugTestClient::connect(port);
   ASSERT_TRUE(client != nullptr);
-  ASSERT_TRUE(client->hello(token).contains("result"));
+  ASSERT_TRUE(client->hello().contains("result"));
 
   const json request{{"jsonrpc", "2.0"}, {"id", 9}, {"method", "inspector.readMemory"}, {"params", {{"space", "cart.prg"}, {"address", 0}, {"length", 4}}}};
   ASSERT_TRUE(client->sendText(request.dump()));

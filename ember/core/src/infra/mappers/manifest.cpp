@@ -654,8 +654,10 @@ hw::CartridgeHardware readHardware(const json& item, const std::string& path) {
     const std::string timingPath = path + ".timing";
     json_fields::requireObject(*timing, timingPath);
     json_fields::rejectUnknown(*timing, timingPath, {"region", "frameLines"});
-    const std::string region = json_fields::readString(requireField(*timing, "region", timingPath), timingPath + ".region", 1, 8, {"ntsc", "dendy"});
-    hardware.region = region == "dendy" ? hw::Region::Dendy : hw::Region::Ntsc;
+    const std::string region = json_fields::readString(requireField(*timing, "region", timingPath), timingPath + ".region", 1, 8, {"ntsc", "pal", "dendy"});
+    if (region == "dendy") hardware.region = hw::Region::Dendy;
+    else if (region == "pal") hardware.region = hw::Region::Pal;
+    else hardware.region = hw::Region::Ntsc;
     if (const auto lines = readOptionalInt(*timing, "frameLines", timingPath, MIN_FRAME_LINES, MAX_FRAME_LINES)) {
       if (hardware.region != hw::Region::Dendy) fail(timingPath + ".frameLines 只用于 dendy");
       hardware.frameLines = static_cast<std::uint16_t>(*lines);

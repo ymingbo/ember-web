@@ -91,6 +91,11 @@ class PrinterStatusLineDevice final : public hw::PortDevice {
     return hw::PadSocket{address_ == PORT_4017_ADDRESS ? 1U : 0U, hw::PadOccupant::Printer, port_.attached()};
   }
 
+  /* 状态线只是读打印机的电平，没有自己的状态。 */
+  void saveState(hw::StateWriter& out) const override { out.section(hw::stateTag("DPSL")); }
+
+  void loadState(hw::StateReader& in) override { in.section(hw::stateTag("DPSL")); }
+
  private:
   const hw::ParallelPort& port_;
   std::uint16_t address_;

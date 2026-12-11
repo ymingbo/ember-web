@@ -21,6 +21,7 @@ interface PeripheralPanelProps {
   // 打印机
   hasPrinter: boolean;
   printerPages: number;
+  printerPageRevision: number;
   onGetPrinterPage: () => PrinterPageInfo | null;
   /** 打印机型号：0 不接、1 九针、2 二十四针 */
   printerModel: number;
@@ -68,6 +69,7 @@ export function PeripheralPanel({
   onFloppyWriteProtect,
   hasPrinter,
   printerPages,
+  printerPageRevision,
   onGetPrinterPage,
   printerModel,
   printerPaper,
@@ -85,7 +87,6 @@ export function PeripheralPanel({
   const tapeInputRef = useRef<HTMLInputElement>(null);
   const [showPrinterView, setShowPrinterView] = useState(false);
   const printerCanvasRef = useRef<HTMLCanvasElement>(null);
-  const [lastPageHash, setLastPageHash] = useState<number>(0);
 
   // 没有任何外设就不显示
   if (floppyDriveCount === 0 && !hasPrinter && !hasTape) {
@@ -131,14 +132,6 @@ export function PeripheralPanel({
     const page = onGetPrinterPage();
     if (!page?.data || page.width === 0 || page.height === 0) return;
 
-    // 简单哈希判断是否同一页
-    let hash = 0;
-    for (let i = 0; i < Math.min(page.data.length, 1000); i++) {
-      hash = ((hash << 5) - hash + page.data[i]) | 0;
-    }
-    if (hash === lastPageHash) return;
-    setLastPageHash(hash);
-
     const canvas = printerCanvasRef.current;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -167,7 +160,7 @@ export function PeripheralPanel({
     }
 
     ctx.putImageData(imgData, 0, 0);
-  }, [showPrinterView, printerPages, onGetPrinterPage, lastPageHash]);
+  }, [showPrinterView, printerPages, onGetPrinterPage, printerPageRevision]);
 
   /** 按钮基础样式在 app.css 里，这里只区分具体动作。 */
   const btn = (kind: string) => `btn btn-${kind}`;

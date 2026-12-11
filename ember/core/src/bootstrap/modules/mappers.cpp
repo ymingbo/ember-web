@@ -26,17 +26,22 @@
 #include "infra/mappers/plugin-registry.hpp"
 #include "requests/mappers/mappers-requests.hpp"
 #include "contracts/hardware/hardware-catalog.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::bootstrap {
+
+using ::ember::i18n::trNoop;
+
+using ::ember::i18n::tr;
 
 void registerMappers(ModuleRegistry& registry) {
   namespace api = contracts::preferences;
   auto preferences = registry.services.require<api::PreferenceService>();
-  preferences->addGroup({contracts::mappers::SETTING_GROUP, "mapper 插件"});
+  preferences->addGroup({contracts::mappers::SETTING_GROUP, trNoop("mapper 插件")});
   preferences->addSetting({.id = contracts::mappers::SETTING_DEVELOPMENT_DIRECTORY,
                            .group = contracts::mappers::SETTING_GROUP,
-                           .label = "开发中的插件目录",
-                           .description = "目录下每个子目录是一个未打包的 mapper 插件（含 manifest.json 与 main.js），优先于同标识的已安装插件；改动插件后重新加载就能生效，不用反复打包。留空时不使用。",
+                           .label = trNoop("开发中的插件目录"),
+                           .description = trNoop("目录下每个子目录是一个未打包的 mapper 插件（含 manifest.json 与 main.js），优先于同标识的已安装插件；改动插件后重新加载就能生效，不用反复打包。留空时不使用。"),
                            .kind = api::SettingKind::Text,
                            .maxLength = 260,
                            .picker = "directory",

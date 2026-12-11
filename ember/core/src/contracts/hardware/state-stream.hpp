@@ -134,6 +134,16 @@ class StateReader {
     return {raw.begin(), raw.end()};
   }
 
+  /**
+   * 读带长度前缀的字节块填进 target；
+   * 长度必须与 target 现在的大小相同，不同说明存档与现在的机器对不上。
+   */
+  void fillBlock(std::vector<std::uint8_t>& target) {
+    const std::uint32_t size = u32();
+    if (size != target.size()) throw corrupt("存储区的大小与存档不同，存档与现在的机器对不上");
+    bytes(target);
+  }
+
   /** 读一个不超过 limit 的计数，超过说明数据损坏。 */
   std::uint32_t count(std::uint32_t limit) {
     const std::uint32_t value = u32();

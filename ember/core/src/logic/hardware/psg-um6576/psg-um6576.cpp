@@ -305,4 +305,111 @@ void PsgUm6576::takeAudio(std::vector<float>& samples) {
   dacPending_.clear();
 }
 
+namespace {
+
+void saveSampler(hw::StateWriter& out, const shared::BandLimitedSampler& sampler) {
+  const auto state = sampler.state();
+  for (const double value : state.ring) out.f64(value);
+  out.i64(state.emitted);
+  out.f64(state.integral);
+  out.f64(state.previousInput);
+  out.f64(state.previousOutput);
+}
+
+void loadSampler(hw::StateReader& in, shared::BandLimitedSampler& sampler) {
+  shared::BandLimitedSampler::State state{};
+  for (double& value : state.ring) value = in.f64();
+  state.emitted = in.i64();
+  state.integral = in.f64();
+  state.previousInput = in.f64();
+  state.previousOutput = in.f64();
+  sampler.setState(state);
+}
+
+}  // namespace
+
+void PsgUm6576::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("PSG6"));
+  out.i64(cycle_);
+  out.bytes(duty_);
+  for (const std::uint16_t value : pulsePeriod_) out.u16(value);
+  for (const int value : pulseTimer_) out.i32(value);
+  for (const unsigned value : pulseSequence_) out.u32(value);
+  out.u16(trianglePeriod_);
+  out.i32(triangleTimer_);
+  out.u32(triangleSequence_);
+  out.boolean(linearControl_);
+  out.boolean(linearReload_);
+  out.u8(linearReloadValue_);
+  out.u8(linear_);
+  out.boolean(noiseShort_);
+  out.u16(noisePeriod_);
+  out.i32(noiseTimer_);
+  out.u16(noiseShift_);
+  for (const bool value : envelopeStart_) out.boolean(value);
+  for (const bool value : envelopeConstant_) out.boolean(value);
+  out.bytes(envelopePeriod_);
+  out.bytes(envelopeDivider_);
+  out.bytes(envelopeDecay_);
+  for (const bool value : halt_) out.boolean(value);
+  out.bytes(lengths_);
+  for (const bool value : enabled_) out.boolean(value);
+  out.i64(frameCounter_);
+  out.u32(frameStepIndex_);
+  out.u8(dacLevel_);
+  out.f64(voiceLevel_);
+  saveSampler(out, sampler_);
+  out.f64(level_);
+  saveSampler(out, voiceSampler_);
+  voiceFilter_.saveState(out);
+  saveSampler(out, dacSampler_);
+  dacFilter_.saveState(out);
+  dacRetimer_.saveState(out);
+}
+
+void PsgUm6576::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("PSG6"));
+  cycle_ = in.i64();
+  in.bytes(duty_);
+  for (std::uint16_t& value : pulsePeriod_) value = in.u16();
+  for (int& value : pulseTimer_) value = in.i32();
+  for (unsigned& value : pulseSequence_) value = in.u32();
+  trianglePeriod_ = in.u16();
+  triangleTimer_ = in.i32();
+  triangleSequence_ = in.u32();
+  linearControl_ = in.boolean();
+  linearReload_ = in.boolean();
+  linearReloadValue_ = in.u8();
+  linear_ = in.u8();
+  noiseShort_ = in.boolean();
+  noisePeriod_ = in.u16();
+  noiseTimer_ = in.i32();
+  noiseShift_ = in.u16();
+  for (bool& value : envelopeStart_) value = in.boolean();
+  for (bool& value : envelopeConstant_) value = in.boolean();
+  in.bytes(envelopePeriod_);
+  in.bytes(envelopeDivider_);
+  in.bytes(envelopeDecay_);
+  for (bool& value : halt_) value = in.boolean();
+  in.bytes(lengths_);
+  for (bool& value : enabled_) value = in.boolean();
+  frameCounter_ = in.i64();
+  frameStepIndex_ = in.u32();
+  dacLevel_ = in.u8();
+  voiceLevel_ = in.f64();
+  loadSampler(in, sampler_);
+  level_ = in.f64();
+  loadSampler(in, voiceSampler_);
+  voiceFilter_.loadState(in);
+  loadSampler(in, dacSampler_);
+  dacFilter_.loadState(in);
+  dacRetimer_.loadState(in);
+  const bool dutyValid = std::all_of(duty_.begin(), duty_.end(), [](std::uint8_t value) { return value < 4; });
+  const bool sequenceValid = std::all_of(pulseSequence_.begin(), pulseSequence_.end(), [](unsigned value) { return value < 8; });
+  if (!dutyValid || !sequenceValid || triangleSequence_ >= 32 || frameStepIndex_ >= 4) throw hw::StateReader::corrupt("PSG 的序列位置超出范围");
+  pending_.clear();
+  voicePending_.clear();
+  dacPending_.clear();
+}
+
 }  // namespace ember::logic::hardware

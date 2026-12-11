@@ -20,25 +20,21 @@ function wasmAssetSizes() {
       return 0;
     }
   };
+  const hashOf = (name: string) => {
+    try {
+      const buf = readFileSync(resolve(dir, name));
+      let hash = 0x811c9dc5;
+      for (const byte of buf) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+      return hash.toString(36);
+    } catch {
+      return '0';
+    }
+  };
   return {
     dataSize: sizeOf('ember_wasm.data'),
     wasmSize: sizeOf('ember_wasm.wasm'),
-    /* 顺手取 data 包的内容哈希，作为缓存键的一部分：
-       只要插件变了，URL 就变，浏览器不可能拿旧包。 */
-    dataHash: (() => {
-      try {
-        const buf = readFileSync(resolve(dir, 'ember_wasm.data'));
-        /* 简易 FNV-1a，够用且不依赖 node:crypto 的类型声明 */
-        let h = 0x811c9dc5;
-        for (let i = 0; i < buf.length; i++) {
-          h ^= buf[i];
-          h = Math.imul(h, 0x01000193) >>> 0;
-        }
-        return h.toString(36);
-      } catch {
-        return '0';
-      }
-    })(),
+    dataHash: hashOf('ember_wasm.data'),
+    wasmHash: hashOf('ember_wasm.wasm'),
   };
 }
 
@@ -60,6 +56,7 @@ export default defineConfig({
         __EMBER_DATA_SIZE__: JSON.stringify(s.dataSize),
         __EMBER_WASM_SIZE__: JSON.stringify(s.wasmSize),
         __EMBER_DATA_HASH__: JSON.stringify(s.dataHash),
+        __EMBER_WASM_HASH__: JSON.stringify(s.wasmHash),
       };
     })(),
   },

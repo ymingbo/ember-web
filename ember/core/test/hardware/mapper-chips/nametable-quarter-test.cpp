@@ -16,10 +16,13 @@
 #include <cstdint>
 
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/mapper-chips/nametable-quarter/nametable-quarter.hpp"
 
 namespace {
 
+using ember::contracts::hardware::StateReader;
+using ember::contracts::hardware::StateWriter;
 using ember::contracts::hardware::VideoSource;
 using ember::logic::hardware::mapper_chips::NametableQuarter;
 
@@ -76,6 +79,38 @@ TEST(NametableQuarter, SpritesAndAClosedCircuitAreNotTakenOver) {
   chip.onVideoAddress(0x2005);
   chip.onVideoAddress(0x0150);
   EXPECT_FALSE(chip.readVideo(0x0150, source).has_value());
+}
+
+TEST(NametableQuarter, SavedBitmapModeAndFetchProgressComeBack) {
+  NametableQuarter saver;
+  saver.reset();
+  saver.writeRegister(0, 1);
+  fetchTile(saver, 0x2205);
+  StateWriter out;
+  saver.saveState(out);
+
+  NametableQuarter loader;
+  loader.reset();
+  StateReader in(out.data());
+  loader.loadState(in);
+  EXPECT_NO_THROW(in.finish());
+  RecordingSource source;
+  loader.onVideoAddress(0x1003);
+  const auto value = loader.readVideo(0x1003, source);
+  ASSERT_TRUE(value.has_value()) << "读档后要继续认出属性字节之后的背景图案读取";
+  EXPECT_EQ(source.lastOffset, 0x4000U + 2U * 0x1000U + 0x003U);
+}
+
+TEST(NametableQuarter, AFetchProgressOutOfRangeIsRefused) {
+  StateWriter out;
+  out.section(ember::contracts::hardware::stateTag("NTQT"));
+  out.boolean(true);
+  out.u16(0);
+  out.u8(3);
+  out.boolean(false);
+  NametableQuarter chip;
+  StateReader in(out.data());
+  EXPECT_THROW(chip.loadState(in), ember::shared::CoreError);
 }
 
 }  /* namespace */

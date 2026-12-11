@@ -44,6 +44,7 @@
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/clock.hpp"
 #include "contracts/hardware/parallel-port.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "logic/hardware/disk2/disk2.hpp"
 #include "logic/hardware/keyboard-apple2/keyboard-apple2.hpp"
@@ -115,6 +116,15 @@ class Apple2Board final : public contracts::hardware::BusDevice, public logic::h
    * 软开关回到默认值；软复位只让软开关回到默认值。
    */
   void reset(bool power);
+
+  /**
+   * 存档：主存、语言卡存储、软开关、手柄与磁带输出线；Z80 卡与汉卡由机型存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  void loadState(contracts::hardware::StateReader& in);
+
+  /** 复位打印机接口卡的并口并丢弃排好的文本行（读档时进行中的页不存）。 */
+  void resetPrinter() { printerCard_.powerOn(); }
 
   // BusDevice
   contracts::hardware::BusRead read(std::uint16_t address) override;

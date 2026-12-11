@@ -48,11 +48,14 @@ class Ppu2c02 final : public contracts::hardware::Ppu, public contracts::hardwar
 
   /** 可选的变体；不指定时是经典 FC 的 NTSC 2C02。 */
   struct Options {
-    /** 每帧的行数，最后一行是预渲染行（NTSC 为 262，PAL 为 312）。 */
+    /** 每帧的行数，最后一行是预渲染行（NTSC 为 262，PAL 与 Dendy 为 312）。 */
     int scanlinesPerFrame;
     /** 奇数帧且背景开启时预渲染行少一个点（NTSC 有，PAL 没有）。 */
     bool oddFrameSkip;
-    /** vblank 置位的行（NTSC 与 PAL 为 241，Dendy 为 291，中间的行没有渲染）。 */
+    /**
+     * vblank 置位的行（NTSC 与 PAL 为 241，
+     * Dendy 为 291，中间的行没有渲染）。
+     */
     int vblankLine{241};
     /**
      * 精灵取色的偏移：返回 true 时，精灵像素（颜色号 1 到 3）

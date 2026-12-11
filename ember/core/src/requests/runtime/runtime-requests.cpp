@@ -12,10 +12,14 @@
 
 #include <chrono>
 #include <future>
+#include <optional>
 
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::requests::runtime {
+
+using ::ember::i18n::tr;
 
 namespace contract = ::ember::contracts::runtime;
 
@@ -36,7 +40,7 @@ void addRuntimeRequests(platform::RequestRouter& router, std::shared_ptr<contrac
     const auto parsed = contract::parseRuntimeResetParams(params, "params");
     const auto kind = parsed.kind == "soft" ? contract::ResetKind::Soft : contract::ResetKind::Hard;
     if (kind == contract::ResetKind::Hard && parsed.holdKeys.has_value() && !parsed.holdKeys->empty()) {
-      throw shared::CoreError(shared::ERROR_INVALID_PARAMS, "holdKeys 只能用于软复位");
+      throw shared::CoreError(shared::ERROR_INVALID_PARAMS, tr("holdKeys 只能用于软复位"));
     }
     return nlohmann::json(contract::RuntimeResetResult{service->reset(kind, parsed.holdKeys.value_or(std::vector<std::string>{}))});
   });
@@ -77,7 +81,7 @@ void addRuntimeRequests(platform::RequestRouter& router, std::shared_ptr<contrac
       quota = {contract::RunUnit::Scanlines, *parsed.scanlines};
       ++given;
     }
-    if (given != 1) throw shared::SchemaError("frames、cycles、instructions、scanlines 必须给且只能给一个");
+    if (given != 1) throw shared::SchemaError(tr("frames、cycles、instructions、scanlines 必须给且只能给一个"));
     auto outcome = service->startRun(quota);
     contract::RuntimeRunResult result;
     if (parsed.wait.value_or(false)) {
@@ -117,7 +121,7 @@ void addRuntimeRequests(platform::RequestRouter& router, std::shared_ptr<contrac
   router.add("runtime", contract::RUNTIME_SET_SPEED_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     const auto parsed = contract::parseRuntimeSetSpeedParams(params, "params");
     const bool max = parsed.max.value_or(false);
-    if (max && parsed.percent.has_value()) throw shared::SchemaError("percent 与 max 不能同时给");
+    if (max && parsed.percent.has_value()) throw shared::SchemaError(tr("percent 与 max 不能同时给"));
     contract::SpeedSetting speed;
     // 不限速时百分比保持原值，取消不限速时按给的百分比，都不给就恢复 100%。
     speed.max = max;
@@ -129,6 +133,15 @@ void addRuntimeRequests(platform::RequestRouter& router, std::shared_ptr<contrac
     const auto parsed = contract::parseRuntimeSetColorSwitchParams(params, "params");
     service->setColorSwitch(parsed.on);
     return nlohmann::json(contract::RuntimeSetColorSwitchResult{parsed.on});
+  });
+  router.add("runtime", contract::RUNTIME_SET_REGION_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    const auto parsed = contract::parseRuntimeSetRegionParams(params, "params");
+    std::optional<::ember::contracts::hardware::Region> region;
+    if (parsed.region == "ntsc") region = ::ember::contracts::hardware::Region::Ntsc;
+    else if (parsed.region == "pal") region = ::ember::contracts::hardware::Region::Pal;
+    else if (parsed.region == "dendy") region = ::ember::contracts::hardware::Region::Dendy;
+    service->setRegionOverride(region);
+    return nlohmann::json(contract::RuntimeSetRegionResult{parsed.region});
   });
   router.add("runtime", contract::RUNTIME_SET_FRAME_EVENTS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     const auto parsed = contract::parseRuntimeSetFrameEventsParams(params, "params");

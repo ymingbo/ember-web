@@ -19,7 +19,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include "shared/i18n/i18n.hpp"
+
+
+
 namespace ember::infra::devices {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace {
 
@@ -46,19 +53,19 @@ api::TapeAttachmentSetting JsonAttachmentStore::load() {
   if (!fs::exists(file_, error)) return defaultSetting();
   std::ifstream stream(file_, std::ios::binary);
   if (!stream) {
-    logError("devices.fileUnreadable", "无法读取设备接入设置文件，已使用默认设置", error.message());
+    logError("devices.fileUnreadable", tr("无法读取设备接入设置文件，已使用默认设置"), error.message());
     return defaultSetting();
   }
   const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
   const auto document = nlohmann::json::parse(text, nullptr, false);
   if (!document.is_object() || document.value("version", 0) != FILE_VERSION || !document.contains("tape")) {
-    logError("devices.fileInvalid", "设备接入设置文件的格式不对，已使用默认设置", "");
+    logError("devices.fileInvalid", tr("设备接入设置文件的格式不对，已使用默认设置"), "");
     return defaultSetting();
   }
   try {
     return api::parseTapeAttachmentSetting(document["tape"], "tape");
   } catch (const std::exception& exception) {
-    logError("devices.fileInvalid", "设备接入设置文件里的设置不合格，已使用默认设置", exception.what());
+    logError("devices.fileInvalid", tr("设备接入设置文件里的设置不合格，已使用默认设置"), exception.what());
     return defaultSetting();
   }
 }
@@ -69,7 +76,7 @@ bool JsonAttachmentStore::save(const api::TapeAttachmentSetting& tape, std::stri
   try {
     std::error_code error;
     fs::create_directories(file_.parent_path(), error);
-    if (error) throw std::runtime_error("无法创建目录：" + error.message());
+    if (error) throw std::runtime_error(trf("无法创建目录：{message}", {{"message", error.message()}}));
     fs::path temporary = file_;
     temporary += ".tmp";
     {
@@ -77,16 +84,16 @@ bool JsonAttachmentStore::save(const api::TapeAttachmentSetting& tape, std::stri
       const std::string text = document.dump(2);
       stream.write(text.data(), static_cast<std::streamsize>(text.size()));
       stream.flush();
-      if (!stream) throw std::runtime_error("无法写入临时文件");
+      if (!stream) throw std::runtime_error(tr("无法写入临时文件"));
     }
     fs::rename(temporary, file_, error);
     if (error) {
       fs::remove(temporary, error);
-      throw std::runtime_error("无法替换设备接入设置文件");
+      throw std::runtime_error(tr("无法替换设备接入设置文件"));
     }
   } catch (const std::exception& exception) {
     failure = exception.what();
-    logError("devices.saveFailed", "无法保存设备接入设置，设置只在本次运行里有效", failure);
+    logError("devices.saveFailed", tr("无法保存设备接入设置，设置只在本次运行里有效"), failure);
     return false;
   }
   return true;

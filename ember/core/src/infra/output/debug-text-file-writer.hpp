@@ -28,6 +28,9 @@ class DebugTextFileWriter final : public contracts::output::DebugFileWriter {
   void validateName(const std::string& name) const override;
   std::string writeLines(const std::string& fileName, const std::vector<std::string>& lines) override;
   std::string writeBytes(const std::string& fileName, std::span<const std::uint8_t> bytes) override;
+  std::vector<std::uint8_t> readBytes(const std::string& fileName, std::size_t maxBytes) override;
+  std::vector<std::uint8_t> encodePng(std::uint32_t width, std::uint32_t height, const std::vector<std::uint8_t>& rgba) override;
+  contracts::output::DecodedImage decodePng(std::span<const std::uint8_t> png) override;
 
  private:
   /** 先写临时文件再改名；fill 往流里写内容。 */

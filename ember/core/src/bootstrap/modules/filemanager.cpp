@@ -16,6 +16,7 @@
 
 #include "bootstrap/floppy-bitstream-codec.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
+#include "contracts/output/debug-file-writer.hpp"
 #include "contracts/runtime/runtime-service.hpp"
 #include "infra/filemanager/file-manager-storage.hpp"
 #include "logic/filemanager/file-manager.hpp"
@@ -29,7 +30,7 @@ void registerFileManager(ModuleRegistry& registry) {
   auto service = std::make_shared<logic::filemanager::FileManager>(
       std::make_shared<infra::filemanager::FileManagerStorageOnDisk>(platform::createOsTrashBin()), platform::createOsFileWatchFactory(), registry.services.require<contracts::runtime::RuntimeService>(),
       registry.services.require<contracts::hardware::FloppyDrives>()->units, std::make_shared<FloppyBitstreamCodec>(), registry.events,
-      registry.errors);
+      registry.errors, registry.services.require<contracts::output::DebugFileWriter>());
   registry.services.provide<contracts::filemanager::FileManagerService>(service);
   requests::filemanager::addFileManagerRequests(registry.requests, service);
   registry.stopHandlers.push_back([service] { service->shutdown(); });

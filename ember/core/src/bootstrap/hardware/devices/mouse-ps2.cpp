@@ -89,6 +89,18 @@ class MousePs2Device final : public hw::PortDevice {
     return hw::PadSocket{1U, hw::PadOccupant::Mouse, connected_};
   }
 
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DMP2"));
+    mouse_.saveState(out);
+  }
+
+  /* 位移的小数余量不存，读档后从零重新累积；接通状态由界面的捕获决定，保持现状。 */
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DMP2"));
+    mouse_.loadState(in);
+    motion_.reset();
+  }
+
  private:
   /** 现在的 CPU 周期数。 */
   [[nodiscard]] std::uint64_t cycles() const { return static_cast<std::uint64_t>(cpuClock_.toCycles(scheduler_.now())); }

@@ -1,7 +1,9 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-test-client.hpp
- * 说明：测试用的调试服务客户端：连接本机端口，完成 WebSocket 握手，发送带掩码的文本帧，接收服务端的帧（文本、二进制、关闭、ping），并提供按 JSON-RPC 调用的辅助函数。
+ * 说明：测试用的调试服务客户端：连接本机端口，完成 WebSocket 握手，
+ *       发送带掩码的文本帧，接收服务端的帧（文本、二进制、关闭、ping），
+ *       并提供按 JSON-RPC 调用的辅助函数；另有向 /mcp 端点发普通 HTTP 请求的函数。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -16,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -113,8 +116,8 @@ class DebugTestClient {
     }
   }
 
-  /** 握手：用正确的令牌发 debug.hello。 */
-  nlohmann::json hello(const std::string& token, const std::string& client = "test") { return call("debug.hello", {{"client", client}, {"token", token}}, 100); }
+  /** 握手：发 debug.hello。 */
+  nlohmann::json hello(const std::string& client = "test") { return call("debug.hello", {{"client", client}}, 100); }
 
   /** 收到过的通知。 */
   std::vector<nlohmann::json> notifications;
@@ -169,5 +172,66 @@ class DebugTestClient {
   HandshakeResult handshake_;
   std::vector<std::uint8_t> received_;
 };
+
+/** 一个 HTTP 响应。 */
+struct HttpResult {
+  int status{0};
+  /** 头字段，字段名转成小写。 */
+  std::map<std::string, std::string> headers;
+  std::string body;
+};
+
+/**
+ * 发送原始的 HTTP 请求文本，读到连接关闭为止（服务端的响应都带 Connection:
+ * close）；连不上或没有响应时 status 为 0。
+ */
+inline HttpResult httpRaw(std::uint16_t port, const std::string& request) {
+  HttpResult result;
+  std::string error;
+  auto socket = platform::TcpSocket::connectLoopback(port, error);
+  if (!socket || !socket->writeAll(reinterpret_cast<const std::uint8_t*>(request.data()), request.size())) return result;
+  std::string response;
+  for (;;) {
+    std::uint8_t buffer[4096];
+    const auto read = socket->read(buffer, sizeof(buffer), 5000);
+    if (read.kind != platform::TcpSocket::ReadResult::Kind::Data) break;
+    response.append(reinterpret_cast<const char*>(buffer), read.size);
+  }
+  const auto end = response.find("\r\n\r\n");
+  if (end == std::string::npos || response.size() < 12) return result;
+  result.status = std::atoi(response.c_str() + 9);
+  std::size_t position = response.find("\r\n") + 2;
+  while (position < end) {
+    auto lineEnd = response.find("\r\n", position);
+    if (lineEnd == std::string::npos || lineEnd > end) lineEnd = end;
+    const auto line = response.substr(position, lineEnd - position);
+    const auto colon = line.find(':');
+    if (colon != std::string::npos) {
+      std::string name = line.substr(0, colon);
+      std::ranges::transform(name, name.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+      const auto valueStart = line.find_first_not_of(' ', colon + 1);
+      result.headers[name] = valueStart == std::string::npos ? std::string() : line.substr(valueStart);
+    }
+    position = lineEnd + 2;
+  }
+  result.body = response.substr(end + 4);
+  return result;
+}
+
+/**
+ * 向本机端口发一个 HTTP 请求（测试 /mcp 端点用）。
+ * @param method 方法，POST 才带内容与 Content-Length。
+ * @param extraHeaders 另外要加的头，每项是完整的“名称: 值”。
+ * @param hostHeader Host 头的值；为空时用 127.0.0.1 加端口。
+ */
+inline HttpResult httpRequest(std::uint16_t port, const std::string& method, const std::string& target, const std::string& body = "", const std::vector<std::string>& extraHeaders = {}, const std::string& hostHeader = "") {
+  const std::string host = hostHeader.empty() ? "127.0.0.1:" + std::to_string(port) : hostHeader;
+  std::string request = method + " " + target + " HTTP/1.1\r\nHost: " + host + "\r\nAccept: application/json, text/event-stream\r\n";
+  if (method == "POST") request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
+  for (const auto& line : extraHeaders) request += line + "\r\n";
+  request += "\r\n";
+  if (method == "POST") request += body;
+  return httpRaw(port, request);
+}
 
 }  // namespace ember::test

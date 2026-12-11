@@ -33,6 +33,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -104,12 +105,15 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   bool useMachine(const std::function<void(contracts::hardware::Machine&)>& action) override;
   void saveState(const std::string& name) override;
   contracts::runtime::RuntimeState loadState(const std::string& name) override;
+  contracts::runtime::StateData exportState() override;
+  contracts::runtime::RuntimeState importState(const contracts::runtime::StateData& data) override;
   void runOnSimulation(const std::function<void()>& action) override;
   void sendInput(contracts::hardware::InputEvent event) override;
   void setInputHook(std::shared_ptr<contracts::runtime::InputHook> hook) override;
   void setMachineRomSource(contracts::runtime::MachineRomSource source) override;
   void setFamilyKeyboard(bool connected) override;
   void setColorSwitch(bool on) override;
+  void setRegionOverride(std::optional<contracts::hardware::Region> region) override;
   void inputDevicesChanged() override;
   void setHideStartupFrames(bool hide) override;
   void setFrameEventInterval(std::uint32_t frames) override;
@@ -122,6 +126,15 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   contracts::runtime::StepOutcome step(contracts::hardware::StepUnit unit, std::int64_t count) override;
   void inspect(const std::function<void(contracts::runtime::DebugContext&)>& action) override;
   void setObserver(std::function<void(contracts::runtime::DebugContext&)> observer) override;
+  void setFrameHook(std::function<void(contracts::runtime::DebugContext&)> hook) override;
+  void setMachineHook(std::function<void(contracts::runtime::DebugContext&)> hook) override;
+  void startAudioCapture(std::uint32_t maxSeconds) override;
+  std::optional<contracts::runtime::AudioCapture> stopAudioCapture() override;
+  void startMovieRecording() override;
+  std::optional<contracts::runtime::MovieData> stopMovieRecording() override;
+  void startMoviePlayback(contracts::runtime::MovieData data) override;
+  void stopMoviePlayback() override;
+  contracts::runtime::MovieStatus movieStatus() override;
 
  private:
   /** 正在进行的授权运行（只由模拟线程访问）。 */
@@ -183,7 +196,21 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   void checkCartridge();
   /** 主机通电时调用观察者；回调抛出的异常写日志。 */
   void notifyObserver();
-  void pushAudio();
+  /** 一帧完成后、下一帧开始前调用帧钩子；回调抛出的异常写日志。 */
+  void notifyFrameHook();
+  /** 主机装配好或上电后、第一条指令前调用主机钩子（不要求已通电）；回调抛出的异常写日志。 */
+  void notifyMachineHook();
+  /** 把主机、调试接口与主机标识打包成调试上下文。 */
+  [[nodiscard]] contracts::runtime::DebugContext debugContext(contracts::hardware::MachineDebugger& debugger);
+  void collectAudio();
+  /** 把一个输入事件交给输入钩子与主机（没有主机时丢弃）；用户输入与录像回放都经过它。 */
+  void deliverInput(const contracts::hardware::InputEvent& event);
+  /** 录制时把一条记录加到录像里（没在录时什么也不做）。 */
+  void recordMovieEvent(contracts::runtime::MovieEvent event);
+  /** 帧完成后把录像里轮到的输入送进机器，回放完最后一帧后结束回放。 */
+  void advanceMovie();
+  /** 结束录制与回放并丢弃记下的内容；换主机、重新开机、读档时调用。 */
+  void resetMovie();
   /** 把一帧交给帧输出；开机与复位后的最初几帧在开启遮黑时换成黑色。 */
   void publishPicture(const contracts::hardware::FrameBuffer& picture);
   /** 记下界面送来的鼠标事件，供光标识别用。 */
@@ -193,6 +220,10 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   void syncAudio();
   /** 换了主机之后，按设置与主机的帧率更新帧节拍。 */
   void updateFramePeriod();
+  /** 装入卡带（已在模拟线程）：装入卡带与制式改变时的重新装配都用它。 */
+  contracts::runtime::CartridgeInsertionResult installCartridge(contracts::runtime::CartridgeInsertion insertion);
+  /** 这张卡带要用的制式：手动选的优先，其次是插件清单声明的，再次是文件头标明的。 */
+  [[nodiscard]] contracts::hardware::Region resolveRegion(const contracts::runtime::CartridgeInsertion& insertion) const;
 
   SimulationRuntimeOptions options_;
   std::chrono::nanoseconds framePeriod_{0};
@@ -216,8 +247,16 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   bool familyKeyboard_{false};
   /** 彩色/单色拨动开关的位置（模拟线程读写）。 */
   bool colorSwitch_{true};
+  /** 手动选的制式，空是自动；现在装着的卡带实际用的制式。 */
+  std::optional<contracts::hardware::Region> regionOverride_;
+  contracts::hardware::Region region_{contracts::hardware::Region::Ntsc};
+  /** 最近一次装入的卡带（映像与匹配）：制式变了时用它重新装配；取出卡带、整机开机时清空。 */
+  std::optional<contracts::runtime::CartridgeInsertion> lastInsertion_;
   /** 软复位时按住的键，保持到 heldKeyFramesLeft_ 帧用完；只由模拟线程访问。 */
   std::vector<std::string> heldKeys_;
+  /** 用户现在真正按着、已交给主机的键；读档后按它把主机的键盘设回现在的样子。换了主机就重新计，只由模拟线程访问。 */
+  std::set<std::string> keysDown_;
+  std::uint64_t keysDownSerial_{0};
   int heldKeyFramesLeft_{0};
   /** 开机与复位后是否遮黑最初的几帧（任意线程设置，模拟线程在上电与复位时读取）。 */
   std::atomic<bool> hideStartupFrames_{false};
@@ -255,14 +294,44 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   bool failureReported_{false};
   /** 观察者（见 RuntimeService::setObserver）。 */
   std::function<void(contracts::runtime::DebugContext&)> observer_;
+  /** 帧钩子（见 RuntimeService::setFrameHook）。 */
+  std::function<void(contracts::runtime::DebugContext&)> frameHook_;
+  /** 主机钩子（见 RuntimeService::setMachineHook）。 */
+  std::function<void(contracts::runtime::DebugContext&)> machineHook_;
+  /** 主机序号：每次装配出新的主机（或拆除主机）加一，调试访问据此知道主机换过。 */
+  std::uint64_t machineSerial_{0};
+  /** 正在进行的声音录制；只由模拟线程访问，换主机时作废。 */
+  std::optional<contracts::runtime::AudioCapture> audioCapture_;
+  std::size_t audioCaptureLimit_{0};
+  /** 录像：正在录制或回放的一段；只由模拟线程访问。 */
+  struct MovieSession {
+    bool playing{false};
+    /** 开始录制或回放时的帧号，记录里的帧号从它算起。 */
+    std::uint64_t baseFrame{0};
+    /** 回放时下一条要送入的记录。 */
+    std::size_t next{0};
+    contracts::runtime::MovieData data;
+  };
+  std::optional<MovieSession> movie_;
   std::uint64_t frame_{0};
-  /** 一个存档：主机与卡带的状态，以及存档时的帧号。 */
+  /** 一个存档：主机与卡带的状态、存档时的帧号与手动选的制式（见 StateData）。 */
   struct SavedState {
     std::vector<std::uint8_t> machine;
     std::uint64_t frame{0};
+    std::string region;
   };
   /** 按名字保存的存档，只在内存里；换主机时清空；只由模拟线程访问。 */
   std::map<std::string, SavedState> states_;
+  /** 采集当前主机的状态；没有主机、没有通电或不支持存档时抛出。 */
+  SavedState captureState();
+  /**
+   * 把手动选的制式设成存档里的（空串与不认得的值不动）；
+   * 实际制式因此改变时用同一张卡带重新装配主机，
+   * 电源与运行模式保持；重新装配会清空内存里的存档，与手动换制式一样。
+   */
+  void restoreRegion(const std::string& region);
+  /** 把一份状态恢复到主机（打断授权运行、重置输入与声音）；读到一半出错时主机断电。 */
+  contracts::runtime::RuntimeState restoreState(const SavedState& saved);
   /** 从主机取出的采样，反复使用以免每帧分配内存。 */
   std::vector<float> audioBuffer_;
   /** 声音输出当前被设为“在播放”。 */

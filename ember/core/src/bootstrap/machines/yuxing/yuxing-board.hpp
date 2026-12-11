@@ -60,6 +60,7 @@
 #include "bootstrap/machines/common/fdc-port-bridge.hpp"
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
 #include "logic/hardware/keyboard-yuxing/keyboard-yuxing.hpp"
 #include "logic/hardware/mapper-chips/bitmap-text/bitmap-text.hpp"
@@ -162,6 +163,13 @@ class YuxingBoard final {
    * 名称表给显存偏移（调试用，不含汉字模式与 4 分屏的取指改写）。
    */
   [[nodiscard]] std::size_t locateVideo(std::uint16_t address, bool& isPattern) const;
+
+  /**
+   * 存档：各块 RAM、名称表显存、寄存器、窗口与汉字模式电路；
+   * ROM 与型号的存储容量不存。MMC3 电路由主机存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** CPU 侧：$4020-$FFFF。 */

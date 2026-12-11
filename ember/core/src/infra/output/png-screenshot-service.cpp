@@ -18,8 +18,12 @@
 #include <miniz.h>
 
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::output {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::output;
 namespace fs = std::filesystem;
@@ -45,7 +49,7 @@ std::vector<std::uint8_t> encodePng(const std::vector<std::uint8_t>& rgba, std::
   const auto rgb = toRgb(rgba);
   std::size_t length = 0;
   void* encoded = tdefl_write_image_to_png_file_in_memory_ex(rgb.data(), static_cast<int>(width), static_cast<int>(height), 3, &length, 6, MZ_FALSE);
-  if (encoded == nullptr) throw shared::CoreError(api::ERROR_FILE_FAILED, "无法编码 PNG");
+  if (encoded == nullptr) throw shared::CoreError(api::ERROR_FILE_FAILED, tr("无法编码 PNG"));
   const auto* bytes = static_cast<const std::uint8_t*>(encoded);
   std::vector<std::uint8_t> png(bytes, bytes + length);
   mz_free(encoded);
@@ -58,6 +62,8 @@ bool endsWithIgnoringCase(const std::string& text, const std::string& suffix) {
 }
 
 }  // namespace
+
+std::vector<std::uint8_t> encodeRgbaToPng(const std::vector<std::uint8_t>& rgba, std::uint32_t width, std::uint32_t height) { return encodePng(rgba, width, height); }
 
 bool isValidScreenshotFileName(const std::string& name) {
   if (name.empty() || name.size() > MAX_FILE_NAME_LENGTH) return false;
@@ -76,16 +82,16 @@ PngScreenshotService::PngScreenshotService(std::function<std::filesystem::path()
 void PngScreenshotService::bindRuntime(std::shared_ptr<contracts::runtime::RuntimeService> runtime) { runtime_ = std::move(runtime); }
 
 api::ScreenshotResult PngScreenshotService::capture(const std::string& format, const std::optional<std::string>& fileName) {
-  if (format != "png" && format != "rgba") throw shared::SchemaError("format 只能是 png 或 rgba");
+  if (format != "png" && format != "rgba") throw shared::SchemaError(tr("format 只能是 png 或 rgba"));
   std::string name;
   if (fileName.has_value()) {
     name = *fileName;
-    if (!isValidScreenshotFileName(name)) throw shared::CoreError(api::ERROR_INVALID_FILE_NAME, "文件名只能含字母、数字、点、下划线、短横线与空格，不能含目录，不能以点或空格开头与结尾");
+    if (!isValidScreenshotFileName(name)) throw shared::CoreError(api::ERROR_INVALID_FILE_NAME, tr("文件名只能含字母、数字、点、下划线、短横线与空格，不能含目录，不能以点或空格开头与结尾"));
     if (format == "png" && !endsWithIgnoringCase(name, ".png")) name += ".png";
   }
 
   auto image = runtime_ == nullptr ? contracts::runtime::FrameImage{} : runtime_->captureFrame();
-  if (image.width == 0 || image.height == 0) throw shared::CoreError(api::ERROR_NO_PICTURE, "还没有画面：没有开机，或还没有完成过一帧");
+  if (image.width == 0 || image.height == 0) throw shared::CoreError(api::ERROR_NO_PICTURE, tr("还没有画面：没有开机，或还没有完成过一帧"));
 
   api::ScreenshotResult result;
   result.format = format;
@@ -105,13 +111,13 @@ api::ScreenshotResult PngScreenshotService::capture(const std::string& format, c
       std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
       stream.write(reinterpret_cast<const char*>(result.data.data()), static_cast<std::streamsize>(result.data.size()));
       stream.flush();
-      if (!stream) throw std::runtime_error("无法写入文件");
+      if (!stream) throw std::runtime_error(tr("无法写入文件"));
     }
     fs::rename(temporary, target);
     const auto text = fs::absolute(target).u8string();
     result.file.assign(text.begin(), text.end());
   } catch (const std::exception& error) {
-    throw shared::CoreError(api::ERROR_FILE_FAILED, std::string("无法保存截图：") + error.what());
+    throw shared::CoreError(api::ERROR_FILE_FAILED, trf("无法保存截图：{what}", {{"what", error.what()}}));
   }
   result.data.clear();
   return result;

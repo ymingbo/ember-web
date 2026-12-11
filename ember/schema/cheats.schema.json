@@ -1,0 +1,236 @@
+{
+  "$comment": "cheats 模块：金手指。一个游戏（机型加卡带）一张表，保存在用户数据目录，同一个游戏再开机时自动恢复；冻结类每帧把 RAM 地址写回，补丁类在读到地址时换成指定的值；内置内存搜索帮用户找地址，可以导入导出。规则见 docs/04-调试服务.md 第 4.13 节。",
+  "module": "cheats",
+  "types": {
+    "CheatInfo": {
+      "type": "object",
+      "description": "一项金手指。",
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "description": "金手指编号（只在这次运行里有效，不保存）" },
+        "kind": { "type": "string", "enum": ["freeze", "patch"], "description": "种类：freeze 每帧完成后把 CPU 总线上这个 RAM 地址写回这个值；patch 读到这个地址时换成这个值（Game Genie 类）" },
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "CPU 总线上的地址" },
+        "value": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "写回或替换成的值；多字节按低位在前存放" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "值占几个字节：1、2 或 4；补丁只能是 1" },
+        "compare": { "type": "integer", "minimum": 0, "maximum": 255, "description": "只对 patch 有效：设备本来给出的值等于它才替换；没有时省略" },
+        "name": { "type": "string", "maxLength": 64, "description": "名称；没有时省略" },
+        "code": { "type": "string", "maxLength": 32, "description": "原始的金手指码；没有时省略" },
+        "enabled": { "type": "boolean", "description": "是否启用" }
+      },
+      "required": ["id", "kind", "address", "value", "width", "enabled"]
+    },
+    "SearchStatus": {
+      "type": "object",
+      "description": "一次内存搜索的状态。",
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "description": "搜索编号" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "数值的字节宽度" },
+        "isSigned": { "type": "boolean", "description": "是否按有符号数比较" },
+        "count": { "type": "integer", "minimum": 0, "description": "现在还符合条件的地址个数" }
+      },
+      "required": ["id", "width", "isSigned", "count"]
+    },
+    "SearchMatch": {
+      "type": "object",
+      "description": "搜索里一个符合条件的地址。",
+      "properties": {
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "CPU 总线上的地址" },
+        "value": { "type": "integer", "description": "最近一次读到的值" },
+        "previous": { "type": "integer", "description": "再上一次读到的值" }
+      },
+      "required": ["address", "value", "previous"]
+    }
+  },
+  "requests": {
+    "list": {
+      "description": "列出现在这个游戏（机型加卡带）的全部金手指，按编号升序。available 为 false 表示还没有装入卡带或整机开机，这时没有金手指可以显示与修改。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "available": { "type": "boolean", "description": "有没有主机；没有时 cheats 为空" },
+          "powered": { "type": "boolean", "description": "主机有没有通电；没有通电时不能添加金手指，也不能搜索" },
+          "enabled": { "type": "boolean", "description": "金手指的总开关（首选项 cheats.enabled）；关着时全部金手指都不起作用" },
+          "limit": { "type": "integer", "minimum": 1, "description": "一个游戏最多几项金手指" },
+          "cheats": { "type": "array", "items": { "$ref": "#/types/CheatInfo" }, "description": "金手指" }
+        },
+        "required": ["available", "powered", "enabled", "limit", "cheats"]
+      },
+      "errors": []
+    },
+    "add": {
+      "description": "添加金手指并保存。freeze 冻结：每帧完成后把 CPU 总线上这个 RAM 地址写回 value（value 占 width 个字节，低位在前）；patch 补丁：读到这个地址时（含取指）换成 value，可选 compare（地址在 ROM 或 RAM 里都行）。也可以只给 code：Game Genie 码（6 或 8 个字母，补丁）、AAAA:VV 或 AAAA:VVVV 或 AAAA:VVVVVVVV（十六进制，冻结，位数决定 width）、AAAA?CC:VV（补丁，带比较值），由核心解码。同一个游戏最多 64 项。需要已开机。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["freeze", "patch"], "description": "种类，默认 freeze；给了 code 时不要给" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "CPU 总线上的地址；给了 code 时不要给" },
+          "value": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "写回或替换成的值；给了 code 时不要给" },
+          "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "值占几个字节：1、2 或 4，默认 1；补丁只能是 1；给了 code 时不要给" },
+          "compare": { "type": "integer", "minimum": 0, "maximum": 255, "description": "只对 patch 有效：设备本来给出的值等于它才替换；给了 code 时不要给" },
+          "code": { "type": "string", "minLength": 1, "maxLength": 32, "description": "金手指码，写法见上" },
+          "name": { "type": "string", "maxLength": 64, "description": "名称，只用来显示" },
+          "enabled": { "type": "boolean", "description": "添加后是否启用，默认 true" }
+        },
+        "required": []
+      },
+      "result": { "type": "object", "properties": { "cheat": { "$ref": "#/types/CheatInfo", "description": "添加的金手指" } }, "required": ["cheat"] },
+      "errors": ["cheats.noMachine", "cheats.notPowered", "cheats.unsupported", "cheats.invalidCheat", "cheats.cheatLimit", "cheats.invalidCode", "cheats.fileFailed"]
+    },
+    "update": {
+      "description": "修改一项金手指并保存：启用或停用（停用的保留在表里，不起作用）、改名；冻结类还可以改 value 与 width（改地址、种类要删掉重加）。给出的项才修改。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "description": "金手指编号" },
+          "enabled": { "type": "boolean", "description": "是否启用" },
+          "name": { "type": "string", "maxLength": 64, "description": "名称，空串表示去掉名称" },
+          "value": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "新的值，只对 freeze 有效" },
+          "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "新的字节数，只对 freeze 有效" }
+        },
+        "required": ["id"]
+      },
+      "result": { "type": "object", "properties": { "cheat": { "$ref": "#/types/CheatInfo", "description": "修改之后的金手指" } }, "required": ["cheat"] },
+      "errors": ["cheats.noMachine", "cheats.noCheat", "cheats.invalidCheat", "cheats.fileFailed"]
+    },
+    "remove": {
+      "description": "删除一项金手指并保存。",
+      "params": { "type": "object", "properties": { "id": { "type": "integer", "minimum": 1, "description": "金手指编号" } }, "required": ["id"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["cheats.noMachine", "cheats.noCheat", "cheats.fileFailed"]
+    },
+    "clear": {
+      "description": "删除这个游戏的全部金手指并保存。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "removed": { "type": "integer", "minimum": 0, "description": "删除的个数" } }, "required": ["removed"] },
+      "errors": ["cheats.noMachine", "cheats.fileFailed"]
+    },
+    "decode": {
+      "description": "只解码金手指码，不添加：返回它的种类、地址、值、字节数与比较值。码的写法同 add 的 code。不需要开机。",
+      "params": { "type": "object", "properties": { "code": { "type": "string", "minLength": 1, "maxLength": 32, "description": "金手指码" } }, "required": ["code"] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["freeze", "patch"], "description": "种类" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "CPU 总线上的地址" },
+          "value": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "写回或替换成的值" },
+          "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "值占几个字节" },
+          "compare": { "type": "integer", "minimum": 0, "maximum": 255, "description": "比较值；没有时省略" }
+        },
+        "required": ["kind", "address", "value", "width"]
+      },
+      "errors": ["cheats.invalidCode"]
+    },
+    "searchStart": {
+      "description": "开始一次内存搜索（找“生命值、金钱在哪个地址”）：读一份 RAM 的快照（镜像地址只算一个），每个起始地址都是候选；给了 compare 就按给定的值再筛一遍。之后让游戏里的数值变化，用 searchFilter 一次次筛，剩几个地址后用 searchList 查看。同时进行的搜索最多 4 个。需要已开机。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "数值的字节宽度：1、2 或 4，默认 1；多字节数值低位在前" },
+          "isSigned": { "type": "boolean", "description": "按有符号数比较，默认 false" },
+          "compare": { "type": "string", "enum": ["any", "equal", "notEqual", "greater", "greaterEqual", "less", "lessEqual"], "description": "第一次筛选的方式，只能与给定的值比较；默认 any（不筛）" },
+          "value": { "type": "integer", "description": "compare 要比较的值" }
+        },
+        "required": []
+      },
+      "result": { "type": "object", "properties": { "search": { "$ref": "#/types/SearchStatus", "description": "搜索的状态" } }, "required": ["search"] },
+      "errors": ["cheats.noMachine", "cheats.notPowered", "cheats.unsupported", "cheats.invalidSearch", "cheats.searchLimit"]
+    },
+    "searchFilter": {
+      "description": "重新读一份快照，按 compare 筛掉不符合的地址，再把这份快照当作“上一次”。compare：any 只更新“上一次”不筛；equal、notEqual、greater、greaterEqual、less、lessEqual 与 value 比较（value 必填）；changed、unchanged 与上一次相比变了、没变；increased、decreased 与上一次相比变大、变小，给了 value 时必须正好变这么多。需要已开机。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "description": "searchStart 返回的搜索编号" },
+          "compare": { "type": "string", "enum": ["any", "equal", "notEqual", "greater", "greaterEqual", "less", "lessEqual", "changed", "unchanged", "increased", "decreased"], "description": "比较方式" },
+          "value": { "type": "integer", "description": "要比较的值；equal 等与值比较的方式必填，increased、decreased 可选，其余不要给" }
+        },
+        "required": ["id", "compare"]
+      },
+      "result": { "type": "object", "properties": { "search": { "$ref": "#/types/SearchStatus", "description": "搜索的状态" } }, "required": ["search"] },
+      "errors": ["cheats.noMachine", "cheats.notPowered", "cheats.unsupported", "cheats.invalidSearch", "cheats.noSearch"]
+    },
+    "searchList": {
+      "description": "列出还符合条件的地址（按地址升序），不读内存；值是最近一次筛选时读到的。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "description": "searchStart 返回的搜索编号" },
+          "offset": { "type": "integer", "minimum": 0, "description": "从第几个起，默认 0" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "最多列几个，默认 100" }
+        },
+        "required": ["id"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "search": { "$ref": "#/types/SearchStatus", "description": "搜索的状态" },
+          "matches": { "type": "array", "items": { "$ref": "#/types/SearchMatch" }, "description": "符合条件的地址" }
+        },
+        "required": ["search", "matches"]
+      },
+      "errors": ["cheats.noSearch"]
+    },
+    "searchClose": {
+      "description": "结束一次内存搜索并释放它的快照。",
+      "params": { "type": "object", "properties": { "id": { "type": "integer", "minimum": 1, "description": "searchStart 返回的搜索编号" } }, "required": ["id"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["cheats.noSearch"]
+    },
+    "importFile": {
+      "description": "从文件导入金手指，追加到这个游戏的表里：文件可以是 Ember 导出的金手指文件（.json），也可以是文本清单（.txt，每行一个金手指码，码后面可以跟名称）；已有的相同金手指、不合格的行与超出上限的部分跳过，导入的金手指不逐项检查地址（冻结时写不进的地址会被跳过）。路径只来自用户在系统窗口里的选择，界面不能指定。需要已装入卡带或整机已开机。",
+      "mainOnly": true,
+      "params": { "type": "object", "properties": { "path": { "type": "string", "minLength": 1, "description": "文件的路径" } }, "required": ["path"] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "added": { "type": "integer", "minimum": 0, "description": "导入的个数" },
+          "skipped": { "type": "integer", "minimum": 0, "description": "跳过的个数" }
+        },
+        "required": ["added", "skipped"]
+      },
+      "errors": ["cheats.noMachine", "cheats.invalidFile", "cheats.fileFailed"]
+    },
+    "exportFile": {
+      "description": "把这个游戏的全部金手指导出成文件（Ember 的金手指文件，.json）。路径只来自用户在系统窗口里的选择，界面不能指定。",
+      "mainOnly": true,
+      "params": { "type": "object", "properties": { "path": { "type": "string", "minLength": 1, "description": "文件的路径" } }, "required": ["path"] },
+      "result": { "type": "object", "properties": { "count": { "type": "integer", "minimum": 0, "description": "导出的个数" } }, "required": ["count"] },
+      "errors": ["cheats.noMachine", "cheats.fileFailed"]
+    }
+  },
+  "mainRequests": {
+    "openImportFile": {
+      "description": "弹出系统的文件选择窗口（.json 与 .txt），把用户选定的文件交给 cheats.importFile；用户取消选择时 canceled 为 true，不是错误。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "canceled": { "type": "boolean", "description": "用户是否取消了选择" },
+          "added": { "type": "integer", "minimum": 0, "description": "导入的个数；取消时省略" },
+          "skipped": { "type": "integer", "minimum": 0, "description": "跳过的个数；取消时省略" }
+        },
+        "required": ["canceled"]
+      },
+      "errors": ["cheats.noMachine", "cheats.invalidFile", "cheats.fileFailed"]
+    },
+    "openExportFile": {
+      "description": "弹出系统的保存文件窗口（.json），把用户选定的路径交给 cheats.exportFile；用户取消选择时 canceled 为 true，不是错误。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "canceled": { "type": "boolean", "description": "用户是否取消了选择" },
+          "count": { "type": "integer", "minimum": 0, "description": "导出的个数；取消时省略" }
+        },
+        "required": ["canceled"]
+      },
+      "errors": ["cheats.noMachine", "cheats.fileFailed"]
+    }
+  },
+  "events": {
+    "changed": {
+      "description": "金手指的表变了：增删改、换了游戏（载入了另一个游戏的表）或总开关变了；界面据此重新读取。",
+      "data": { "type": "object", "properties": {}, "required": [] }
+    }
+  }
+}

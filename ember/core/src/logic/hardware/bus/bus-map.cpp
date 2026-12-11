@@ -69,7 +69,13 @@ std::uint8_t BusMap::read(std::uint16_t address) {
   const std::uint32_t masked = address & addressMask_;
   const Mapping* mapping = find(masked);
   if (mapping == nullptr) return latch_;
-  const hw::BusRead result = mapping->device->read(static_cast<std::uint16_t>(masked));
+  hw::BusRead result = mapping->device->read(static_cast<std::uint16_t>(masked));
+  for (const hw::ReadPatch& patch : patches_) {
+    if (patch.address != masked || (patch.compare.has_value() && *patch.compare != result.value)) continue;
+    result.value = patch.value;
+    result.drivenMask = 0xFF;
+    break;
+  }
   // 设备驱动的位取设备的值，其余的位保持总线上的旧值。
   latch_ = static_cast<std::uint8_t>((result.value & result.drivenMask) | (latch_ & ~result.drivenMask));
   if (probe_ != nullptr) probe_->onAccess(hw::AccessKind::Read, static_cast<std::uint16_t>(masked), latch_);

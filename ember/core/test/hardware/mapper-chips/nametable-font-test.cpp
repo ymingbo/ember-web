@@ -17,10 +17,13 @@
 #include <map>
 
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/mapper-chips/nametable-font/nametable-font.hpp"
 
 namespace {
 
+using ember::contracts::hardware::StateReader;
+using ember::contracts::hardware::StateWriter;
 using ember::contracts::hardware::VideoSource;
 using ember::logic::hardware::mapper_chips::NametableFont;
 
@@ -132,6 +135,42 @@ TEST(NametableFont, PagedMonoPageOneAndSpritesFallBackToTheWindows) {
   chip.onVideoAddress(0x2005);
   chip.onVideoAddress(0x0150);
   EXPECT_FALSE(chip.readVideo(0x0150, source).has_value());
+}
+
+TEST(NametableFont, SavedModeAndFetchProgressComeBack) {
+  NametableFont saver;
+  saver.reset();
+  saver.writeRegister(0, 1);
+  fetchTile(saver, 0x2005);
+  StateWriter out;
+  saver.saveState(out);
+
+  NametableFont loader;
+  loader.reset();
+  StateReader in(out.data());
+  loader.loadState(in);
+  EXPECT_NO_THROW(in.finish());
+  FakeSource expectedSource;
+  FakeSource restoredSource;
+  saver.onVideoAddress(0x0150);
+  loader.onVideoAddress(0x0150);
+  const auto expected = saver.readVideo(0x0150, expectedSource);
+  const auto restored = loader.readVideo(0x0150, restoredSource);
+  ASSERT_TRUE(restored.has_value()) << "读档后要继续认出属性字节之后的背景图案读取";
+  EXPECT_EQ(*restored, *expected);
+  EXPECT_EQ(restoredSource.lastOffset, expectedSource.lastOffset);
+}
+
+TEST(NametableFont, AModeAboveThreeInTheStateIsRefused) {
+  StateWriter out;
+  out.section(ember::contracts::hardware::stateTag("NTFN"));
+  out.u8(4);
+  out.u16(0);
+  out.u8(0);
+  out.boolean(false);
+  NametableFont chip;
+  StateReader in(out.data());
+  EXPECT_THROW(chip.loadState(in), ember::shared::CoreError);
 }
 
 }  /* namespace */

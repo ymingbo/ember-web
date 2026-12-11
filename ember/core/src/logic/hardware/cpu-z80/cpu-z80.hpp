@@ -17,6 +17,7 @@
 #include <functional>
 
 #include "contracts/hardware/cpu-z80.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -44,6 +45,15 @@ class CpuZ80 final : public contracts::hardware::Z80Cpu {
    * 传空函数取消。
    */
   void setYield(std::function<bool()> predicate) { yield_ = std::move(predicate); }
+
+  /**
+   * 存档：全部寄存器（含影子寄存器、WZ、中断状态、
+   * 前缀）与已用的 T 状态数；让出条件由装配决定，不存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：读回 saveState 写出的状态；中断模式或前缀超出范围时抛 hardware.stateCorrupt。 */
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   // 标志位

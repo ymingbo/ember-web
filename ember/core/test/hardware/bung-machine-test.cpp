@@ -396,6 +396,7 @@ TEST(BungMachine, ADiskGameSwitchesToNtscWhenItStartsAndAHardResetGoesBackToDend
   for (int frame = 0; frame < 3; ++frame) rig.machine.runFrame();
   EXPECT_TRUE(rig.machine.ntsc());
   EXPECT_NEAR(rig.machine.framesPerSecond(), 60.0988, 0.001);
+  EXPECT_EQ(rig.machine.fixedRegion(), hw::Region::Ntsc) << "软盘游戏换成 NTSC 后制式跟着变";
   EXPECT_NEAR(static_cast<double>(frameTicks(rig)), 262.0 * 341.0 * 5.0, 200.0);
   rig.machine.powerOn();
   EXPECT_FALSE(rig.machine.ntsc());

@@ -19,6 +19,7 @@
 
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/parallel-port.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -58,6 +59,17 @@ class ExpioUm6576 final : public contracts::hardware::Device {
 
   /** 写入的锁存值（位 7 恒为 0）。 */
   [[nodiscard]] std::uint8_t latch() const { return latch_; }
+
+  /** 存档：锁存值；复位回调不触发，并口的线由并口自己复位。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("EXP6"));
+    out.u8(latch_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("EXP6"));
+    latch_ = in.u8();
+  }
 
  private:
   static constexpr std::uint8_t BIT_MOUSE_RESET = 0x02;

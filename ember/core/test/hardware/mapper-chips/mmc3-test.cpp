@@ -12,7 +12,9 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <vector>
 
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/lines/wired-or-line.hpp"
 #include "logic/hardware/mapper-chips/mmc3/mmc3.hpp"
 
@@ -21,6 +23,8 @@ namespace {
 using ember::contracts::hardware::BankSpace;
 using ember::contracts::hardware::CircuitMirroring;
 using ember::contracts::hardware::MapperCircuit;
+using ember::contracts::hardware::StateReader;
+using ember::contracts::hardware::StateWriter;
 using ember::logic::hardware::WiredOrIrqLine;
 using ember::logic::hardware::mapper_chips::Mmc3;
 
@@ -253,6 +257,34 @@ TEST(Mmc3, StateListsTheRegistersInAStableOrder) {
   EXPECT_EQ(fields[12].name, "irqEnabled");
   EXPECT_EQ(fields[13].name, "ramProtect");
   for (const auto& field : fields) EXPECT_FALSE(field.description.empty()) << field.name;
+}
+
+TEST(Mmc3, TheCircuitContractSavesAndRestoresTheRegistersAndTheRunningCounter) {
+  Rig saver;
+  saver.setRegister(6, 7);
+  saver.chip.writeRegister(0xA000, 1);
+  saver.chip.writeRegister(0xA001, 0xC0);
+  saver.chip.writeRegister(0xC000, 5);
+  saver.chip.writeRegister(0xC001, 0);
+  saver.chip.writeRegister(0xE001, 0);
+  saver.clockEdge();
+  saver.clockEdge();
+  StateWriter out;
+  static_cast<const MapperCircuit&>(saver.chip).saveState(out);
+
+  Rig loader;
+  StateReader in(out.data());
+  static_cast<MapperCircuit&>(loader.chip).loadState(in);
+  EXPECT_NO_THROW(in.finish());
+  const auto expected = static_cast<MapperCircuit&>(saver.chip).state();
+  const auto restored = static_cast<MapperCircuit&>(loader.chip).state();
+  ASSERT_EQ(restored.size(), expected.size());
+  for (std::size_t index = 0; index < expected.size(); ++index) EXPECT_EQ(restored[index].value, expected[index].value) << expected[index].name;
+  for (unsigned edge = 0; edge < 5; ++edge) {
+    saver.clockEdge();
+    loader.clockEdge();
+    EXPECT_EQ(loader.chip.irqCounter(), saver.chip.irqCounter());
+  }
 }
 
 }  // namespace

@@ -45,7 +45,8 @@ CpuDebugKit::CpuDebugKit(logic::hardware::CpuAddressBus& bus, logic::hardware::C
       peek_([this](std::uint16_t address) { return bus_.peek(address); }),
       recorders_(peek_),
       eventProbe_(*this),
-      probeHub_(breakpoints_, recorders_, events_, eventProbe_) {
+      accessProbe_(*this),
+      probeHub_(breakpoints_, recorders_, events_, eventProbe_, accesses_, accessProbe_) {
   breakpoints_.setContext(&context_);
   cpu_.setInterruptObserver(this);
   cpu_.setCallObserver(this);
@@ -71,9 +72,11 @@ void CpuDebugKit::beforeInstruction() {
   resetPending_ = false;
   const bool recording = recorders_.needsInstructionHook();
   const bool eventing = events_.active();
-  if (!recording && !eventing && !cdl_.active()) return;
+  const bool accessing = accesses_.active();
+  if (!recording && !eventing && !accessing && !cdl_.active()) return;
   const hw::CpuRegisters registers = cpu_.registers();
-  if (eventing) lastPc_ = registers.pc;
+  if (eventing || accessing) lastPc_ = registers.pc;
+  if (accessing) accesses_.setInstruction(registers.pc);
   if (recording) recorders_.onInstruction(registers);
   if (cdl_.active()) cdl_.onInstruction(registers, peek_);
 }
@@ -220,6 +223,27 @@ void CpuDebugKit::stopEventLog() {
 std::optional<hw::EventLogOutput> CpuDebugKit::eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const {
   if (!events_.exists()) return std::nullopt;
   return events_.output(fromFrame, maxEvents, currentPosition().frame);
+}
+
+void CpuDebugKit::startAccessLog(const hw::AccessLogSpec& spec) {
+  accesses_.start(spec);
+  refreshProbe();
+}
+
+void CpuDebugKit::stopAccessLog() {
+  accesses_.stop();
+  refreshProbe();
+}
+
+std::optional<hw::AccessLogOutput> CpuDebugKit::accessLog() const {
+  if (!accesses_.exists()) return std::nullopt;
+  return accesses_.output();
+}
+
+std::int64_t CpuDebugKit::evaluate(const std::string& expression) const {
+  const auto value = logic::machine_debug::Expression::parse(expression).evaluate(context_, logic::machine_debug::AccessValues{});
+  if (!value.has_value()) throw shared::CoreError(hw::ERROR_INVALID_CONDITION, "表达式求值失败：除以零或对零取余");
+  return *value;
 }
 
 void CpuDebugKit::recordAccessEvent(hw::AccessKind kind, std::uint16_t address, std::uint8_t value) {

@@ -26,7 +26,7 @@ using ember::test::differingRows;
 using ember::test::readReferenceFile;
 using ember::test::RealRomBench;
 
-const char* const FAMILY_BASIC_ROM = "nes-games/Family BASIC (Japan) (v3.0).nes";
+const char* const FAMILY_BASIC_ROM = "Family BASIC (Japan) (v3.0).nes";
 
 TEST(FamilyBasic, BootsAndShowsWhatIsTypedOnTheKeyboard) {
   const auto rom = readReferenceFile(FAMILY_BASIC_ROM);

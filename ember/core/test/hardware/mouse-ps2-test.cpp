@@ -221,4 +221,20 @@ TEST(MousePs2, TheMovementIsReleasedOverAboutAFrameSoTwoReadsBothSeeSome) {
   EXPECT_EQ(first + second, 100U) << "两次合起来正好是全部位移";
 }
 
+TEST(MousePs2, MovementsThatArriveTogetherAreReleasedOverTheFrameLikeOneBigMovement) {
+  MousePs2 mouse;
+  for (int index = 0; index < 6; ++index) mouse.move(1, 0, 0, 0);
+  Host host(mouse, 10000);
+  ASSERT_TRUE(host.send(0xEB));
+  for (int index = 0; index < 3; ++index) host.receive();
+  const unsigned first = host.receive();
+  host.waitUntil(30000);
+  ASSERT_TRUE(host.send(0xEB));
+  for (int index = 0; index < 3; ++index) host.receive();
+  const unsigned second = host.receive();
+  EXPECT_GT(first, 0U);
+  EXPECT_LT(first, 4U) << "同一时刻到达的 6 个计数不能一次全给出去，要和一个 6 的位移一样按时间放出";
+  EXPECT_EQ(first + second, 6U) << "两次合起来正好是全部位移";
+}
+
 }  /* namespace */

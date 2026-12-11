@@ -18,6 +18,7 @@
 
 #include "bootstrap/hardware/devices/declaration.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/keyboard-bung/keyboard-bung.hpp"
 
 namespace ember::bootstrap::hardware {
@@ -84,6 +85,19 @@ class KeyboardBungDevice final : public hw::CartridgeDevice, private hw::EventLi
 
   void releaseAll() override {
     for (unsigned code = 0; code < SCAN_CODES; ++code) keyboard_.setKey(static_cast<std::uint8_t>(code), false);
+  }
+
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DKBG"));
+    keyboard_.saveState(out);
+    hw::saveEvent(out, scheduler_, frameEvent_);
+  }
+
+  /* 调度器已按存档恢复了时钟，原来登记的事件已经丢弃，这里按原编号重新登记帧时钟。 */
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DKBG"));
+    keyboard_.loadState(in);
+    frameEvent_ = hw::loadEvent(in, scheduler_, *this);
   }
 
  private:

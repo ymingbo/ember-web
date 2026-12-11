@@ -54,6 +54,11 @@ class SpeechUnit {
   /** 把上次混音之后到现在的语音电平混进 samples（主机取声音时调用）。 */
   void mixInto(std::vector<float>& samples);
 
+  /** 存档：语音芯片与混音器。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  /** 读档：调度器已经按存档恢复了时钟。 */
+  void loadState(contracts::hardware::StateReader& in);
+
  private:
   /** 主机的调度器，取当前时间。 */
   contracts::hardware::Scheduler& scheduler_;

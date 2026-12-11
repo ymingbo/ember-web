@@ -21,6 +21,8 @@
 #include <array>
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** 步步高鼠标。 */
@@ -53,6 +55,41 @@ class MouseBbg final {
 
   /** 是否已接通，供测试。 */
   [[nodiscard]] bool active() const { return active_; }
+
+  /** 存档：是否接通、收发状态、位移与按键。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSBG"));
+    out.boolean(active_);
+    out.u8(static_cast<std::uint8_t>(state_));
+    out.u32(statusReads_);
+    out.u32(commandBits_);
+    out.u32(command_);
+    out.u32(lineReads_);
+    out.u32(frame_);
+    out.u32(framesLeft_);
+    out.bytes(data_);
+    out.i32(deltaX_);
+    out.i32(deltaY_);
+    out.u8(buttons_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSBG"));
+    active_ = in.boolean();
+    const std::uint8_t state = in.u8();
+    if (state > static_cast<std::uint8_t>(State::Transmit)) throw contracts::hardware::StateReader::corrupt("鼠标的状态超出范围");
+    state_ = static_cast<State>(state);
+    statusReads_ = in.u32();
+    commandBits_ = in.u32();
+    command_ = in.u32();
+    lineReads_ = in.u32();
+    frame_ = in.u32();
+    framesLeft_ = in.u32();
+    in.bytes(data_);
+    deltaX_ = in.i32();
+    deltaY_ = in.i32();
+    buttons_ = in.u8();
+  }
 
  private:
   enum class State : std::uint8_t { Idle, ReceiveCommand, Transmit };

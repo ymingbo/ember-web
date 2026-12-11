@@ -76,7 +76,7 @@ struct Rig {
     runtime = std::make_shared<ember::logic::runtime::SimulationRuntime>(std::move(options));
     manager = std::make_unique<ember::logic::media::MediaManager>(std::move(floppyStore), std::make_shared<ember::infra::media::DiskTapeStore>(errors),
                                                                   runtime, events, printer, catalog->tapeControl(),
-                                                                  std::vector<std::shared_ptr<ember::contracts::hardware::FloppyDrive>>{catalog->floppyDrive()}, errors, std::move(watchFactory), autoSave, retryInterval);
+                                                                  catalog->floppyDrives().units, errors, std::move(watchFactory), autoSave, retryInterval);
   }
 
   static std::string utf8(const std::filesystem::path& path) {
@@ -244,7 +244,7 @@ void writeDisk(Rig& rig, std::size_t offset, std::uint8_t value) {
 
 TEST(MediaManager, WithoutAMachineTheDriveStillTakesAndReleasesDisks) {
   Rig rig;
-  ASSERT_EQ(rig.manager->floppyStatus().drives.size(), 1U) << "软驱 A 一直存在，与主机无关";
+  ASSERT_EQ(rig.manager->floppyStatus().drives.size(), 2U) << "软驱 A 与软驱 B 一直存在，与主机无关";
   EXPECT_FALSE(rig.manager->floppyStatus().drives[0].inserted);
   const auto path = rig.write("a.img", makeImage());
   const auto inserted = rig.manager->floppyInsert(Rig::insertParams(path));
@@ -252,6 +252,20 @@ TEST(MediaManager, WithoutAMachineTheDriveStillTakesAndReleasesDisks) {
   api::MediaFloppyEjectParams eject;
   eject.drive = 0;
   EXPECT_FALSE(rig.manager->floppyEject(eject).status.inserted);
+}
+
+TEST(MediaManager, DriveBTakesADiskWithoutTouchingDriveA) {
+  Rig rig;
+  auto params = Rig::insertParams(rig.write("b.img", makeImage()));
+  params.drive = 1;
+  const auto result = rig.manager->floppyInsert(params);
+  EXPECT_EQ(result.status.drive, 1);
+  EXPECT_TRUE(result.status.inserted);
+  EXPECT_EQ(rig.events->last("media.changed")["drive"], 1);
+  const auto status = rig.manager->floppyStatus();
+  ASSERT_EQ(status.drives.size(), 2U);
+  EXPECT_FALSE(status.drives[0].inserted);
+  EXPECT_TRUE(status.drives[1].inserted);
 }
 
 TEST(MediaManager, TheDiskStaysInTheDriveWhenTheMachineIsReplacedOrRemoved) {
@@ -269,6 +283,47 @@ TEST(MediaManager, TheDiskStaysInTheDriveWhenTheMachineIsReplacedOrRemoved) {
   EXPECT_FALSE(rig.manager->floppyStatus().drives[0].motor);
 }
 
+TEST(MediaManager, LoadingAStatePutsBackTheDiskItWasSavedWithAndEjectsOneThatWasNotThere) {
+  Rig rig;
+  const auto first = rig.write("a.img", makeImage());
+  const auto second = rig.write("b.img", makeImage());
+  rig.bootMachine();
+  rig.runtime->powerOn(false);
+  rig.manager->floppyInsert(Rig::insertParams(first));
+  rig.runtime->saveState("withDisk");
+  rig.manager->floppyInsert(Rig::insertParams(second));
+  rig.runtime->loadState("withDisk");
+  auto status = rig.manager->floppyStatus().drives[0];
+  EXPECT_TRUE(status.inserted);
+  EXPECT_EQ(status.fileName, "a.img") << "读档自动换回存档时的那张盘";
+
+  api::MediaFloppyEjectParams eject;
+  eject.drive = 0;
+  rig.manager->floppyEject(eject);
+  rig.runtime->saveState("noDisk");
+  rig.manager->floppyInsert(Rig::insertParams(first));
+  rig.runtime->loadState("noDisk");
+  EXPECT_FALSE(rig.manager->floppyStatus().drives[0].inserted) << "存档时没有盘，读档后取出";
+}
+
+TEST(MediaManager, LoadingAStateWhoseDiskFileIsGoneOrChangedSizeIsRefusedAndPowersTheMachineOff) {
+  Rig rig;
+  const auto first = rig.write("a.img", makeImage());
+  const auto other = rig.write("other.img", makeImage());
+  rig.bootMachine();
+  rig.runtime->powerOn(false);
+  rig.manager->floppyInsert(Rig::insertParams(first));
+  rig.runtime->saveState("s");
+  rig.manager->floppyInsert(Rig::insertParams(other));
+  std::filesystem::remove(rig.dir.path() / "a.img");
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("s"); }), "runtime.stateIncompatible");
+  EXPECT_EQ(rig.runtime->status().power, "off");
+
+  rig.write("a.img", makeImage(720 * 1024));
+  rig.runtime->powerOn(false);
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("s"); }), "runtime.stateIncompatible") << "文件大小变了就不是同一张盘";
+}
+
 TEST(MediaManager, InsertsAnImageEvenWhilePoweredOff) {
   Rig rig;
   rig.bootMachine();
@@ -283,7 +338,7 @@ TEST(MediaManager, InsertsAnImageEvenWhilePoweredOff) {
   EXPECT_EQ(rig.events->last("media.changed")["device"], "floppy");
   EXPECT_EQ(rig.events->last("media.changed")["drive"], 0);
   const auto status = rig.manager->floppyStatus();
-  ASSERT_EQ(status.drives.size(), 1U);
+  ASSERT_EQ(status.drives.size(), 2U);
   EXPECT_TRUE(status.drives[0].inserted);
   EXPECT_EQ(rig.runtime->status().power, "off") << "插盘与电源无关";
 }
@@ -301,7 +356,7 @@ TEST(MediaManager, InsertRejectsBadFilesAndUnknownDrives) {
   EXPECT_EQ(errorCodeOf([&] { rig.manager->floppyInsert(Rig::insertParams((rig.dir.path() / "none.img").string())); }), api::ERROR_FILE_NOT_FOUND);
   EXPECT_EQ(errorCodeOf([&] { rig.manager->floppyInsert(Rig::insertParams(rig.write("empty.img", {}))); }), api::ERROR_IMAGE_INVALID);
   auto params = Rig::insertParams(rig.write("ok.img", makeImage()));
-  params.drive = 1;
+  params.drive = 2;
   EXPECT_EQ(errorCodeOf([&] { rig.manager->floppyInsert(params); }), api::ERROR_NO_DRIVE);
   EXPECT_FALSE(rig.manager->floppyStatus().drives[0].inserted) << "失败时驱动器不变";
 }
@@ -350,7 +405,7 @@ TEST(MediaManager, WriteProtectCanBeSwitchedOnAndOff) {
   EXPECT_EQ(rig.events->count("media.changed"), 2);
   params.writeProtected = false;
   EXPECT_FALSE(rig.manager->floppyWriteProtect(params).status.writeProtected);
-  params.drive = 1;
+  params.drive = 2;
   EXPECT_EQ(errorCodeOf([&] { rig.manager->floppyWriteProtect(params); }), api::ERROR_NO_DRIVE);
 }
 

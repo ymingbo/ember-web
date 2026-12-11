@@ -38,6 +38,10 @@ class FileManagerService {
   virtual FilemanagerUndoResult undo(const FilemanagerUndoParams& params) = 0;
   [[nodiscard]] virtual FilemanagerReadEntriesResult readEntries(const FilemanagerReadEntriesParams& params) = 0;
   virtual FilemanagerImportFilesResult importFiles(const FilemanagerImportFilesParams& params) = 0;
+  /** 把镜像里的一个文件存成调试输出目录下的文件。 */
+  virtual FilemanagerExportToOutputResult exportToOutput(const FilemanagerExportToOutputParams& params) = 0;
+  /** 把调试输出目录下的文件写进镜像。 */
+  virtual FilemanagerImportFromOutputResult importFromOutput(const FilemanagerImportFromOutputParams& params) = 0;
   virtual FilemanagerCreateImageResult createImage(const FilemanagerCreateImageParams& params) = 0;
   /** 目录里文件与文件夹的操作（作用在磁盘上的文件，不是镜像内部）。 */
   virtual FilemanagerRenameItemResult renameItem(const FilemanagerRenameItemParams& params) = 0;

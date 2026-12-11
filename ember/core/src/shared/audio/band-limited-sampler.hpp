@@ -21,7 +21,13 @@
 #include <cstdint>
 #include <vector>
 
+#include "shared/i18n/i18n.hpp"
+
+
+
 namespace ember::shared {
+
+using ::ember::i18n::tr;
 
 /** 带限降采样器。 */
 class BandLimitedSampler {
@@ -85,7 +91,7 @@ class BandLimitedSampler {
   static constexpr int TAPS = HALF_WIDTH * 2;
   /** 循环缓冲的大小：必须是 2 的幂且大于脉冲响应的跨度。 */
   static constexpr int RING_SIZE = 64;
-  static_assert(RING_SIZE == 64, "State::ring 的长度要与 RING_SIZE 一致");
+  static_assert(RING_SIZE == 64, "State::ring 的长度要与 RING_SIZE 一致");  // i18n-ignore：编译期提示给开发者
 
   [[nodiscard]] std::int64_t quantize(std::int64_t tick) const;
 

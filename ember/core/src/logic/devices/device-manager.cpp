@@ -17,8 +17,12 @@
 
 #include "contracts/devices/devices-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::devices {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace {
 
@@ -42,14 +46,14 @@ bool sameSetting(const api::TapeAttachmentSetting& left, const api::TapeAttachme
 /** 检查一个声音设备：标识与名称都不能为空，也不能超过长度上限。 */
 void validateEndpoint(const std::optional<api::AudioEndpoint>& endpoint, const char* label) {
   if (!endpoint.has_value()) return;
-  if (endpoint->id.empty() || endpoint->id.size() > MAX_ID_LENGTH) throw shared::CoreError(api::ERROR_INVALID_ATTACHMENT, std::string(label) + "的设备标识不合格");
-  if (endpoint->name.empty() || endpoint->name.size() > MAX_NAME_LENGTH) throw shared::CoreError(api::ERROR_INVALID_ATTACHMENT, std::string(label) + "的设备名称不合格");
+  if (endpoint->id.empty() || endpoint->id.size() > MAX_ID_LENGTH) throw shared::CoreError(api::ERROR_INVALID_ATTACHMENT, trf("{label}的设备标识不合格", {{"label", std::string(label)}}));
+  if (endpoint->name.empty() || endpoint->name.size() > MAX_NAME_LENGTH) throw shared::CoreError(api::ERROR_INVALID_ATTACHMENT, trf("{label}的设备名称不合格", {{"label", std::string(label)}}));
 }
 
 void validate(const api::TapeAttachmentSetting& tape) {
-  if (tape.source != SOURCE_VIRTUAL && tape.source != SOURCE_PHYSICAL) throw shared::CoreError(api::ERROR_INVALID_ATTACHMENT, "接入方式只能是虚拟设备或物理设备");
-  validateEndpoint(tape.input, "声音输入");
-  validateEndpoint(tape.output, "声音输出");
+  if (tape.source != SOURCE_VIRTUAL && tape.source != SOURCE_PHYSICAL) throw shared::CoreError(api::ERROR_INVALID_ATTACHMENT, tr("接入方式只能是虚拟设备或物理设备"));
+  validateEndpoint(tape.input, tr("声音输入"));
+  validateEndpoint(tape.output, tr("声音输出"));
 }
 
 api::TapeAttachmentSetting defaultSetting() {
@@ -116,7 +120,7 @@ void DeviceManager::apply() {
               std::string failure;
               auto source = audio_->openInput(id, failure);
               inputOpenFailed_ = source == nullptr;
-              if (source == nullptr) logError("devices.inputOpenFailed", "无法打开声音输入设备，磁带机没有声音输入", failure, name);
+              if (source == nullptr) logError("devices.inputOpenFailed", tr("无法打开声音输入设备，磁带机没有声音输入"), failure, name);
               return source;
             },
             name);
@@ -130,7 +134,7 @@ void DeviceManager::apply() {
           std::string failure;
           auto sink = audio_->openOutput(id, failure);
           outputOpenFailed_ = sink == nullptr;
-          if (sink == nullptr) logError("devices.outputOpenFailed", "无法打开声音输出设备，机器送出的磁带信号被丢弃", failure, name);
+          if (sink == nullptr) logError("devices.outputOpenFailed", tr("无法打开声音输出设备，机器送出的磁带信号被丢弃"), failure, name);
           return sink;
         });
       } else {
@@ -221,7 +225,7 @@ api::DevicesSetAttachmentResult DeviceManager::setAttachment(const api::DevicesS
   }
   if (changed) {
     std::string failure;
-    if (!store_->save(params.tape, failure)) logError("devices.saveFailed", "无法保存设备接入设置，设置只在本次运行里有效", failure, std::string());
+    if (!store_->save(params.tape, failure)) logError("devices.saveFailed", tr("无法保存设备接入设置，设置只在本次运行里有效"), failure, std::string());
     apply();
   }
   refreshPresence();
@@ -235,10 +239,10 @@ api::DevicesSetAttachmentResult DeviceManager::setAttachment(const api::DevicesS
 }
 
 api::DevicesListResult DeviceManager::list(const api::DevicesListParams& params) {
-  if (params.kind != "audioInput" && params.kind != "audioOutput") throw shared::CoreError(shared::ERROR_INVALID_PARAMS, "设备种类只能是声音输入或声音输出");
+  if (params.kind != "audioInput" && params.kind != "audioOutput") throw shared::CoreError(shared::ERROR_INVALID_PARAMS, tr("设备种类只能是声音输入或声音输出"));
   std::string failure;
   const auto devices = params.kind == "audioInput" ? audio_->inputs(failure) : audio_->outputs(failure);
-  if (devices.empty() && !failure.empty()) throw shared::CoreError(api::ERROR_ENUMERATION_FAILED, "无法列出声音设备：" + failure);
+  if (devices.empty() && !failure.empty()) throw shared::CoreError(api::ERROR_ENUMERATION_FAILED, trf("无法列出声音设备：{failure}", {{"failure", failure}}));
   api::DevicesListResult result;
   for (const auto& device : devices) {
     api::AudioDevice item{device.id, device.name, device.isDefault, device.available};

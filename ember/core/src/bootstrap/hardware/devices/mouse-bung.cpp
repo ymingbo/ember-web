@@ -64,6 +64,20 @@ class MouseBungDevice final : public hw::CartridgeDevice {
     return true;
   }
 
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DMBG"));
+    mouse_.saveState(out);
+    out.bytes(report_);
+  }
+
+  /* 位移的小数余量不存，读档后从零重新累积。 */
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DMBG"));
+    mouse_.loadState(in);
+    in.bytes(report_);
+    motion_.reset();
+  }
+
  private:
   MouseBung mouse_;
   /** 界面的鼠标事件到整数位移的换算。 */

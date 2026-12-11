@@ -1,0 +1,99 @@
+{
+  "$comment": "states 模块：即时存档。把主机与卡带的状态存成文件：10 个存档槽（放在用户数据目录，按机型与卡带分开）与用户选定的 .es 文件；读档恢复到主机。内存里按名字的存档在 runtime.saveState，只给调试服务用。规则见 docs/04-调试服务.md 第 4.12 节。",
+  "module": "states",
+  "types": {
+    "SlotInfo": {
+      "type": "object",
+      "description": "一个存档槽。",
+      "properties": {
+        "slot": { "type": "integer", "minimum": 1, "maximum": 10, "description": "槽号" },
+        "used": { "type": "boolean", "description": "槽里有没有存档" },
+        "savedAt": { "type": "integer", "minimum": 0, "description": "存档的时间（Unix 时间，秒）；空槽省略" },
+        "frame": { "type": "integer", "minimum": 0, "description": "存档时的帧号；空槽省略" }
+      },
+      "required": ["slot", "used"]
+    }
+  },
+  "requests": {
+    "slots": {
+      "description": "列出现在这台主机（机型与卡带）的 10 个存档槽。supported 为 false 时（没有开机、或机型与卡带不支持即时存档）所有槽都按空槽返回。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "supported": { "type": "boolean", "description": "现在能不能存档与读档" },
+          "slots": { "type": "array", "items": { "$ref": "#/types/SlotInfo" }, "description": "10 个槽，按槽号升序" }
+        },
+        "required": ["supported", "slots"]
+      },
+      "errors": []
+    },
+    "saveSlot": {
+      "description": "把现在的状态存进一个槽（同一个槽里原有的存档被替换）。主机要通电，机型与卡带要支持即时存档。",
+      "params": { "type": "object", "properties": { "slot": { "type": "integer", "minimum": 1, "maximum": 10, "description": "槽号" } }, "required": ["slot"] },
+      "result": { "type": "object", "properties": { "slot": { "$ref": "#/types/SlotInfo", "description": "存好之后的槽" } }, "required": ["slot"] },
+      "errors": ["states.fileFailed", "states.noMachine", "states.notPowered", "states.unsupported"]
+    },
+    "loadSlot": {
+      "description": "读一个槽里的存档：恢复到主机，运行与暂停的模式不变。槽是空的时返回 states.slotEmpty。",
+      "params": { "type": "object", "properties": { "slot": { "type": "integer", "minimum": 1, "maximum": 10, "description": "槽号" } }, "required": ["slot"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["states.slotEmpty", "states.invalidFile", "states.mismatch", "states.fileFailed", "states.noMachine", "states.unsupported", "states.incompatible"]
+    },
+    "saveFile": {
+      "description": "把现在的状态存成一个文件（扩展名 .es）；路径只来自用户在系统窗口里的选择，界面不能指定。主机要通电，机型与卡带要支持即时存档。",
+      "mainOnly": true,
+      "params": { "type": "object", "properties": { "path": { "type": "string", "minLength": 1, "description": "文件的路径" } }, "required": ["path"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["states.fileFailed", "states.noMachine", "states.notPowered", "states.unsupported"]
+    },
+    "loadFile": {
+      "description": "读一个 .es 文件里的存档，恢复到主机；文件必须是现在这个机型与卡带存的，否则返回 states.mismatch。路径只来自用户在系统窗口里的选择，界面不能指定。",
+      "mainOnly": true,
+      "params": { "type": "object", "properties": { "path": { "type": "string", "minLength": 1, "description": "文件的路径" } }, "required": ["path"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["states.invalidFile", "states.mismatch", "states.fileFailed", "states.noMachine", "states.unsupported", "states.incompatible"]
+    },
+    "export": {
+      "description": "把现在的状态存成调试输出目录下的一个文件（文件名只能含字母、数字、点、下划线、短横线与空格，不含目录），格式同 saveFile。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，建议以 .es 结尾" } }, "required": ["file"] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "保存的文件的完整路径" },
+          "size": { "type": "integer", "minimum": 1, "description": "文件的字节数" }
+        },
+        "required": ["file", "size"]
+      },
+      "errors": ["states.fileFailed", "states.invalidFileName", "states.noMachine", "states.notPowered", "states.unsupported"]
+    },
+    "import": {
+      "description": "读调试输出目录下的一个 .es 文件，恢复到主机；规则同 loadFile。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，在调试输出目录里" } }, "required": ["file"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["states.invalidFile", "states.invalidFileName", "states.fileNotFound", "states.mismatch", "states.fileFailed", "states.noMachine", "states.unsupported", "states.incompatible"]
+    }
+  },
+  "mainRequests": {
+    "openSaveFile": {
+      "description": "弹出系统的保存文件窗口（.es 文件），把用户选定的路径交给 states.saveFile；用户取消选择时 canceled 为 true，不是错误。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "canceled": { "type": "boolean", "description": "用户是否取消了选择" } }, "required": ["canceled"] },
+      "errors": ["states.fileFailed", "states.noMachine", "states.notPowered", "states.unsupported"]
+    },
+    "openLoadFile": {
+      "description": "弹出系统的文件选择窗口（.es 文件），把用户选定的文件交给 states.loadFile；用户取消选择时 canceled 为 true，不是错误。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "canceled": { "type": "boolean", "description": "用户是否取消了选择" } }, "required": ["canceled"] },
+      "errors": ["states.invalidFile", "states.mismatch", "states.fileFailed", "states.noMachine", "states.unsupported", "states.incompatible"]
+    }
+  },
+  "events": {
+    "slotsChanged": {
+      "description": "存档槽的内容变了（存档成功之后）；界面据此刷新菜单里的槽。",
+      "data": { "type": "object", "properties": {}, "required": [] }
+    }
+  }
+}

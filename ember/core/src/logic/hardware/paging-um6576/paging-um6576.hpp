@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "contracts/hardware/device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -25,7 +26,7 @@ class PagingUm6576 final : public contracts::hardware::Device {
   /** 窗口个数。 */
   static constexpr unsigned WINDOW_COUNT = 8;
   /** 页大小。 */
-  static constexpr std::uint32_t ROM_PAGE_SIZE = 0x1000;
+  static constexpr std::uint32_t WINDOW_PAGE_SIZE = 0x1000;
   /** 第一个扩展 RAM 页号。 */
   static constexpr std::uint8_t FIRST_RAM_PAGE = 0x80;
   /** 第一个窗口的 CPU 地址。 */
@@ -64,9 +65,20 @@ class PagingUm6576 final : public contracts::hardware::Device {
    */
   [[nodiscard]] Location resolve(std::uint16_t address) const {
     const std::uint8_t page = banks_[(address >> 12) & 7];
-    const std::uint32_t inPage = address & (ROM_PAGE_SIZE - 1);
-    if (page >= FIRST_RAM_PAGE) return Location{true, static_cast<std::uint32_t>(page - FIRST_RAM_PAGE) * ROM_PAGE_SIZE + inPage};
-    return Location{false, static_cast<std::uint32_t>(page) * ROM_PAGE_SIZE + inPage};
+    const std::uint32_t inPage = address & (WINDOW_PAGE_SIZE - 1);
+    if (page >= FIRST_RAM_PAGE) return Location{true, static_cast<std::uint32_t>(page - FIRST_RAM_PAGE) * WINDOW_PAGE_SIZE + inPage};
+    return Location{false, static_cast<std::uint32_t>(page) * WINDOW_PAGE_SIZE + inPage};
+  }
+
+  /** 存档：八个窗口寄存器。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("PAG6"));
+    out.bytes(banks_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("PAG6"));
+    in.bytes(banks_);
   }
 
  private:

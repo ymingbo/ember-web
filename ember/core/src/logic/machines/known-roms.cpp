@@ -13,7 +13,15 @@
 #include <algorithm>
 #include <array>
 
+#include "shared/i18n/i18n.hpp"
+
+
+
 namespace ember::logic::machines {
+
+using ::ember::i18n::tr;
+
+using ::ember::i18n::trNoop;
 
 namespace {
 
@@ -21,8 +29,8 @@ namespace {
 constexpr std::array<KnownRom, 26> KNOWN_ROMS{{
     {0x40A4C574U, "sb97", "SB97"},
     {0xE07BD2C3U, "sb2000", "SB2000"},
-    {0xB3D11A3CU, "bbg1", "软驱一号"},
-    {0x8C8FE800U, "bbg98", "98型"},
+    {0xB3D11A3CU, "bbg1", trNoop("软驱一号")},
+    {0x8C8FE800U, "bbg98", trNoop("98型")},
     {0xFE31765BU, "pec9588", "PEC-9588"},
     {0x6EEF8BB7U, "pec586", "PEC-586"},
     {0x05F958C4U, "pec586", "PEC-686F"},
@@ -41,10 +49,10 @@ constexpr std::array<KnownRom, 26> KNOWN_ROMS{{
     {0xD6F01F26U, "cec1", "V1.21"},
     {0x8F8FBB4CU, "cece", "CEC-E V1.0"},
     {0x979A6ECCU, "cec2000", "CEC-2000 V3.0"},
-    {0xBA210588U, "apple2", "苹果 II"},
-    {0x1D05C1B1U, "apple2plus", "苹果 II+"},
-    {0x281592E5U, "apple2e", "苹果 IIe"},
-    {0x1D70B193U, "apple2ee", "苹果 IIe（增强版）"},
+    {0xBA210588U, "apple2", trNoop("苹果 II")},
+    {0x1D05C1B1U, "apple2plus", trNoop("苹果 II+")},
+    {0x281592E5U, "apple2e", trNoop("苹果 IIe")},
+    {0x1D70B193U, "apple2ee", trNoop("苹果 IIe（增强版）")},
 }};
 
 }  // namespace
@@ -57,7 +65,10 @@ std::optional<KnownRom> findKnownRom(std::uint32_t crc32) {
 
 std::string romLabel(std::uint32_t crc32, const std::string& fileName) {
   const auto rom = findKnownRom(crc32);
-  if (rom) return std::string(rom->version);
+  if (rom) {
+    const std::string key(rom->version);
+    return tr(key.c_str());
+  }
   return fileName;
 }
 

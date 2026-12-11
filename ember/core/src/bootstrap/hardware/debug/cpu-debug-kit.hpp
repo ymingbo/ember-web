@@ -24,6 +24,7 @@
 #include "contracts/hardware/machine-debugger.hpp"
 #include "logic/hardware/bus/mapped-bus.hpp"
 #include "logic/hardware/cpu-6502/cpu-6502.hpp"
+#include "logic/machine-debug/access-log.hpp"
 #include "logic/machine-debug/breakpoint-table.hpp"
 #include "logic/machine-debug/call-tracker.hpp"
 #include "logic/machine-debug/code-data-log.hpp"
@@ -49,7 +50,7 @@ contracts::hardware::StateField field(const char* name, std::int64_t value, cons
 }  // namespace debugging
 
 /** 以 6502 为 CPU 的主机共用的调试部件。 */
-class CpuDebugKit final : private contracts::hardware::InterruptObserver, private contracts::hardware::CallObserver {
+class CpuDebugKit final : public contracts::hardware::DebugExtensions, private contracts::hardware::InterruptObserver, private contracts::hardware::CallObserver {
  public:
   /** 取当前扫描位置的函数，由主机型号按自己的 PPU 提供。 */
   using VideoPositionFunction = std::function<contracts::hardware::VideoPosition()>;
@@ -147,6 +148,17 @@ class CpuDebugKit final : private contracts::hardware::InterruptObserver, privat
   void stopEventLog();
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const;
 
+  // DebugExtensions
+  void setReadPatches(std::vector<contracts::hardware::ReadPatch> patches) override { bus_.setReadPatches(std::move(patches)); }
+  void startAccessLog(const contracts::hardware::AccessLogSpec& spec) override;
+  void stopAccessLog() override;
+  [[nodiscard]] std::optional<contracts::hardware::AccessLogOutput> accessLog() const override;
+  [[nodiscard]] std::int64_t evaluate(const std::string& expression) const override;
+  [[nodiscard]] contracts::hardware::AudioDebugPort* audioPort() const override { return audio_; }
+
+  /** 设置主机的声音芯片的调试接口；主机型号在构造时调用一次，没有可调试的声音芯片就不设。 */
+  void setAudioDebug(contracts::hardware::AudioDebugPort* audio) { audio_ = audio; }
+
   /** CPU 状态模块 cpu 的读。 */
   [[nodiscard]] std::vector<contracts::hardware::StateField> readCpuState() const;
 
@@ -176,6 +188,16 @@ class CpuDebugKit final : private contracts::hardware::InterruptObserver, privat
     CpuDebugKit& kit_;
   };
 
+  /** 总线访问记进访问记录的探针。 */
+  class AccessLogProbe final : public contracts::hardware::AccessProbe {
+   public:
+    explicit AccessLogProbe(CpuDebugKit& kit) : kit_(kit) {}
+    void onAccess(contracts::hardware::AccessKind kind, std::uint16_t address, std::uint8_t value) override { kit_.accesses_.onAccess(kind, address, value, kit_.cpu_.registers().cycles); }
+
+   private:
+    CpuDebugKit& kit_;
+  };
+
   // InterruptObserver
   void onInterrupt(contracts::hardware::InterruptKind kind, std::uint16_t returnAddress, std::uint16_t handler) override;
   // CallObserver
@@ -184,7 +206,7 @@ class CpuDebugKit final : private contracts::hardware::InterruptObserver, privat
   void onResetBegin() override;
   void onReset() override;
 
-  /** 有读写断点、I/O 记录或事件记录时在 CPU 总线上安装探针，没有时去掉。 */
+  /** 有读写断点、I/O 记录、事件记录或访问记录时在 CPU 总线上安装探针，没有时去掉。 */
   void refreshProbe();
 
   [[nodiscard]] contracts::hardware::VideoPosition currentPosition() const { return position_ ? position_() : contracts::hardware::VideoPosition{}; }
@@ -201,6 +223,8 @@ class CpuDebugKit final : private contracts::hardware::InterruptObserver, privat
   logic::machine_debug::RecorderTable recorders_;
   logic::machine_debug::EventLog events_;
   EventProbe eventProbe_;
+  logic::machine_debug::AccessLog accesses_;
+  AccessLogProbe accessProbe_;
   logic::machine_debug::ProbeHub probeHub_;
   logic::machine_debug::CodeDataLog cdl_;
   logic::machine_debug::CallTracker tracker_;
@@ -209,7 +233,11 @@ class CpuDebugKit final : private contracts::hardware::InterruptObserver, privat
   std::optional<std::uint16_t> skipExecuteAt_;
   /** 刚复位完成、第一条指令还没有执行，等着查复位断点。 */
   bool resetPending_{false};
-  /** 最近一条指令开始时的 PC，事件记录说明是哪条指令访问的（只在事件记录进行时更新）。 */
+  /** 声音芯片的调试接口，由主机型号设置；没有时为空。 */
+  contracts::hardware::AudioDebugPort* audio_{nullptr};
+  /**
+   * 最近一条指令开始时的 PC，事件记录与访问记录说明是哪条指令访问的（只在这两项记录进行时更新）。
+   */
   std::uint16_t lastPc_{0};
 };
 

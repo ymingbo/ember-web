@@ -19,6 +19,8 @@
 #include <array>
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** TMS5220 式的 LPC 合成器。 */
@@ -47,6 +49,50 @@ class TmsSynth final {
 
   /** 合成下一个采样，范围约 -FULL_SCALE 到 FULL_SCALE。 */
   int sample();
+
+  /** 存档：目标参数、当前参数、滤波器与随机数。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("TMSS"));
+    out.i32(target_.energy);
+    out.i32(target_.pitch);
+    for (const int value : target_.k) out.i32(value);
+    out.boolean(newSilence_);
+    out.boolean(newUnvoiced_);
+    out.boolean(oldSilence_);
+    out.boolean(oldUnvoiced_);
+    out.boolean(inhibit_);
+    out.boolean(unvoiced_);
+    out.i32(energy_);
+    out.i32(pitch_);
+    for (const int value : k_) out.i32(value);
+    out.i32(previousEnergy_);
+    out.i32(pitchCount_);
+    out.u32(sampleIndex_);
+    for (const int value : x_) out.i32(value);
+    out.u16(random_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("TMSS"));
+    target_.energy = in.i32();
+    target_.pitch = in.i32();
+    for (int& value : target_.k) value = in.i32();
+    newSilence_ = in.boolean();
+    newUnvoiced_ = in.boolean();
+    oldSilence_ = in.boolean();
+    oldUnvoiced_ = in.boolean();
+    inhibit_ = in.boolean();
+    unvoiced_ = in.boolean();
+    energy_ = in.i32();
+    pitch_ = in.i32();
+    for (int& value : k_) value = in.i32();
+    previousEnergy_ = in.i32();
+    pitchCount_ = in.i32();
+    sampleIndex_ = in.u32();
+    if (pitchCount_ < 0) throw contracts::hardware::StateReader::corrupt("语音合成器的音高计数不能是负数");
+    for (int& value : x_) value = in.i32();
+    random_ = in.u16();
+  }
 
  private:
   /** 插值周期开始：按右移量把当前参数向目标靠近。 */

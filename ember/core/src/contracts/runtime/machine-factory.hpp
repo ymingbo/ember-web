@@ -36,9 +36,10 @@ class MachineFactory {
   /**
    * 创建主机：已装配好芯片与总线，没有通电，卡槽是空的。
    * @param host 主机型号名，如 fc。
+   * @param region 制式：有卡槽的经典 FC 按它装配 CPU、PPU 的分频与每帧的行数。
    * @throws shared::CoreError runtime.hostUnsupported：程序里没有这个型号。
    */
-  [[nodiscard]] virtual std::unique_ptr<hardware::Machine> create(const std::string& host) const = 0;
+  [[nodiscard]] virtual std::unique_ptr<hardware::Machine> create(const std::string& host, hardware::Region region) const = 0;
 
   /**
    * 创建整机机型的主机：ROM 在主板上，没有卡带，没有通电。

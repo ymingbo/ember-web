@@ -17,6 +17,7 @@
 
 #include "bootstrap/hardware/devices/declaration.hpp"
 #include "bootstrap/hardware/fdc-unit.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
@@ -90,6 +91,21 @@ class FdcDevice final : public hw::CartridgeDevice {
 
   void setEventListener(std::function<void(std::string_view)> listener) override {
     interrupts_.listener = std::move(listener);
+  }
+
+  /* 盘片与驱动器的机械状态跟在控制器前面：读档时盘片不同就经介质还原换回存档时的那张。 */
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DFDC"));
+    saveFloppyIdentity(out, bay_.drive());
+    saveFloppyMechanics(out, bay_.drive());
+    fdc_.saveState(out);
+  }
+
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DFDC"));
+    checkFloppyIdentity(in, bay_.drive(), "软驱");
+    loadFloppyMechanics(in, bay_.drive());
+    fdc_.loadState(in);
   }
 
  private:

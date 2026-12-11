@@ -15,6 +15,7 @@
 #include <cstdint>
 
 #include "contracts/hardware/device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -48,6 +49,18 @@ class SysinitUm6576 final : public contracts::hardware::Device {
 
   /** 识别进度：0 没有开始，1 已收到第一个值，2 已进入 6576 模式。 */
   [[nodiscard]] unsigned state() const { return state_; }
+
+  /** 存档：识别进度。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("SIN6"));
+    out.u32(state_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("SIN6"));
+    state_ = in.u32();
+    if (state_ > 2) throw contracts::hardware::StateReader::corrupt("初始设置的识别进度超出范围");
+  }
 
  private:
   unsigned state_{0};

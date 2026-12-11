@@ -160,6 +160,25 @@ TEST(InesParser, ANes20MarkerWhoseSizesExceedTheFileFallsBackToInes1) {
   EXPECT_EQ(image.description.variant, 0U);
 }
 
+TEST(InesParser, TheRegionComesFromByte12OfNes20AndByte9OfInes1) {
+  using ember::contracts::hardware::Region;
+  EXPECT_EQ(parseInes(makeFile(1, 1)).description.region, Region::Ntsc);
+  auto nes2 = makeFile(1, 1, 0x00, 0x08);
+  nes2[12] = 1;
+  EXPECT_EQ(parseInes(nes2).description.region, Region::Pal);
+  nes2[12] = 2;
+  EXPECT_EQ(parseInes(nes2).description.region, Region::Ntsc) << "多制式按 NTSC";
+  nes2[12] = 3;
+  EXPECT_EQ(parseInes(nes2).description.region, Region::Dendy);
+  EXPECT_EQ(parseInes(makeFile(1, 1, 0, 0, 0, 0x01)).description.region, Region::Pal);
+}
+
+TEST(InesParser, AnInes1HeaderWithGarbageInItsLastBytesDoesNotDeclareAPalRegion) {
+  auto file = makeFile(1, 1, 0, 0, 0, 0x01);
+  file[12] = 'e';
+  EXPECT_EQ(parseInes(file).description.region, ember::contracts::hardware::Region::Ntsc);
+}
+
 TEST(InesParser, Nes20GivesTheRamSizesAndInes1LeavesThemUnspecified) {
   auto file = makeFile(1, 1, 0x00, 0x08);
   file[10] = 0x71;  // PRG RAM 为 64<<1，PRG NVRAM 为 64<<7

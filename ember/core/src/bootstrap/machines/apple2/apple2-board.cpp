@@ -77,6 +77,46 @@ Apple2Board::Apple2Board(std::vector<std::uint8_t> rom, const std::array<std::ui
   }
 }
 
+void Apple2Board::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("AP2B"));
+  out.block(ram_);
+  out.block(languageCard_);
+  out.boolean(switches_.text);
+  out.boolean(switches_.mixed);
+  out.boolean(switches_.page2);
+  out.boolean(switches_.hires);
+  for (const bool annunciator : switches_.annunciators) out.boolean(annunciator);
+  out.boolean(switches_.lcReadRam);
+  out.boolean(switches_.lcWriteRam);
+  out.boolean(switches_.lcBank2);
+  out.u32(switches_.lcPreWrite);
+  out.boolean(tapeOutput_);
+  out.boolean(button0_);
+  out.boolean(button1_);
+  out.bytes(paddleValues_);
+  out.i64(paddleTrigger_);
+}
+
+void Apple2Board::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("AP2B"));
+  in.fillBlock(ram_);
+  in.fillBlock(languageCard_);
+  switches_.text = in.boolean();
+  switches_.mixed = in.boolean();
+  switches_.page2 = in.boolean();
+  switches_.hires = in.boolean();
+  for (bool& annunciator : switches_.annunciators) annunciator = in.boolean();
+  switches_.lcReadRam = in.boolean();
+  switches_.lcWriteRam = in.boolean();
+  switches_.lcBank2 = in.boolean();
+  switches_.lcPreWrite = in.u32();
+  tapeOutput_ = in.boolean();
+  button0_ = in.boolean();
+  button1_ = in.boolean();
+  in.bytes(paddleValues_);
+  paddleTrigger_ = in.i64();
+}
+
 void Apple2Board::reset(bool power) {
   if (power) {
     // 真机的 DRAM 上电不归零：填入固定种子的伪随机值，开机画面是每次相同的杂字符。

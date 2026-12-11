@@ -18,6 +18,7 @@
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/serial-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -58,6 +59,19 @@ class MouseUm6576 final : public contracts::hardware::Device, public contracts::
 
   /** 是否选择了鼠标（$4023 位 0）。 */
   [[nodiscard]] bool mouseSelected() const { return select_; }
+
+  /** 存档：选择位与最近收到的数据。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSE6"));
+    out.boolean(select_);
+    out.u8(data_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSE6"));
+    select_ = in.boolean();
+    data_ = in.u8();
+  }
 
  private:
   static constexpr std::uint16_t ADDRESS_SELECT = 0x4023;

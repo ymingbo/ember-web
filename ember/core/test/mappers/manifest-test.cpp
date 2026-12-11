@@ -347,7 +347,7 @@ TEST(Manifest, ParsesDeclaredRegistersTablesStateInitialsAndTape) {
   ])");
   manifest["state"] = json::parse(R"([{ "name": "pal", "bits": 8, "initial": 255, "description": "x" }, { "name": "ticks", "bits": 8, "description": "y" }, { "name": "samples", "bits": 32, "description": "z" }])");
   manifest["tables"] = json::parse(R"([{ "id": "pal", "index": [{ "from": "state", "name": "pal" }, { "from": "address", "shift": 1, "bits": 2 }, { "from": "data", "shift": 0, "bits": 4 }, { "from": "tape" }], "bits": 8 }])");
-  manifest["tape"] = json::parse(R"({ "comparator": { "low": -1000, "high": -999, "invert": true }, "timer": { "samples": "samples", "ticks": "ticks", "scale": [1764, 960], "irq": true } })");
+  manifest["tape"] = json::parse(R"({ "comparator": { "low": -1000, "high": -999, "invert": true, "adaptive": { "releaseMs": 20 } }, "timer": { "samples": "samples", "ticks": "ticks", "scale": [1764, 960], "irq": true } })");
   const Manifest parsed = parseManifest(manifest.dump());
   ASSERT_EQ(parsed.registers.size(), 4U);
   EXPECT_EQ(parsed.registers[0].readAction.kind, ReadKind::Value);
@@ -376,6 +376,7 @@ TEST(Manifest, ParsesDeclaredRegistersTablesStateInitialsAndTape) {
   ASSERT_TRUE(parsed.tape.has_value());
   EXPECT_EQ(parsed.tape->comparator->low, -1000);
   EXPECT_TRUE(parsed.tape->comparator->invert);
+  EXPECT_EQ(parsed.tape->comparator->adaptiveMs, 20U);
   EXPECT_EQ(parsed.tape->timer->samples, "samples");
   EXPECT_EQ(parsed.tape->timer->scaleNumerator, 1764U);
   EXPECT_EQ(parsed.tape->timer->scaleDenominator, 960U);
@@ -453,6 +454,9 @@ TEST(ManifestErrors, RejectsBadTablesAndTape) {
   expectInvalid(tape(R"({})"), "至少要写 comparator、timer 之一");
   expectInvalid(tape(R"({ "comparator": { "low": 5, "high": 5 } })"), "low 必须小于 high");
   expectInvalid(tape(R"({ "comparator": { "low": -40000, "high": 5 } })"), "comparator.low");
+  expectInvalid(tape(R"({ "comparator": { "low": -1, "high": 5, "adaptive": { "releaseMs": 0 } } })"), "adaptive.releaseMs");
+  expectInvalid(tape(R"({ "comparator": { "low": -1, "high": 5, "adaptive": { "releaseMs": 2000 } } })"), "adaptive.releaseMs");
+  expectInvalid(tape(R"({ "comparator": { "low": -1, "high": 5, "adaptive": {} } })"), "adaptive.releaseMs");
   expectInvalid(tape(R"({ "timer": { "samples": "a", "ticks": "a", "scale": [1, 1] } })"), "samples 与 ticks 不能是同一个状态");
   expectInvalid(tape(R"({ "timer": { "samples": "a", "ticks": "nothing", "scale": [1, 1] } })"), "引用了不存在的状态：nothing");
   expectInvalid(tape(R"({ "timer": { "samples": "a", "ticks": "b", "scale": [1, 0] } })"), "scale[1]");
@@ -565,6 +569,12 @@ TEST(Manifest, ParsesHardwareWithTimingPortsAndDevicesOnTheCartridgeBus) {
   EXPECT_TRUE(parseManifest(base().dump()).hardware.empty()) << "没有 hardware 的清单没有声明任何硬件";
 }
 
+TEST(Manifest, APalTimingIsParsed) {
+  json manifest = base();
+  manifest["hardware"] = json::parse(R"({ "timing": { "region": "pal" } })");
+  EXPECT_EQ(parseManifest(manifest.dump()).hardware.region, ember::contracts::hardware::Region::Pal);
+}
+
 TEST(Manifest, AMatchRuleSelectsItsProfileAndOtherRulesUseTheTopLevelHardware) {
   json manifest = base();
   manifest["hardware"] = json::parse(R"({ "timing": { "region": "dendy" } })");
@@ -601,8 +611,10 @@ TEST(ManifestErrors, RejectsBadHardware) {
     return manifest;
   };
   expectInvalid(withHardware(R"({ "cpu": "6502" })"), "manifest.hardware.cpu");
-  expectInvalid(withHardware(R"({ "timing": { "region": "pal" } })"), "region");
+  expectInvalid(withHardware(R"({ "timing": { "region": "secam" } })"), "region");
   expectInvalid(withHardware(R"({ "timing": { "region": "ntsc", "frameLines": 312 } })"), "frameLines 只用于 dendy");
+  expectInvalid(withHardware(R"({ "timing": { "region": "pal", "frameLines": 312 } })"), "frameLines 只用于 dendy");
+  expectInvalid(withHardware(R"({ "timing": { "region": "pal-d" } })"), "region");
   expectInvalid(withHardware(R"({ "timing": { "region": "dendy", "frameLines": 311 } })"), "frameLines");
   expectInvalid(withHardware(R"({ "timing": { "region": "dendy", "frameLines": 314 } })"), "frameLines");
   expectInvalid(withHardware(R"({ "bus": [{ "id": "a", "device": "d", "range": "$4200-$42FF" }] })"), "要么都写");

@@ -34,7 +34,7 @@ constexpr std::uint8_t DATA_BIT = 0x01;
 
 /** 【Web 移植补丁】事件里带的是不是画面绝对坐标（未捕获 Pointer Lock 的普通鼠标）。 */
 bool hasPointer(const hw::MouseInput& input) {
-  return input.kind == hw::MouseKind::Move && input.x >= 0 && input.y >= 0;
+  return input.kind == hw::MouseKind::Move && input.hasPointer;
 }
 
 /** 把一步里的按键换成鼠标模块的按键位；这种鼠标没有中键。 */
@@ -83,6 +83,7 @@ class MouseYuxingDevice final : public hw::PortDevice {
 
   bool mouse(const hw::MouseInput& input) override {
     noteConnection(input, connected_);
+    mouse_.setPacketMotion(input.packetMotion);
     /* 【Web 移植补丁】未捕获 Pointer Lock 时浏览器只给画面绝对坐标（x、y 有效，
        dx、dy 恒为 0），桌面版靠系统给的位移，两条路在这里分流。
        判据必须是「有没有绝对坐标」（x >= 0），不能看「本步位移是否为 0」：
@@ -105,6 +106,20 @@ class MouseYuxingDevice final : public hw::PortDevice {
   /** 鼠标插在手柄插座上：界面捕获鼠标期间接通并占用插座，没有捕获时不驱动任何位。 */
   [[nodiscard]] std::optional<hw::PadSocket> padSocket() const override {
     return hw::PadSocket{readAddress_ == PORT_4017_ADDRESS ? 1U : 0U, hw::PadOccupant::Mouse, connected_};
+  }
+
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DMYX"));
+    mouse_.saveState(out);
+    out.i64(frame_);
+  }
+
+  /* 位移的小数余量不存，读档后从零重新累积；接通状态由界面的捕获决定，保持现状。 */
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DMYX"));
+    mouse_.loadState(in);
+    frame_ = in.i64();
+    motion_.reset();
   }
 
  private:

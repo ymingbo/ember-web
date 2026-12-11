@@ -105,6 +105,78 @@ CecBoard::CecBoard(std::vector<std::uint8_t> rom, const hw::Clock& clock, logic:
   }
 }
 
+void CecBoard::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("CECB"));
+  out.u8(static_cast<std::uint8_t>(model_));
+  out.block(ram_);
+  out.block(languageCard_);
+  out.block(aux_);
+  out.block(auxLanguageCard_);
+  out.boolean(switches_.text);
+  out.boolean(switches_.mixed);
+  out.boolean(switches_.page2);
+  out.boolean(switches_.hires);
+  out.boolean(switches_.store80);
+  out.boolean(switches_.ramRead);
+  out.boolean(switches_.ramWrite);
+  out.boolean(switches_.internalRom);
+  out.boolean(switches_.altZeroPage);
+  out.boolean(switches_.slotThreeRom);
+  out.boolean(switches_.column80);
+  out.boolean(switches_.altCharset);
+  out.boolean(switches_.lcReadRam);
+  out.boolean(switches_.lcWriteRam);
+  out.boolean(switches_.lcBank2);
+  for (const bool annunciator : switches_.annunciators) out.boolean(annunciator);
+  out.boolean(switches_.doubleHires);
+  out.boolean(switches_.ioUdis);
+  out.u8(switches_.aux);
+  out.u8(switches_.auxMap);
+  out.boolean(tapeOutput_);
+  out.boolean(colorSwitch_);
+  out.boolean(button0_);
+  out.boolean(button1_);
+  out.boolean(button2_);
+  out.bytes(paddleValues_);
+  out.i64(paddleTrigger_);
+}
+
+void CecBoard::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("CECB"));
+  if (in.u8() != static_cast<std::uint8_t>(model_)) throw hw::StateReader::corrupt("主板型号与存档不同");
+  in.fillBlock(ram_);
+  in.fillBlock(languageCard_);
+  in.fillBlock(aux_);
+  in.fillBlock(auxLanguageCard_);
+  switches_.text = in.boolean();
+  switches_.mixed = in.boolean();
+  switches_.page2 = in.boolean();
+  switches_.hires = in.boolean();
+  switches_.store80 = in.boolean();
+  switches_.ramRead = in.boolean();
+  switches_.ramWrite = in.boolean();
+  switches_.internalRom = in.boolean();
+  switches_.altZeroPage = in.boolean();
+  switches_.slotThreeRom = in.boolean();
+  switches_.column80 = in.boolean();
+  switches_.altCharset = in.boolean();
+  switches_.lcReadRam = in.boolean();
+  switches_.lcWriteRam = in.boolean();
+  switches_.lcBank2 = in.boolean();
+  for (bool& annunciator : switches_.annunciators) annunciator = in.boolean();
+  switches_.doubleHires = in.boolean();
+  switches_.ioUdis = in.boolean();
+  switches_.aux = in.u8();
+  switches_.auxMap = in.u8();
+  tapeOutput_ = in.boolean();
+  colorSwitch_ = in.boolean();
+  button0_ = in.boolean();
+  button1_ = in.boolean();
+  button2_ = in.boolean();
+  in.bytes(paddleValues_);
+  paddleTrigger_ = in.i64();
+}
+
 void CecBoard::reset(bool power) {
   if (power) {
     // 真机的 DRAM 上电不归零：填入固定种子的伪随机值（ROM 开机会自己清屏画封面）。

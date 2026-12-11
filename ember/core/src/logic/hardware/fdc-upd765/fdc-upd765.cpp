@@ -13,6 +13,8 @@
 
 #include <algorithm>
 
+#include "contracts/hardware/scheduler-state.hpp"
+
 namespace ember::logic::hardware {
 
 namespace hw = contracts::hardware;
@@ -598,6 +600,109 @@ void FdcUpd765::setResetPin(bool high) {
   if (!resetPin_ && high) resetController();
   resetPin_ = high;
   arm();
+}
+
+// ---------------------------------------------------------------- 存档
+
+namespace {
+
+/** 阶段编号：0 命令阶段，1 结果阶段，2 起是命令表里的处理函数（下标加 2）。 */
+constexpr std::uint32_t PHASE_COMMAND = 0;
+constexpr std::uint32_t PHASE_RESULT = 1;
+constexpr std::uint32_t PHASE_FIRST_COMMAND = 2;
+
+}  // namespace
+
+void FdcUpd765::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("FDC_"));
+  std::uint32_t phase = PHASE_COMMAND;
+  if (phase_ == &FdcUpd765::resultPhase) {
+    phase = PHASE_RESULT;
+  } else if (phase_ != &FdcUpd765::commandPhase) {
+    for (std::uint32_t index = 0; index < COMMANDS.size(); ++index) {
+      if (COMMANDS[index].handler == phase_) {
+        phase = PHASE_FIRST_COMMAND + index;
+        break;
+      }
+    }
+  }
+  out.u32(phase);
+  out.u8(dor_);
+  out.u8(msr_);
+  out.u8(st0_);
+  out.u8(st1_);
+  out.u8(st2_);
+  out.u8(sra_);
+  out.u8(config_);
+  out.u8(latch_);
+  out.u8(cylinder_);
+  out.u8(head_);
+  out.u8(sectorNumber_);
+  out.boolean(dataPosition_.has_value());
+  out.u64(dataPosition_.value_or(0));
+  out.boolean(resetPin_);
+  out.boolean(useDma_);
+  out.boolean(dmaRequest_);
+  out.boolean(dmaTerminate_);
+  out.boolean(irqLevel_);
+  out.u32(dataRate_);
+  out.u64(sectorSize_);
+  out.u64(bytesLeft_);
+  out.block(command_);
+  out.u32(static_cast<std::uint32_t>(resultQueue_.size()));
+  for (const std::uint8_t value : resultQueue_) out.u8(value);
+  out.u32(pollTimer_);
+  out.u32(pollDrive_);
+  out.u32(pollDrivesLeft_);
+  for (const bool ready : previouslyReady_) out.boolean(ready);
+  hw::saveEvent(out, scheduler_, eventId_);
+}
+
+void FdcUpd765::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("FDC_"));
+  const std::uint32_t phase = in.u32();
+  if (phase == PHASE_COMMAND) {
+    phase_ = &FdcUpd765::commandPhase;
+  } else if (phase == PHASE_RESULT) {
+    phase_ = &FdcUpd765::resultPhase;
+  } else if (phase - PHASE_FIRST_COMMAND < COMMANDS.size()) {
+    phase_ = COMMANDS[phase - PHASE_FIRST_COMMAND].handler;
+  } else {
+    throw hw::StateReader::corrupt("软驱控制器的阶段编号超出范围");
+  }
+  dor_ = in.u8();
+  msr_ = in.u8();
+  st0_ = in.u8();
+  st1_ = in.u8();
+  st2_ = in.u8();
+  sra_ = in.u8();
+  config_ = in.u8();
+  latch_ = in.u8();
+  cylinder_ = in.u8();
+  head_ = in.u8();
+  sectorNumber_ = in.u8();
+  const bool hasPosition = in.boolean();
+  const std::uint64_t position = in.u64();
+  dataPosition_ = hasPosition ? std::optional<std::size_t>(static_cast<std::size_t>(position)) : std::nullopt;
+  resetPin_ = in.boolean();
+  useDma_ = in.boolean();
+  dmaRequest_ = in.boolean();
+  dmaTerminate_ = in.boolean();
+  irqLevel_ = in.boolean();
+  dataRate_ = in.u32();
+  sectorSize_ = static_cast<std::size_t>(in.u64());
+  bytesLeft_ = static_cast<std::size_t>(in.u64());
+  command_ = in.block();
+  const std::uint32_t results = in.u32();
+  if (results > 16) throw hw::StateReader::corrupt("软驱控制器的结果队列太长");
+  resultQueue_.clear();
+  for (std::uint32_t index = 0; index < results; ++index) resultQueue_.push_back(in.u8());
+  pollTimer_ = in.u32();
+  pollDrive_ = in.u32();
+  pollDrivesLeft_ = in.u32();
+  if (pollDrive_ >= DRIVE_COUNT || pollDrivesLeft_ > DRIVE_COUNT) throw hw::StateReader::corrupt("软驱控制器的轮询进度超出范围");
+  for (bool& ready : previouslyReady_) ready = in.boolean();
+  eventId_ = hw::loadEvent(in, scheduler_, *this);
 }
 
 }  // namespace ember::logic::hardware

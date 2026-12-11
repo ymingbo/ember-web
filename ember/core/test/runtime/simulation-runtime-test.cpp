@@ -3,7 +3,7 @@
  * 名称：simulation-runtime-test.cpp
  * 说明：运行服务的测试：模拟线程连续运行与帧输出、电源与复位、
  *       暂停与继续、运行中换卡带、失败时保持原状、脚本出错暂停、
- *       按键输入（经输入钩子）、帧节拍、声音输出、停止时线程干净退出。
+ *       按键输入（经输入钩子）、输入录像的录制与回放、帧节拍、声音输出、停止时线程干净退出。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -47,7 +47,7 @@ using ember::test::waitFor;
 /** 总是失败的主机型号目录，用来检查装配失败时保持原状。 */
 class FailingMachines final : public rt::MachineFactory {
  public:
-  std::unique_ptr<hw::Machine> create(const std::string&) const override { throw ember::shared::CoreError(rt::ERROR_HOST_UNSUPPORTED, "没有这个型号"); }
+  std::unique_ptr<hw::Machine> create(const std::string&, hw::Region) const override { throw ember::shared::CoreError(rt::ERROR_HOST_UNSUPPORTED, "没有这个型号"); }
   std::unique_ptr<hw::Machine> createWithRom(const std::string&, std::vector<std::uint8_t>, const rt::MachineOptions&) const override { throw ember::shared::CoreError(rt::ERROR_HOST_UNSUPPORTED, "没有这个型号"); }
 };
 
@@ -403,6 +403,136 @@ TEST(SimulationRuntime, EjectingTearsTheMachineDown) {
   EXPECT_EQ(rig.runtime->ejectCartridge().power, "off");  /* 空槽再取出没有效果 */
 }
 
+/** 一直把 $10、$11 组成的 16 位计数加一的卡带。 */
+std::vector<std::uint8_t> counterRom() {
+  ember::test::Assembler main(0x8000);
+  main.incAbs(0x10).bne(0x8000).incAbs(0x11).jmp(0x8000);
+  return ember::test::makeInesFile(main.bytes());
+}
+
+/** 读出计数程序的 16 位计数。 */
+unsigned counterOf(Rig& rig) {
+  std::uint8_t bytes[2] = {0, 0};
+  rig.runtime->useMachine([&](hw::Machine& machine) { machine.debugger()->readMemory("cpu", 0x10, bytes); });
+  return static_cast<unsigned>(bytes[0]) | (static_cast<unsigned>(bytes[1]) << 8U);
+}
+
+/** 授权运行指定的帧数，等它跑完。 */
+void runFramesAndWait(Rig& rig, std::int64_t frames) { rig.runtime->startRun(rt::RunQuota{rt::RunUnit::Frames, frames}).get(); }
+
+TEST(SimulationRuntime, LoadingAStateBringsBackTheMachineTheFrameNumberAndKeepsTheRunMode) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  runFramesAndWait(rig, 3);
+  rig.runtime->saveState("start");
+  const auto savedFrame = rig.runtime->status().frame;
+  const auto savedCounter = counterOf(rig);
+
+  runFramesAndWait(rig, 4);
+  const auto expectedCounter = counterOf(rig);
+  ASSERT_NE(expectedCounter, savedCounter);
+
+  const auto state = rig.runtime->loadState("start");
+  EXPECT_EQ(state.power, "on");
+  EXPECT_EQ(state.mode, "paused");
+  EXPECT_EQ(counterOf(rig), savedCounter);
+  EXPECT_EQ(rig.runtime->status().frame, savedFrame);
+  EXPECT_EQ(rig.events->last("runtime.stateChanged")["reason"], "loadState");
+
+  /* 读档后再跑同样的帧数，结果与第一次相同；同名存档可以反复读。 */
+  runFramesAndWait(rig, 4);
+  EXPECT_EQ(counterOf(rig), expectedCounter);
+  rig.runtime->loadState("start");
+  EXPECT_EQ(counterOf(rig), savedCounter);
+}
+
+TEST(SimulationRuntime, LoadingAStateInterruptsAnAuthorizedRun) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  runFramesAndWait(rig, 2);
+  rig.runtime->saveState("a");
+  const auto pending = rig.runtime->startRun(rt::RunQuota{rt::RunUnit::Frames, 100000});
+  rig.runtime->loadState("a");
+  ASSERT_EQ(pending.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+  EXPECT_EQ(pending.get().stopped, "interrupted");
+}
+
+TEST(SimulationRuntime, SavingNeedsACartridgePowerAndAFreeSlotAndLoadingNeedsTheStateToExist) {
+  Rig rig;
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->saveState("a"); }), rt::ERROR_NO_CARTRIDGE);
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("a"); }), rt::ERROR_NO_CARTRIDGE);
+
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", false, false));
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->saveState("a"); }), rt::ERROR_NOT_POWERED);
+
+  rig.runtime->powerOn(false);
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("none"); }), rt::ERROR_NO_STATE);
+
+  /* 同名覆盖不占新位置，不同名的存到上限后再存新名字被拒绝。 */
+  for (int index = 0; index < 32; ++index) rig.runtime->saveState("slot" + std::to_string(index));
+  EXPECT_NO_THROW(rig.runtime->saveState("slot0"));
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->saveState("one-more"); }), rt::ERROR_STATE_LIMIT);
+}
+
+TEST(SimulationRuntime, StatesAreDiscardedWhenTheCartridgeIsReplacedOrEjected) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  rig.runtime->saveState("a");
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("a"); }), rt::ERROR_NO_STATE);
+
+  rig.runtime->saveState("a");
+  rig.runtime->ejectCartridge();
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("a"); }), rt::ERROR_NO_STATE);
+}
+
+TEST(SimulationRuntime, AWholeMachineSavesAndLoadsAState) {
+  Rig rig;
+  rt::MachineBoot boot;
+  boot.machine = "sb2000";
+  boot.rom = fcModeRom();
+  boot.resume = false;
+  rig.runtime->bootMachine(std::move(boot));
+  EXPECT_NO_THROW(rig.runtime->saveState("a"));
+  EXPECT_NO_THROW(rig.runtime->loadState("a"));
+  EXPECT_TRUE(rig.runtime->exportState().region.empty()) << "整机机型的制式写死，存档不带制式";
+}
+
+TEST(SimulationRuntime, AnExportedStateCarriesTheManualRegionAndImportingItSwitchesTheRegionBack) {
+  Rig rig;
+  rig.runtime->setRegionOverride(hw::Region::Pal);
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  runFramesAndWait(rig, 3);
+  const auto savedCounter = counterOf(rig);
+  const auto data = rig.runtime->exportState();
+  EXPECT_EQ(data.region, "pal");
+
+  rig.runtime->setRegionOverride(hw::Region::Ntsc);
+  EXPECT_EQ(rig.runtime->status().region.value_or(""), "ntsc");
+  const auto state = rig.runtime->importState(data);
+  const auto status = rig.runtime->status();
+  EXPECT_EQ(status.region.value_or(""), "pal");
+  EXPECT_EQ(status.regionSetting, "pal");
+  EXPECT_EQ(state.power, "on");
+  EXPECT_EQ(state.mode, "paused");
+  EXPECT_EQ(counterOf(rig), savedCounter);
+}
+
+TEST(SimulationRuntime, AStateSavedWithTheAutoRegionPutsTheSelectionBackToAuto) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(counterRom(), "test.nes", true, false));
+  runFramesAndWait(rig, 2);
+  const auto data = rig.runtime->exportState();
+  EXPECT_EQ(data.region, "auto");
+
+  rig.runtime->setRegionOverride(hw::Region::Dendy);
+  rig.runtime->importState(data);
+  const auto status = rig.runtime->status();
+  EXPECT_EQ(status.regionSetting, "auto");
+  EXPECT_EQ(status.region.value_or(""), "ntsc");
+}
+
 TEST(SimulationRuntime, AScriptErrorPausesTheMachineAndReportsIt) {
   Rig rig;
   /* mapper 7 的插件在脚本里抛出异常；程序写一次 $8000 就触发。 */
@@ -477,10 +607,129 @@ TEST(SimulationRuntime, KeysDoNotReachTheControllerWithoutAnInputHook) {
   EXPECT_EQ(rig.frames->dominantPixel(), released);
 }
 
+TEST(SimulationRuntimeMovie, RecordingNeedsAPoweredMachineAndStoppingWithoutRecordingGivesNothing) {
+  Rig rig;
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->startMovieRecording(); }), rt::ERROR_NO_CARTRIDGE);
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->startMoviePlayback({}); }), rt::ERROR_NO_CARTRIDGE);
+  rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", false, false));
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->startMovieRecording(); }), rt::ERROR_NOT_POWERED);
+  EXPECT_FALSE(rig.runtime->stopMovieRecording().has_value());
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Idle);
+}
+
+TEST(SimulationRuntimeMovie, TheRecordingKeepsEveryInputWithTheFrameItArrivedAtAndTheLengthInFrames) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", true, false));
+  rig.runtime->startMovieRecording();
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Recording);
+  rig.runtime->setPadButtons(0, hw::pad_button::A);
+  runFramesAndWait(rig, 3);
+  rig.runtime->sendInput(key("KeyA", true));
+  runFramesAndWait(rig, 2);
+  const auto status = rig.runtime->movieStatus();
+  EXPECT_EQ(status.frame, 5u);
+  EXPECT_EQ(status.events, 2u);
+
+  const auto movie = rig.runtime->stopMovieRecording();
+  ASSERT_TRUE(movie.has_value());
+  EXPECT_EQ(movie->frames, 5u);
+  ASSERT_EQ(movie->events.size(), 2u);
+  EXPECT_EQ(movie->events[0].frame, 0u);
+  EXPECT_TRUE(movie->events[0].pad);
+  EXPECT_EQ(movie->events[0].port, 0u);
+  EXPECT_EQ(movie->events[0].buttons, hw::pad_button::A);
+  EXPECT_EQ(movie->events[1].frame, 3u);
+  EXPECT_FALSE(movie->events[1].pad);
+  EXPECT_EQ(std::get<hw::KeyInput>(movie->events[1].input).code, "KeyA");
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Idle);
+  EXPECT_FALSE(rig.runtime->stopMovieRecording().has_value());
+}
+
+TEST(SimulationRuntimeMovie, AHardResetOrPowerOffEndsTheRecordingAndDiscardsIt) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", true, false));
+  rig.runtime->startMovieRecording();
+  rig.runtime->setPadButtons(0, hw::pad_button::A);
+  rig.runtime->reset(rt::ResetKind::Hard);
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Idle);
+  EXPECT_FALSE(rig.runtime->stopMovieRecording().has_value());
+
+  rig.runtime->startMovieRecording();
+  rig.runtime->reset(rt::ResetKind::Soft);
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Recording) << "软复位不改变帧号，录制继续";
+  rig.runtime->powerOff();
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Idle);
+}
+
+TEST(SimulationRuntimeMovie, PlaybackSendsEachInputAtItsFrameAndEndsAfterTheLastFrame) {
+  Rig rig;
+  const auto hook = std::make_shared<NumpadHook>();
+  rig.runtime->setInputHook(hook);
+  rig.runtime->insertCartridge(rig.insertion(ember::test::makeInesFile(padProbeProgram()), "test.nes", true, false));
+
+  /* 录一段：第 3 帧按下 A、第 6 帧松开，共 8 帧。 */
+  rig.runtime->startMovieRecording();
+  runFramesAndWait(rig, 3);
+  const auto released = rig.frames->dominantPixel();
+  rig.runtime->sendInput(key("Numpad2", true));
+  runFramesAndWait(rig, 3);
+  rig.runtime->sendInput(key("Numpad2", false));
+  runFramesAndWait(rig, 2);
+  auto movie = rig.runtime->stopMovieRecording();
+  ASSERT_TRUE(movie.has_value());
+  ASSERT_EQ(movie->events.size(), 2u);
+
+  /* 从硬复位开始回放：第 3 帧完成时按下，之后的帧里 A 是按下的。 */
+  rig.runtime->reset(rt::ResetKind::Hard);
+  rig.runtime->startMoviePlayback(*movie);
+  const auto playing = rig.runtime->movieStatus();
+  EXPECT_EQ(playing.mode, rt::MovieMode::Playing);
+  EXPECT_EQ(playing.length, 8u);
+  EXPECT_EQ(playing.events, 2u);
+  runFramesAndWait(rig, 2);
+  EXPECT_EQ(rig.frames->dominantPixel(), released);
+  runFramesAndWait(rig, 3);
+  const auto pressed = rig.frames->dominantPixel();
+  EXPECT_NE(pressed, released);
+  EXPECT_EQ(rig.runtime->movieStatus().frame, 5u);
+
+  /* 第 6 帧完成时松开；回放到第 8 帧后自动结束。 */
+  runFramesAndWait(rig, 3);
+  EXPECT_EQ(rig.frames->dominantPixel(), released);
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Idle);
+}
+
+TEST(SimulationRuntimeMovie, PlaybackCanBeStoppedAndStoppingItDoesNotAffectARecording) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", true, false));
+  rt::MovieData movie;
+  movie.frames = 100;
+  rt::MovieEvent event;
+  event.frame = 0;
+  event.pad = true;
+  event.port = 0;
+  event.buttons = hw::pad_button::A;
+  movie.events.push_back(event);
+  rig.runtime->startMoviePlayback(movie);
+  rig.runtime->stopMoviePlayback();
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Idle);
+
+  rig.runtime->startMovieRecording();
+  rig.runtime->stopMoviePlayback();
+  EXPECT_EQ(rig.runtime->movieStatus().mode, rt::MovieMode::Recording) << "停止回放不影响正在进行的录制";
+}
+
 /** 读当前主机的键盘是否归机器；没有主机时返回空。 */
 std::optional<bool> keyboardIsMachineInput(SimulationRuntime& runtime) {
   std::optional<bool> result;
   runtime.useMachine([&](hw::Machine& machine) { result = machine.keyboardIsMachineInput(); });
+  return result;
+}
+
+/** 当前主机的帧率。 */
+double framesPerSecondOf(SimulationRuntime& runtime) {
+  double result = 0;
+  runtime.useMachine([&](hw::Machine& machine) { result = machine.framesPerSecond(); });
   return result;
 }
 
@@ -490,10 +739,12 @@ TEST(SimulationRuntime, TheFamilyKeyboardSettingAppliesToTheCurrentAndTheNextMac
   rig.runtime->setInputHook(hook);
   rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", false));
   EXPECT_EQ(keyboardIsMachineInput(*rig.runtime), false) << "默认没有接键盘";
+  EXPECT_FALSE(rig.runtime->status().keyboard);
 
   const int changes = hook->changes.load();
   rig.runtime->setFamilyKeyboard(true);
   EXPECT_EQ(keyboardIsMachineInput(*rig.runtime), true) << "对当前主机立即生效";
+  EXPECT_TRUE(rig.runtime->status().keyboard) << "运行状态里的键盘归属跟着变";
   EXPECT_GT(hook->changes.load(), changes) << "归属变了，通知钩子松开按着的键";
   rig.runtime->setFamilyKeyboard(true);
   EXPECT_EQ(hook->changes.load(), changes + 1) << "取值没变不再通知";
@@ -516,6 +767,47 @@ TEST(SimulationRuntime, TheColorSwitchIsRememberedAndMachinesWithoutItReportNone
   EXPECT_FALSE(rig.runtime->status().colorSwitchOn) << "换主机后位置保持";
   rig.runtime->setColorSwitch(true);
   EXPECT_TRUE(rig.runtime->status().colorSwitchOn);
+}
+
+TEST(SimulationRuntime, TheRegionFollowsTheHeaderUnlessTheUserPicksOne) {
+  Rig rig;
+  auto pal = idleRom();
+  pal[9] = 0x01;  // 旧文件头里的 50 Hz 制式标志
+  rig.runtime->insertCartridge(rig.insertion(pal, "pal.nes", false));
+  EXPECT_EQ(rig.runtime->status().region.value_or(""), "pal");
+  EXPECT_EQ(rig.runtime->status().regionSetting, "auto");
+  EXPECT_FALSE(rig.runtime->status().regionFixed.has_value()) << "经典 FC 的制式不是写死的";
+  EXPECT_NEAR(framesPerSecondOf(*rig.runtime), 50.007, 0.01);
+
+  rig.runtime->setRegionOverride(hw::Region::Ntsc);
+  EXPECT_EQ(rig.runtime->status().region.value_or(""), "ntsc") << "手动选的优先于文件头";
+  EXPECT_EQ(rig.runtime->status().regionSetting, "ntsc");
+  EXPECT_NEAR(framesPerSecondOf(*rig.runtime), 60.0988, 0.001);
+
+  rig.runtime->setRegionOverride(std::nullopt);
+  EXPECT_EQ(rig.runtime->status().region.value_or(""), "pal") << "改回自动又按文件头";
+  EXPECT_EQ(rig.runtime->status().regionSetting, "auto");
+}
+
+TEST(SimulationRuntime, ChangingTheRegionRebuildsTheMachineAndKeepsThePowerAndRunMode) {
+  Rig rig;
+  rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", true, false));
+  EXPECT_EQ(rig.runtime->status().region.value_or(""), "ntsc");
+  rig.runtime->setRegionOverride(hw::Region::Dendy);
+  const auto status = rig.runtime->status();
+  EXPECT_EQ(status.region.value_or(""), "dendy");
+  EXPECT_EQ(status.power, "on");
+  EXPECT_EQ(status.mode, "paused");
+  EXPECT_NEAR(framesPerSecondOf(*rig.runtime), 50.006, 0.01);
+}
+
+TEST(SimulationRuntime, ARegionPickedBeforeAnyCartridgeAppliesToTheNextOne) {
+  Rig rig;
+  rig.runtime->setRegionOverride(hw::Region::Pal);
+  EXPECT_FALSE(rig.runtime->status().region.has_value()) << "没有卡带时没有实际制式";
+  EXPECT_EQ(rig.runtime->status().regionSetting, "pal");
+  rig.runtime->insertCartridge(rig.insertion(idleRom(), "test.nes", false));
+  EXPECT_EQ(rig.runtime->status().region.value_or(""), "pal");
 }
 
 TEST(SimulationRuntime, StartupFramesAreBlackOnlyWhenTheSettingIsOnAndOnlyForTheDisplayedFrames) {

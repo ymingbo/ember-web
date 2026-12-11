@@ -16,11 +16,14 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "bootstrap/machines/apple2/apple2-board.hpp"
-#include "bootstrap/machines/common/hanzi-card.hpp"
+#include "bootstrap/machines/apple2/apple2.hpp"
+#include "bootstrap/machines/common/ram-card.hpp"
 #include "logic/hardware/disk2/disk2.hpp"
+#include "logic/hardware/floppy-drive/standard-floppy-drive.hpp"
 #include "logic/hardware/keyboard-apple2/keyboard-apple2.hpp"
 #include "logic/hardware/scheduler/master-scheduler.hpp"
 #include "logic/hardware/speaker-1bit/speaker-1bit.hpp"
@@ -106,6 +109,18 @@ struct Rig {
   std::array<std::uint8_t, 256> bootProm{};
   Apple2Board board;
 };
+
+// ---------------------------------------------------------------- 整机的软驱
+
+TEST(Apple2Machine, HasTwoFloppyDrivesAndDriveBIsTheLastArgument) {
+  auto driveA = std::make_shared<ember::logic::hardware::StandardFloppyDrive>();
+  auto driveB = std::make_shared<ember::logic::hardware::StandardFloppyDrive>();
+  ember::bootstrap::Apple2Machine machine(ember::bootstrap::Apple2Variant::plus(), std::vector<std::uint8_t>(Apple2Board::ROM_SIZE), nullptr, nullptr, driveA, nullptr, false, false, driveB);
+  EXPECT_EQ(machine.floppyDriveCount(), 2U);
+  EXPECT_EQ(machine.floppyDrive(0), driveA.get());
+  EXPECT_EQ(machine.floppyDrive(1), driveB.get());
+  EXPECT_EQ(machine.floppyDrive(2), nullptr);
+}
 
 // ---------------------------------------------------------------- 语言卡
 
@@ -233,21 +248,24 @@ TEST(Apple2BoardPrinterCard, DriverRomIsAtTheStartOfSlotOne) {
   EXPECT_EQ(rig.board.peek(0xC1C4).value, 0x00);
 }
 
-TEST(Apple2BoardHanziCard, SlotFourCardGivesItsGlyphsInTheHighSpaceAndIgnoresWrites) {
+TEST(Apple2BoardRamCard128, SlotFourCardGivesItsGlyphsInTheHighSpaceAndTakesWritesWhileWriteIsAllowed) {
   Rig rig;
-  ember::bootstrap::HanziCard card(4);
+  ember::bootstrap::RamCard128 card(4);
   card.powerOn();
-  rig.board.setHanziCard(&card);
+  rig.board.setRamCard(&card);
   EXPECT_EQ(rig.board.locateRead(0xD000).kind, Apple2Board::Location::Kind::Rom);
-  rig.read(0xC0CB);  // 卡：bank 1、驱动窗口
-  EXPECT_EQ(rig.board.locateRead(0xD000).kind, Apple2Board::Location::Kind::HanziCard);
+  rig.read(0xC0CB);  // 卡：bank 1、驱动窗口、允许写
+  EXPECT_EQ(rig.board.locateRead(0xD000).kind, Apple2Board::Location::Kind::RamCard);
   EXPECT_EQ(rig.read(0xD262), card.memory()[0x262]);
   const std::uint8_t before = rig.read(0xD262);
   rig.write(0xD262, static_cast<std::uint8_t>(before ^ 0xFF));
-  EXPECT_EQ(rig.read(0xD262), before) << "对窗口的写不进卡";
+  EXPECT_EQ(rig.read(0xD262), static_cast<std::uint8_t>(before ^ 0xFF)) << "写允许打开时写进卡";
+  rig.read(0xC0C8);  // 偶数地址：窗口仍由卡驱动，禁止写
+  rig.write(0xD262, before);
+  EXPECT_EQ(rig.read(0xD262), static_cast<std::uint8_t>(before ^ 0xFF)) << "写禁止时写不进卡";
   rig.read(0xC0CF);  // 选块 7
   EXPECT_EQ(card.block(), 7U);
-  EXPECT_EQ(rig.read(0xD000), card.memory()[7 * ember::bootstrap::HanziCard::BLOCK_SIZE]);
+  EXPECT_EQ(rig.read(0xD000), card.memory()[7 * ember::bootstrap::RamCard128::BLOCK_SIZE]);
 }
 
 }  // namespace

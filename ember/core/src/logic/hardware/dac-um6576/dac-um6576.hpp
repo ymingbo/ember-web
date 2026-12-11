@@ -16,6 +16,7 @@
 #include <functional>
 
 #include "contracts/hardware/device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -41,6 +42,17 @@ class DacUm6576 final : public contracts::hardware::Device {
 
   /** 当前输出电平（最近一次写入的值）。 */
   [[nodiscard]] std::uint8_t level() const { return level_; }
+
+  /** 存档：当前电平；不触发回调，声音由 PSG 自己存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("DAC6"));
+    out.u8(level_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("DAC6"));
+    level_ = in.u8();
+  }
 
  private:
   std::uint8_t level_{0};

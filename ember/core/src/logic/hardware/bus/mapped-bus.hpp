@@ -11,6 +11,8 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include "contracts/hardware/cpu-bus.hpp"
 #include "contracts/hardware/ppu-bus.hpp"
@@ -37,6 +39,9 @@ class MappedBus final : public Interface {
 
   /** 安装或去掉访问探针（空指针）。 */
   void setProbe(contracts::hardware::AccessProbe* probe) { map_.setProbe(probe); }
+
+  /** 换掉全部读补丁，见 BusMap::setReadPatches。 */
+  void setReadPatches(std::vector<contracts::hardware::ReadPatch> patches) { map_.setReadPatches(std::move(patches)); }
 
   /** 存档：总线上最近一次的值。 */
   void saveState(contracts::hardware::StateWriter& out) const {

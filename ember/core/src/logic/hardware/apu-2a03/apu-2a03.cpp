@@ -279,23 +279,42 @@ void Apu2a03::stepFrameCounter() {
 // ---------------------------------------------------------------- 混音
 
 double Apu2a03::computeLevel(unsigned& key) const {
-  const unsigned pulse = static_cast<unsigned>(pulse1_.output()) + pulse2_.output();
-  const unsigned triangle = triangle_.output();
-  const unsigned noise = noise_.output();
-  const unsigned dmc = dmc_.output();
-  key = pulse | (triangle << 5) | (noise << 9) | (dmc << 13);
+  key = mixKey();
+  const unsigned pulse = key & 0x1FU;
+  const unsigned triangle = (key >> 5) & 0xFU;
+  const unsigned noise = (key >> 9) & 0xFU;
+  const unsigned dmc = (key >> 13) & 0x7FU;
   return pulseTable_[pulse] + tndLevel(triangle, noise, dmc);
 }
 
+unsigned Apu2a03::mixKey() const {
+  const unsigned pulse = ((muteMask_ & 1U) != 0 ? 0U : static_cast<unsigned>(pulse1_.output())) + ((muteMask_ & 2U) != 0 ? 0U : static_cast<unsigned>(pulse2_.output()));
+  const unsigned triangle = (muteMask_ & 4U) != 0 ? 0U : static_cast<unsigned>(triangle_.output());
+  const unsigned noise = (muteMask_ & 8U) != 0 ? 0U : static_cast<unsigned>(noise_.output());
+  const unsigned dmc = (muteMask_ & 16U) != 0 ? 0U : static_cast<unsigned>(dmc_.output());
+  return pulse | (triangle << 5) | (noise << 9) | (dmc << 13);
+}
+
 void Apu2a03::updateOutput() {
-  unsigned key = 0;
   // 先用便宜的整数键判断有没有变化，没变化就不重算。
-  const unsigned pulse = static_cast<unsigned>(pulse1_.output()) + pulse2_.output();
-  key = pulse | (static_cast<unsigned>(triangle_.output()) << 5) | (static_cast<unsigned>(noise_.output()) << 9) | (static_cast<unsigned>(dmc_.output()) << 13);
-  if (key == lastKey_) return;
+  if (mixKey() == lastKey_) return;
   const double level = computeLevel(lastKey_);
   sampler_.addDelta(cycle_, level - level_);
   level_ = level;
+}
+
+void Apu2a03::setMuteMask(std::uint32_t mask) {
+  muteMask_ = mask & 0x1FU;
+  updateOutput();
+}
+
+std::vector<hw::AudioChannelState> Apu2a03::channelStates() const {
+  const auto muted = [this](unsigned bit) { return (muteMask_ & (1U << bit)) != 0; };
+  return {{"pulse1", pulse1_.length().active(), pulse1_.period(), pulse1_.output(), muted(0)},
+          {"pulse2", pulse2_.length().active(), pulse2_.period(), pulse2_.output(), muted(1)},
+          {"triangle", triangle_.length().active(), triangle_.period(), triangle_.output(), muted(2)},
+          {"noise", noise_.length().active(), noise_.period(), noise_.output(), muted(3)},
+          {"dmc", dmc_.active(), 0, dmc_.output(), muted(4)}};
 }
 
 // ---------------------------------------------------------------- 中断线与事件

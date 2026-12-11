@@ -226,6 +226,7 @@ class TriangleChannel {
   [[nodiscard]] std::uint8_t output() const;
   LengthCounter& length() { return length_; }
   [[nodiscard]] const LengthCounter& length() const { return length_; }
+  [[nodiscard]] unsigned period() const { return period_; }
 
  private:
   LengthCounter length_;
@@ -275,6 +276,7 @@ class NoiseChannel {
   [[nodiscard]] std::uint8_t output() const;
   LengthCounter& length() { return length_; }
   [[nodiscard]] const LengthCounter& length() const { return length_; }
+  [[nodiscard]] unsigned period() const { return period_; }
 
  private:
   LengthCounter length_;

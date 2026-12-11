@@ -15,8 +15,11 @@
 #include <numbers>
 
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::shared {
+
+using ::ember::i18n::tr;
 
 namespace {
 
@@ -57,7 +60,7 @@ const Kernel& kernelTable() {
 
 BandLimitedSampler::BandLimitedSampler(double inputRate, unsigned outputRate) {
   if (!(inputRate > 0) || outputRate == 0 || static_cast<double>(outputRate) >= inputRate) {
-    throw CoreError(ERROR_INVALID_PARAMS, "采样率必须大于 0，且输出采样率必须小于输入时钟频率");
+    throw CoreError(ERROR_INVALID_PARAMS, tr("采样率必须大于 0，且输出采样率必须小于输入时钟频率"));
   }
   phasesPerTick_ = static_cast<double>(outputRate) / inputRate * PHASES;
   dcBlockFactor_ = std::exp(-2.0 * std::numbers::pi * DC_BLOCK_HZ / static_cast<double>(outputRate));

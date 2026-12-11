@@ -17,8 +17,10 @@
 #include <cstdint>
 #include <deque>
 
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/scheduler.hpp"
 #include "contracts/hardware/serial-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -52,7 +54,40 @@ class MouseSb2000 final : public contracts::hardware::SerialDevice, public contr
   /** 是否已经收到 RTS 而开始工作。 */
   [[nodiscard]] bool working() const { return working_; }
 
+  /** 存档：发送队列、事件、累积的位移与按键；接收方由装配接上，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSS2"));
+    out.u32(static_cast<std::uint32_t>(queue_.size()));
+    for (const Pending& pending : queue_) {
+      out.u8(pending.value);
+      out.i64(pending.delay);
+    }
+    contracts::hardware::saveEvent(out, scheduler_, eventId_);
+    out.boolean(working_);
+    out.i32(pendingX_);
+    out.i32(pendingY_);
+    out.u8(buttons_);
+    out.u8(reportedButtons_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSS2"));
+    queue_.clear();
+    for (std::uint32_t count = in.count(QUEUE_LIMIT); count > 0; --count) {
+      const std::uint8_t value = in.u8();
+      queue_.push_back(Pending{value, in.i64()});
+    }
+    eventId_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+    working_ = in.boolean();
+    pendingX_ = in.i32();
+    pendingY_ = in.i32();
+    buttons_ = in.u8();
+    reportedButtons_ = in.u8();
+  }
+
  private:
+  /** 读档时接受的发送队列长度上限。 */
+  static constexpr std::uint32_t QUEUE_LIMIT = 4096;
   struct Pending {
     std::uint8_t value;
     contracts::hardware::MasterTime delay;

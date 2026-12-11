@@ -548,35 +548,76 @@ TEST(MapperChipDeclared, StatesWithAnInitialValueReturnToItOnEveryResetAndTheOth
 TEST(MapperChipDeclared, TheHostExecutesTheTapeComparatorAndTheEdgeTimerAndRaisesTheIrq) {
   json manifest = withRegisters(R"([{ "bus": "cpu", "range": "$5000-$5000", "read": { "state": "ticks", "releaseIrq": true } }])",
                                 R"([{ "name": "ticks", "bits": 8, "initial": 0, "description": "x" }, { "name": "samples", "bits": 32, "initial": 0, "description": "y" }])");
-  manifest["tape"] = json::parse(R"({ "comparator": { "low": -1000, "high": -999, "invert": true }, "timer": { "samples": "samples", "ticks": "ticks", "scale": [3, 2], "irq": true } })");
+  manifest["tape"] = json::parse(R"({ "comparator": { "low": -1000, "high": -999, "invert": true, "adaptive": { "releaseMs": 20 } }, "timer": { "samples": "samples", "ticks": "ticks", "scale": [3, 2], "irq": true } })");
   TapeRig rig(manifest, "", makeImage(16384, 8192));
   rig.chip.reset(true);
   EXPECT_EQ(rig.tape.comparator.low, -1000);
   EXPECT_EQ(rig.tape.comparator.high, -999);
   EXPECT_TRUE(rig.tape.comparator.invert);
+  EXPECT_EQ(rig.tape.comparator.adaptiveMs, 20U);
 
-  rig.tape.edge(true, 100);  /* 上升沿只累加采样数 */
-  EXPECT_EQ(rig.chip.state("samples"), 100U);
+  rig.tape.edge(true, 100 * 8);  /* 上升沿只累加时间（通知的单位是 1/8 个采样） */
+  EXPECT_EQ(rig.chip.state("samples"), 800U);
   EXPECT_EQ(rig.chip.state("ticks"), 0U);
   EXPECT_FALSE(rig.irq.active());
   /* 下降沿：150 个采样折成 150 * 3 / 2 = 225 个计时，清零采样数，拉低 IRQ */
-  rig.tape.edge(false, 50);
+  rig.tape.edge(false, 50 * 8);
   EXPECT_EQ(rig.chip.state("ticks"), 225U);
   EXPECT_EQ(rig.chip.state("samples"), 0U);
   EXPECT_TRUE(rig.irq.active());
-  rig.tape.edge(true, 10);
-  rig.tape.edge(false, 30);  /* 再加 60，按 8 位回绕 */
+  rig.tape.edge(true, 10 * 8);
+  rig.tape.edge(false, 30 * 8);  /* 再加 60，按 8 位回绕 */
   EXPECT_EQ(rig.chip.state("ticks"), (225U + 60U) & 0xFFU);
   EXPECT_EQ(rig.chip.cpuSide().read(0x5000).value, (225 + 60) & 0xFF);
   EXPECT_FALSE(rig.irq.active()) << "读完撤销 IRQ";
 
-  rig.tape.edge(true, 5);
-  rig.tape.edge(false, 5);
+  rig.tape.edge(true, 5 * 8);
+  rig.tape.edge(false, 5 * 8);
   ASSERT_TRUE(rig.irq.active());
   rig.chip.reset(false);  /* 软复位：计时回到初值，IRQ 撤销 */
   EXPECT_EQ(rig.chip.state("ticks"), 0U);
   EXPECT_EQ(rig.chip.state("samples"), 0U);
   EXPECT_FALSE(rig.irq.active());
+}
+
+TEST(MapperChipDeclared, ATapeListeningCartridgeSavesAndRestoresItsTimerStateAndTheComparator) {
+  json manifest = withRegisters(R"([{ "bus": "cpu", "range": "$5000-$5000", "read": { "state": "ticks", "releaseIrq": true } }])",
+                                R"([{ "name": "ticks", "bits": 8, "initial": 0, "description": "x" }, { "name": "samples", "bits": 32, "initial": 0, "description": "y" }])");
+  manifest["tape"] = json::parse(R"({ "comparator": { "low": -1000, "high": -999, "invert": true, "adaptive": { "releaseMs": 20 } }, "timer": { "samples": "samples", "ticks": "ticks", "scale": [3, 2], "irq": true } })");
+  TapeRig rig(manifest, "", makeImage(16384, 8192));
+  rig.chip.reset(true);
+  rig.tape.edge(true, 100 * 8);
+  rig.tape.edge(false, 50 * 8);
+  rig.tape.edge(true, 7 * 8);
+  hw::StateWriter out;
+  rig.chip.saveState(out);
+
+  TapeRig other(manifest, "", makeImage(16384, 8192));
+  other.chip.reset(true);
+  other.tape.comparator = hw::TapeComparator{};
+  hw::StateReader in(out.data());
+  other.chip.loadState(in);
+  EXPECT_NO_THROW(in.finish());
+  EXPECT_EQ(other.chip.state("ticks"), rig.chip.state("ticks"));
+  EXPECT_EQ(other.chip.state("samples"), rig.chip.state("samples"));
+  EXPECT_EQ(other.tape.comparator.low, -1000);
+  EXPECT_TRUE(other.tape.comparator.invert);
+  EXPECT_EQ(other.tape.comparator.adaptiveMs, 20U);
+}
+
+TEST(MapperChipDeclared, TheTimerKeepsTheEighthsOfASampleAndTheScriptGetsWholeSamples) {
+  json manifest = withRegisters(R"([{ "bus": "cpu", "range": "$5000-$5000", "read": { "state": "ticks" } }])",
+                                R"([{ "name": "ticks", "bits": 8, "initial": 0, "description": "x" }, { "name": "samples", "bits": 32, "initial": 0, "description": "y" }, { "name": "seen", "bits": 32, "initial": 0, "description": "z" }])");
+  manifest["tape"] = json::parse(R"({ "timer": { "samples": "samples", "ticks": "ticks", "scale": [1764, 960] } })");
+  TapeRig rig(manifest, "export default { onTapeEdge(ctx, level, samples) { ctx.state.seen = samples; } };", makeImage(16384, 8192));
+  rig.chip.reset(true);
+  /* 50.75 个采样（406 份）折成 406 * 1764 / (960 * 8) = 93.25 个计时，取 93；脚本拿到四舍五入的 51 */
+  rig.tape.edge(false, 406);
+  EXPECT_EQ(rig.chip.state("ticks"), 93U);
+  EXPECT_EQ(rig.chip.state("seen"), 51U) << "脚本得到四舍五入的采样数";
+  rig.tape.edge(false, 400);  /* 50 个采样：400 * 1764 / 7680 = 91.875，取 91，累加到 184 */
+  EXPECT_EQ(rig.chip.state("ticks"), 184U);
+  EXPECT_EQ(rig.chip.state("seen"), 50U);
 }
 
 TEST(MapperChipDeclared, ADeclaredTapeDoesNothingWhenTheHostHasNoTape) {
@@ -957,6 +998,17 @@ class VideoCircuit final : public hw::MapperCircuit {
   [[nodiscard]] std::size_t bankSize(hw::BankSpace /*space*/, std::uint16_t /*address*/) const override { return 8192; }
   [[nodiscard]] unsigned bank(hw::BankSpace /*space*/, std::uint16_t /*address*/) const override { return 0; }
   [[nodiscard]] std::vector<hw::CircuitStateField> state() const override { return {}; }
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("VCIR"));
+    out.u8(marker);
+  }
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("VCIR"));
+    marker = in.u8();
+  }
+
+  /** 存档要带上的一个值，测试用它核对电路的状态确实经过存档。 */
+  std::uint8_t marker{0};
 };
 
 /** 只认得类型 video 的电路目录。 */
@@ -965,8 +1017,13 @@ class VideoCircuitCatalog final : public hw::CircuitCatalog {
   [[nodiscard]] bool knows(std::string_view type) const override { return type == "video"; }
   [[nodiscard]] std::unique_ptr<hw::MapperCircuit> create(std::string_view /*type*/, hw::IrqLine& /*irq*/,
                                                           const hw::CircuitOptions& /*options*/) const override {
-    return std::make_unique<VideoCircuit>();
+    auto circuit = std::make_unique<VideoCircuit>();
+    created.push_back(circuit.get());
+    return circuit;
   }
+
+  /** 创建过的电路，按创建顺序（电路由卡带持有，这里只留指针）。 */
+  mutable std::vector<VideoCircuit*> created;
 };
 
 /** 带一个 video 电路的清单：电路的图案 RAM 是 8K 的 text-ram，CPU 在 $6000-$7FFF 能写它。 */
@@ -1001,6 +1058,29 @@ TEST(MapperChipCircuitVideo, WithoutACharacterRomTheCircuitReadsZeroFromIt) {
   MapperChip chip(makePlugin(videoCircuitManifest(), ""), makeImage(16384, 0), irq, pads, {}, &circuits);
   chip.ppuSide().write(0x0005, 0x77);
   EXPECT_EQ(chip.ppuSide().read(0x0015).value, 0) << "图案存储是 RAM 时不当作图案 ROM";
+}
+
+TEST(MapperChipCircuitVideo, TheCircuitStateIsSavedAndRestoredWithTheCartridge) {
+  const VideoCircuitCatalog circuits;
+  RecordingIrq saverIrq;
+  RecordingIrq loaderIrq;
+  RecordingPads pads;
+  MapperChip saver(makePlugin(videoCircuitManifest(), ""), makeImage(16384, 8192), saverIrq, pads, {}, &circuits);
+  circuits.created.back()->marker = 0x5A;
+  hw::StateWriter out;
+  saver.saveState(out);
+
+  MapperChip loader(makePlugin(videoCircuitManifest(), ""), makeImage(16384, 8192), loaderIrq, pads, {}, &circuits);
+  VideoCircuit* loaded = circuits.created.back();
+  ASSERT_EQ(loaded->marker, 0);
+  hw::StateReader in(out.data());
+  loader.loadState(in);
+  EXPECT_NO_THROW(in.finish());
+  EXPECT_EQ(loaded->marker, 0x5A);
+
+  const std::vector<std::uint8_t> truncated(out.data().begin(), out.data().end() - 1);
+  hw::StateReader cut(truncated);
+  EXPECT_THROW(loader.loadState(cut), ember::shared::CoreError);
 }
 
 TEST(MapperChip, ChrRamFallbackSizeCanComeFromTheFileHeaderAndTheHeaderIsVisibleToTheScript) {

@@ -166,6 +166,12 @@
         "required": ["loaded"]
       },
       "errors": ["cartridges.recentNotFound", "cartridges.fileNotFound", "cartridges.fileUnreadable", "cartridges.notInes", "cartridges.truncated", "cartridges.unsupportedFormat", "cartridges.invalidHeader"]
+    },
+    "clearRecent": {
+      "description": "清空最近打开的卡带清单；清单本来就是空的也不是错误。",
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": []
     }
   },
   "events": {

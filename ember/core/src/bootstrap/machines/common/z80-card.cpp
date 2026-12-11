@@ -38,6 +38,20 @@ void Z80Card::toggle() {
   }
 }
 
+void Z80Card::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("Z80K"));
+  out.boolean(active_);
+  out.boolean(firstBoot_);
+  z80_.saveState(out);
+}
+
+void Z80Card::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("Z80K"));
+  active_ = in.boolean();
+  firstBoot_ = in.boolean();
+  z80_.loadState(in);
+}
+
 hw::MasterTime Z80Card::runZ80(hw::MasterTime budgetTicks) {
   const auto budget = static_cast<std::uint32_t>(budgetTicks / ticksPerTState_);
   const std::uint32_t used = z80_.run(budget);

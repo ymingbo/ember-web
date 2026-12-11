@@ -17,8 +17,12 @@
 #include "contracts/input/input-error.hpp"
 #include "logic/input/text-keys.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::input {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace hw = contracts::hardware;
 
@@ -46,7 +50,7 @@ void LocalInputService::gamepad(const hw::GamepadInput& event) {
 }
 
 void LocalInputService::pad(unsigned port, std::uint8_t buttons) {
-  if (port >= runtime_->padPortCount()) throw shared::CoreError(contracts::input::ERROR_INVALID_PORT, "主机没有开机，或没有手柄口 " + std::to_string(port));
+  if (port >= runtime_->padPortCount()) throw shared::CoreError(contracts::input::ERROR_INVALID_PORT, trf("主机没有开机，或没有手柄口 {port}", {{"port", port}}));
   {
     std::lock_guard lock(mutex_);
     if (buttons != 0) usedPorts_.insert(port);
@@ -85,7 +89,7 @@ bool LocalInputService::typeText(const std::string& text) {
     active = typist_->active();
     outcome = Outcome::Started;
   });
-  if (outcome == Outcome::NoKeyboard) throw shared::CoreError(contracts::input::ERROR_NO_KEYBOARD, "机器没有开机，或键盘不属于机器（经典 FC 需要先接入 Family BASIC 键盘）");
+  if (outcome == Outcome::NoKeyboard) throw shared::CoreError(contracts::input::ERROR_NO_KEYBOARD, tr("机器没有开机，或键盘不属于机器（经典 FC 需要先接入 Family BASIC 键盘）"));
   return outcome == Outcome::Started && active;
 }
 

@@ -98,6 +98,79 @@ void CpuZ80::setRegisters(const hw::Z80Registers& regs) {
   halted_ = regs.halted;
 }
 
+void CpuZ80::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("Z80C"));
+  out.u16(pc_);
+  out.u16(sp_);
+  out.u16(ix_);
+  out.u16(iy_);
+  out.u16(wz_);
+  const std::uint8_t main[8] = {a_, f_, b_, c_, d_, e_, h_, l_};
+  const std::uint8_t shadow[8] = {a2_, f2_, b2_, c2_, d2_, e2_, h2_, l2_};
+  out.bytes(main);
+  out.bytes(shadow);
+  out.u8(i_);
+  out.u8(r_);
+  out.boolean(iff1_);
+  out.boolean(iff2_);
+  out.u8(im_);
+  out.boolean(halted_);
+  out.u64(cycles_);
+  out.u8(prefix_);
+}
+
+void CpuZ80::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("Z80C"));
+  const std::uint16_t pc = in.u16();
+  const std::uint16_t sp = in.u16();
+  const std::uint16_t ix = in.u16();
+  const std::uint16_t iy = in.u16();
+  const std::uint16_t wz = in.u16();
+  std::uint8_t main[8];
+  std::uint8_t shadow[8];
+  in.bytes(main);
+  in.bytes(shadow);
+  const std::uint8_t i = in.u8();
+  const std::uint8_t r = in.u8();
+  const bool iff1 = in.boolean();
+  const bool iff2 = in.boolean();
+  const std::uint8_t im = in.u8();
+  const bool halted = in.boolean();
+  const std::uint64_t cycles = in.u64();
+  const std::uint8_t prefix = in.u8();
+  if (im > 2) throw hw::StateReader::corrupt("Z80 的中断模式超出范围");
+  if (prefix != 0 && prefix != 0xDD && prefix != 0xFD) throw hw::StateReader::corrupt("Z80 的指令前缀不合法");
+  pc_ = pc;
+  sp_ = sp;
+  ix_ = ix;
+  iy_ = iy;
+  wz_ = wz;
+  a_ = main[0];
+  f_ = main[1];
+  b_ = main[2];
+  c_ = main[3];
+  d_ = main[4];
+  e_ = main[5];
+  h_ = main[6];
+  l_ = main[7];
+  a2_ = shadow[0];
+  f2_ = shadow[1];
+  b2_ = shadow[2];
+  c2_ = shadow[3];
+  d2_ = shadow[4];
+  e2_ = shadow[5];
+  h2_ = shadow[6];
+  l2_ = shadow[7];
+  i_ = i;
+  r_ = r;
+  iff1_ = iff1;
+  iff2_ = iff2;
+  im_ = im;
+  halted_ = halted;
+  cycles_ = cycles;
+  prefix_ = prefix;
+}
+
 std::uint32_t CpuZ80::run(std::uint32_t tstates) {
   const std::uint64_t start = cycles_;
   if (halted_) {

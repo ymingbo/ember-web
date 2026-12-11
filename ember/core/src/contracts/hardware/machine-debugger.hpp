@@ -21,8 +21,10 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/hardware/audio-debug.hpp"
 #include "contracts/hardware/cpu.hpp"
 #include "contracts/hardware/ppu.hpp"
+#include "contracts/hardware/read-patch.hpp"
 
 namespace ember::contracts::hardware {
 
@@ -337,10 +339,89 @@ struct EventLogOutput {
   std::vector<DebugEvent> events;
 };
 
+/** 开始一项访问记录的参数。 */
+struct AccessLogSpec {
+  /** 要记录的地址范围（CPU 总线，含两端）。 */
+  std::uint16_t first{0};
+  std::uint16_t last{0};
+  /** 是否记读。 */
+  bool reads{true};
+  /** 是否记写。 */
+  bool writes{true};
+  /** 最多保留的不同（方向、指令地址）条目数；满了以后新的条目不再记，只累计 dropped。 */
+  std::uint32_t maxEntries{1024};
+};
+
+/** 访问记录的一项：同一条指令对范围内地址的同一种访问合并成一项。 */
+struct AccessEntry {
+  /** 方向：true 为写，false 为读。 */
+  bool write{false};
+  /** 发起访问的那条指令的地址。 */
+  std::uint16_t pc{0};
+  /** 访问次数。 */
+  std::uint64_t count{0};
+  /** 这条指令访问过的最小与最大地址。 */
+  std::uint16_t minAddress{0};
+  std::uint16_t maxAddress{0};
+  /** 最近一次读到或写入的值。 */
+  std::uint8_t value{0};
+  /** 最近一次访问时的 CPU 周期数。 */
+  std::uint64_t cycles{0};
+};
+
+/** 访问记录的内容。 */
+struct AccessLogOutput {
+  /** 记录是否还在进行。 */
+  bool active{false};
+  /** 记录到的访问总次数（含没能保留条目的）。 */
+  std::uint64_t total{0};
+  /** 因为条目满了而没有保留的访问次数。 */
+  std::uint64_t dropped{0};
+  /** 各项，按访问次数从大到小排列。 */
+  std::vector<AccessEntry> entries;
+};
+
+/**
+ * 6502 类主机才有的调试扩展：读补丁与访问记录。
+ * 只在模拟线程使用；属于当前的主机，换主机后作废。
+ */
+class DebugExtensions {
+ public:
+  virtual ~DebugExtensions() = default;
+
+  /** 换掉全部读补丁（空表示去掉），见 ReadPatch。 */
+  virtual void setReadPatches(std::vector<ReadPatch> patches) = 0;
+
+  /**
+   * 开始访问记录：记录清零，之后运行与单步里对范围内地址的访问都记；
+   * 已经在记录时重新开始；调试访问不记。
+   */
+  virtual void startAccessLog(const AccessLogSpec& spec) = 0;
+
+  /** 停止访问记录，已有的内容保留到下一次 startAccessLog。 */
+  virtual void stopAccessLog() = 0;
+
+  /** 访问记录的内容；没有开始过时为空。 */
+  [[nodiscard]] virtual std::optional<AccessLogOutput> accessLog() const = 0;
+
+  /**
+   * 现在求一个表达式的值（写法同断点条件，见 docs/04 第 4.5 节，
+   * 没有读写断点才有的变量）；读内存无副作用。
+   * @throws shared::CoreError hardware.invalidCondition：写法不对，或除以零、对零取余。
+   */
+  [[nodiscard]] virtual std::int64_t evaluate(const std::string& expression) const = 0;
+
+  /** 声音芯片的调试接口；这个主机没有可调试的声音芯片时返回空指针。 */
+  [[nodiscard]] virtual AudioDebugPort* audioPort() const = 0;
+};
+
 /** 主机的调试接口。 */
 class MachineDebugger {
  public:
   virtual ~MachineDebugger() = default;
+
+  /** 调试扩展；没有（不是 6502 类主机）时返回空指针。 */
+  virtual DebugExtensions* extensions() { return nullptr; }
 
   /** 主机自己拥有的内存空间（不含卡带上的存储区）。 */
   [[nodiscard]] virtual std::vector<MemorySpace> memorySpaces() const = 0;

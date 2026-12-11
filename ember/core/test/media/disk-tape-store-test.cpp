@@ -165,6 +165,45 @@ TEST(DiskTapeStoreOverwrite, ADestroyedUnfinishedRecordingLeavesTheTapeAlone) {
   EXPECT_NEAR(readLeft(*source, 100).front(), levelOf(10), 60) << "原文件不动";
 }
 
+TEST(DiskTapeStoreCapture, ACapturedInputIsStoredAsAStereo96kHzTapeWithBothChannelsIntact) {
+  const fs::path directory = fs::temp_directory_path() / "ember-disk-tape-store-capture-test";
+  fs::create_directories(directory);
+  const std::string path = (directory / "capture.wav").string();
+  ember::infra::media::DiskTapeStore store(nullptr);
+  {
+    const auto sink = store.createCapture(path);
+    // 左声道是声音（恒定 1000），右声道是数据（恒定 -2000）
+    std::vector<std::int16_t> frames(9600 * 2);
+    for (std::size_t index = 0; index < 9600; ++index) {
+      frames[index * 2] = 1000;
+      frames[index * 2 + 1] = -2000;
+    }
+    sink->write(frames.data(), 9600);
+    sink->finish();
+  }
+  const auto source = store.open(path);
+  ASSERT_NE(source, nullptr);
+  EXPECT_TRUE(source->stereo()) << "立体声，右声道的数据线不丢";
+  EXPECT_NEAR(source->durationSeconds(), 0.1, 0.005) << "96 kHz，9600 帧是 0.1 秒";
+  std::vector<std::int16_t> interleaved(200 * 2);
+  ASSERT_EQ(source->read(interleaved.data(), 200), 200U);
+  EXPECT_NEAR(interleaved[100 * 2], 1000, 2);
+  EXPECT_NEAR(interleaved[100 * 2 + 1], -2000, 2);
+  std::error_code error;
+  fs::remove_all(directory, error);
+}
+
+TEST(DiskTapeStoreCapture, AnUnwritablePathFailsWithSaveFailed) {
+  ember::infra::media::DiskTapeStore store(nullptr);
+  std::string code;
+  try {
+    static_cast<void>(store.createCapture((fs::temp_directory_path() / "ember-no-such-directory" / "capture.wav").string()));
+  } catch (const ember::shared::CoreError& error) {
+    code = error.code();
+  }
+  EXPECT_EQ(code, "media.saveFailed");
+}
+
 TEST(DiskTapeStoreOverwrite, OnlyAWavFileCanBeOverwritten) {
   const TapeFile tape;
   ember::infra::media::DiskTapeStore store(nullptr);

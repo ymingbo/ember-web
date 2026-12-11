@@ -42,13 +42,19 @@ class WebPrinterOutput final : public ember::contracts::hardware::PrinterOutput 
  public:
   void outputPage(ember::contracts::hardware::PrintedPage page) override {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!page.continued) ++pagesOutput_;
     lastPage_ = std::move(page);
-    pagesOutput_++;
+    ++pageRevision_;
   }
 
   [[nodiscard]] uint64_t pagesOutput() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return pagesOutput_;
+  }
+
+  [[nodiscard]] uint64_t pageRevision() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return pageRevision_;
   }
 
   [[nodiscard]] const ember::contracts::hardware::PrintedPage* lastPage() const {
@@ -77,6 +83,7 @@ class WebPrinterOutput final : public ember::contracts::hardware::PrinterOutput 
   mutable std::mutex mutex_;
   ember::contracts::hardware::PrintedPage lastPage_;
   uint64_t pagesOutput_{0};
+  uint64_t pageRevision_{0};
   std::atomic<ember::contracts::hardware::PrinterModel> model_{
       ember::contracts::hardware::PrinterModel::NinePin};
   std::atomic<ember::contracts::hardware::PrinterPaper> paper_{
@@ -344,14 +351,19 @@ int ember_load_rom(EmberEmulator* emu, const uint8_t* data, size_t size) {
          所以这里不再直接 new FcMachine —— 改用 MachineCatalog 的 create("fc")，
          它会把设备目录、磁带机、打印机输出都接到主机上，与上游 SimulationRuntime
          里的装配顺序保持一致（见 logic/runtime/simulation-runtime.cpp 的 insertCartridge）。 */
-      emu->machine = emu->machineCatalog->create("fc");
+      auto plan = emu->loader->plan(fileSpan);
+      auto hardware = plan.match.hardware;
+      // 与上游自动制式一致：卡带插件声明优先，否则使用 NES 文件头。
+      if (hardware.region == ember::contracts::hardware::Region::Ntsc) {
+        hardware.region = plan.image.description.region;
+      }
+      emu->machine = emu->machineCatalog->create("fc", hardware.region);
       emu->isLearningMachine = false;
 
-      auto plan = emu->loader->plan(fileSpan);
       /* 顺序不能反：先 applyCartridgeHardware 让主机建好卡带声明的设备并打开输入口，
          再由 assemble 创建 mapper 芯片 —— mapper 芯片构造时要按标识去主机上取那些设备，
          取不到会抛「声明的设备 … 在主机上不存在」。 */
-      emu->machine->applyCartridgeHardware(plan.match.hardware);
+      emu->machine->applyCartridgeHardware(hardware);
       emu->cartridge = emu->loader->assemble(
           plan,
           emu->machine->cartridgeIrq(),
@@ -548,6 +560,12 @@ int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
     }
     mouse.x = x;
     mouse.y = y;
+    /* 【Web 移植补丁】x = -1 是 Web 端约定的「本轮没有绝对坐标」哨兵值：
+       捕获了 Pointer Lock 时前端只报位移（movementX/movementY），拿不到页面坐标。
+       这里把它翻译成 hasPointer —— 核心侧只看这个标志，
+       不去猜 x/y 的数值（上游默认值就是 0，画面左上角 (0,0) 又是合法坐标，数值分不开）。 */
+    mouse.hasPointer = (x >= 0 && y >= 0);
+    mouse.packetMotion = true;
     mouse.dx = dx;
     mouse.dy = dy;
     mouse.buttons = buttons;
@@ -680,6 +698,11 @@ int ember_has_printer(EmberEmulator* emu) {
 uint64_t ember_printer_pages_output(EmberEmulator* emu) {
   if (!emu || !emu->printerOutput) return 0;
   return emu->printerOutput->pagesOutput();
+}
+
+uint64_t ember_printer_page_revision(EmberEmulator* emu) {
+  if (!emu || !emu->printerOutput) return 0;
+  return emu->printerOutput->pageRevision();
 }
 
 const uint8_t* ember_printer_get_last_page(EmberEmulator* emu,

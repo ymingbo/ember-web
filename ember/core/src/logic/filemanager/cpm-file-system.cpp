@@ -18,8 +18,12 @@
 #include "logic/filemanager/disk-text.hpp"
 #include "shared/disk/apple-sector-order.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::filemanager;
 
@@ -45,7 +49,7 @@ constexpr unsigned SECTOR_SKEW = 3;
 
 [[noreturn]] void fail(std::string_view code, const std::string& message) { throw shared::CoreError(code, message); }
 
-[[noreturn]] void failReadOnly() { fail(api::ERROR_READ_ONLY, "Apple CP/M 的镜像目前只能查看，不能修改"); }
+[[noreturn]] void failReadOnly() { fail(api::ERROR_READ_ONLY, tr("Apple CP/M 的镜像目前只能查看，不能修改")); }
 
 /** 一段文字去掉末尾的空格。 */
 std::string trimRight(std::string text) {
@@ -94,7 +98,7 @@ const std::uint8_t* CpmFileSystem::recordAt(unsigned track, unsigned record) con
 }
 
 const std::uint8_t* CpmFileSystem::blockRecord(std::uint32_t block, unsigned index) const {
-  if (block >= totalBlocks_) fail(api::ERROR_CORRUPT, "磁盘的块号超出范围，文件系统已损坏");
+  if (block >= totalBlocks_) fail(api::ERROR_CORRUPT, tr("磁盘的块号超出范围，文件系统已损坏"));
   return recordAt(RESERVED_TRACKS + block / BLOCKS_PER_TRACK, (block % BLOCKS_PER_TRACK) * RECORDS_PER_BLOCK + index);
 }
 
@@ -109,13 +113,13 @@ std::vector<CpmFileSystem::File> CpmFileSystem::readFiles() const {
         const unsigned extentNumber = entry[12];
         const unsigned module = entry[14] & 0x3FU;
         const unsigned records = entry[15];
-        if (entry[0] > MAX_USER || extentNumber > 31 || records > RECORDS_PER_EXTENT) fail(api::ERROR_CORRUPT, "磁盘的目录项不合法，文件系统已损坏");
+        if (entry[0] > MAX_USER || extentNumber > 31 || records > RECORDS_PER_EXTENT) fail(api::ERROR_CORRUPT, tr("磁盘的目录项不合法，文件系统已损坏"));
         Extent extent;
         extent.index = module * 32 + extentNumber;
         extent.records = records;
         for (unsigned i = 0; i < BLOCKS_PER_EXTENT; ++i) {
           const std::uint8_t pointer = entry[16 + i];
-          if (pointer >= totalBlocks_ && pointer != 0) fail(api::ERROR_CORRUPT, "磁盘的块号超出范围，文件系统已损坏");
+          if (pointer >= totalBlocks_ && pointer != 0) fail(api::ERROR_CORRUPT, tr("磁盘的块号超出范围，文件系统已损坏"));
           extent.blocks.push_back(pointer);
         }
         const std::string name = nameField(entry + 1, 8);
@@ -142,11 +146,11 @@ std::vector<CpmFileSystem::File> CpmFileSystem::readFiles() const {
 }
 
 const CpmFileSystem::File& CpmFileSystem::findFile(const std::vector<File>& files, const api::EntryPath& path) const {
-  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + (path.empty() ? std::string("条目") : path.back()));
+  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", (path.empty() ? std::string(tr("条目")) : path.back())}}));
   for (const File& file : files) {
     if (equalsIgnoreCase(file.displayName(), path.front())) return file;
   }
-  fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + path.front());
+  fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {front}", {{"front", path.front()}}));
 }
 
 api::FileSystemSpace CpmFileSystem::space() {
@@ -168,7 +172,7 @@ api::FileSystemSpace CpmFileSystem::space() {
 }
 
 std::vector<api::DiskEntry> CpmFileSystem::list(const api::EntryPath& directory) {
-  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "Apple CP/M 磁盘没有文件夹");
+  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, tr("Apple CP/M 磁盘没有文件夹"));
   std::vector<api::DiskEntry> result;
   for (const File& file : readFiles()) {
     api::DiskEntry item;
@@ -185,9 +189,9 @@ void CpmFileSystem::rename(const api::EntryPath&, const std::string&) { failRead
 
 void CpmFileSystem::remove(const api::EntryPath&) { failReadOnly(); }
 
-void CpmFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, "Apple CP/M 磁盘没有文件夹，不能移动文件"); }
+void CpmFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, tr("Apple CP/M 磁盘没有文件夹，不能移动文件")); }
 
-void CpmFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, "Apple CP/M 磁盘不能新建文件夹"); }
+void CpmFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, tr("Apple CP/M 磁盘不能新建文件夹")); }
 
 api::ExportedFile CpmFileSystem::readFile(const api::EntryPath& entry) {
   const std::vector<File> files = readFiles();

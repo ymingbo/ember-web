@@ -19,7 +19,9 @@
 
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -54,6 +56,27 @@ class TimerUm6576 final : public contracts::hardware::Device {
 
   /** 一次完整下溢的周期（主时钟周期数）：基准周期 × (PS + 1) × (预置值 + 1)。 */
   [[nodiscard]] contracts::hardware::MasterTime periodTicks() const { return decrementTicks() * (preload_ + 1); }
+
+  /** 存档：控制、预置值、当前值、预分频起点与下一次下溢的事件。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("TMR6"));
+    out.u8(control_);
+    out.u8(preload_);
+    out.u8(value_);
+    out.i64(anchor_);
+    out.boolean(oneShotDone_);
+    contracts::hardware::saveEvent(out, scheduler_, eventId_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("TMR6"));
+    control_ = in.u8();
+    preload_ = in.u8();
+    value_ = in.u8();
+    anchor_ = in.i64();
+    oneShotDone_ = in.boolean();
+    eventId_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+  }
 
  private:
   /** 当前值减 1 所需的主时钟周期数：基准周期 × (PS + 1)。 */

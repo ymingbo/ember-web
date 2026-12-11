@@ -67,6 +67,20 @@ class KeyboardXtDevice final : public hw::PortDevice {
 
   void releaseAll() override { keyboard_.releaseAll(); }
 
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DKXT"));
+    keyboard_.saveState(out);
+    out.i64(lastSync_);
+    out.boolean(synced_);
+  }
+
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DKXT"));
+    keyboard_.loadState(in);
+    lastSync_ = in.i64();
+    synced_ = in.boolean();
+  }
+
  private:
   /** 距上一次同步过了一帧的时间（或还没同步过）就同步一次。 */
   void syncIfDue() {

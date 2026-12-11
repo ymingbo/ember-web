@@ -32,6 +32,7 @@
 
 #include "contracts/hardware/clock.hpp"
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware::mapper_chips {
 
@@ -73,6 +74,31 @@ class Mmc1 final : public contracts::hardware::MapperCircuit {
   }
   /** 图案页是两个 4K（控制寄存器位 4）。 */
   [[nodiscard]] bool characterFourK() const { return (control_ & 0x10U) != 0; }
+
+  /** 存档：移位寄存器、各寄存器与上次写入的时刻；固定页号由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const override {
+    out.section(contracts::hardware::stateTag("MMC1"));
+    out.u8(shift_);
+    out.u8(count_);
+    out.u8(control_);
+    out.u8(chr0_);
+    out.u8(chr1_);
+    out.u8(prg_);
+    out.boolean(controlWritten_);
+    out.i64(lastWriteTime_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) override {
+    in.section(contracts::hardware::stateTag("MMC1"));
+    shift_ = in.u8();
+    count_ = in.u8();
+    control_ = in.u8();
+    chr0_ = in.u8();
+    chr1_ = in.u8();
+    prg_ = in.u8();
+    controlWritten_ = in.boolean();
+    lastWriteTime_ = in.i64();
+  }
 
  private:
   const contracts::hardware::Clock& clock_;

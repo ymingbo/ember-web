@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/mapper-chips/mmc3/mmc3.hpp"
 #include "shared/errors/core-error.hpp"
 #include "shared/hash/crc32.hpp"
@@ -1151,6 +1152,163 @@ void BungBoard::onEvent(hw::MasterTime when, std::uint32_t tag) {
   nextFrameTime_ += static_cast<hw::MasterTime>(linesPerFrame_) * lineTicks_;
   frameEvent_ = scheduler_.scheduleAt(nextFrameTime_, *this, TAG_FRAME);
   frameSync();
+}
+
+/* ---------------------------------------------------------------- 存档 */
+
+void BungBoard::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("BNGB"));
+  out.u8(static_cast<std::uint8_t>(bios_));
+  out.u8(lptData_);
+  out.u8(lptControl_);
+  out.bytes(cdReply_);
+  out.u32(cdReplyPosition_);
+  out.u8(cdCommand_);
+  out.u32(cdParametersLeft_);
+  out.block(programRam_);
+  out.block(gameRam_);
+  out.block(saveRam_);
+  out.block(characterRam_);
+  out.block(smallCharacterRam_);
+  out.block(boardRam_);
+  out.bytes(nametable_);
+  out.bytes(tileBanks_);
+  out.bytes(regs_);
+  out.boolean(loadMode_);
+  for (const ProgramBank& bank : programBanks_) {
+    out.u8(static_cast<std::uint8_t>(bank.kind));
+    out.u32(bank.page);
+  }
+  for (const VideoBank& bank : videoBanks_) {
+    out.u8(static_cast<std::uint8_t>(bank.kind));
+    out.u32(bank.page);
+  }
+  out.u32(gameProgramPages_);
+  out.u32(gameCharacterPages_);
+  out.u8(gameMode_);
+  out.u32(mirroring_);
+  out.boolean(diskGame_);
+  out.boolean(gameStarted_);
+  out.boolean(videoModeSet_);
+  out.i32(linesPerFrame_);
+  out.i32(pendingLinesPerFrame_);
+  out.boolean(haveDisk_);
+  out.u8(diskType_);
+  out.boolean(externalLatch_);
+  out.boolean(autoBank_);
+  out.u16(lastNametableAddress_);
+  out.boolean(cpuVideoRead_);
+  out.boolean(irqEnabled_);
+  out.boolean(counterIrqPending_);
+  out.u16(counterBase_);
+  out.i64(counterRef_);
+  out.boolean(counterRunning_);
+  out.boolean(counterDown_);
+  hw::saveEvent(out, scheduler_, counterEvent_);
+  out.u8(lineCounter_);
+  out.i32(lastIrqScanline_);
+  out.boolean(lineIrqPending_);
+  hw::saveEvent(out, scheduler_, lineEvent_);
+  out.boolean(mouseLineIrq_);
+  out.u8(lastMouseButtons_);
+  voiceMixer_.saveState(out);
+  out.u8(voiceMode_);
+  out.boolean(voiceClock_);
+  out.u8(voiceInBit_);
+  out.u8(voiceOutBit_);
+  out.f64(voiceBitTicks_);
+  out.f64(voiceNextEdge_);
+  out.f64(voiceNextDecay_);
+  out.i32(voiceLevel_);
+  out.i32(voiceLowPass1_);
+  out.i32(voiceLowPass2_);
+  out.i32(voiceDcLevel_);
+  out.u16(static_cast<std::uint16_t>(voiceLastOutput_));
+  hw::saveEvent(out, scheduler_, frameEvent_);
+  out.i64(nextFrameTime_);
+}
+
+void BungBoard::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("BNGB"));
+  if (in.u8() != static_cast<std::uint8_t>(bios_)) throw hw::StateReader::corrupt("邦谷的 BIOS 种类与存档不同");
+  lptData_ = in.u8();
+  lptControl_ = in.u8();
+  in.bytes(cdReply_);
+  cdReplyPosition_ = in.u32();
+  cdCommand_ = in.u8();
+  cdParametersLeft_ = in.u32();
+  if (cdReplyPosition_ > CD_REPLY_SIZE || cdParametersLeft_ > CD_PARAMETER_COUNT) throw hw::StateReader::corrupt("光盘机的应答进度超出范围");
+  in.fillBlock(programRam_);
+  in.fillBlock(gameRam_);
+  in.fillBlock(saveRam_);
+  in.fillBlock(characterRam_);
+  in.fillBlock(smallCharacterRam_);
+  in.fillBlock(boardRam_);
+  in.bytes(nametable_);
+  in.bytes(tileBanks_);
+  in.bytes(regs_);
+  loadMode_ = in.boolean();
+  for (ProgramBank& bank : programBanks_) {
+    const std::uint8_t kind = in.u8();
+    bank.page = in.u32();
+    if (kind > static_cast<std::uint8_t>(ProgramBank::Kind::GameRam)) throw hw::StateReader::corrupt("程序窗口接的存储种类超出范围");
+    bank.kind = static_cast<ProgramBank::Kind>(kind);
+    const unsigned limit = bank.kind == ProgramBank::Kind::Rom ? 4U : GAME_PROGRAM_PAGES_LIMIT;
+    if (bank.page >= limit) throw hw::StateReader::corrupt("程序窗口指向的页超出范围");
+  }
+  for (VideoBank& bank : videoBanks_) {
+    const std::uint8_t kind = in.u8();
+    bank.page = in.u32();
+    if (kind > static_cast<std::uint8_t>(VideoBank::Kind::Nametable)) throw hw::StateReader::corrupt("视频窗口接的存储种类超出范围");
+    bank.kind = static_cast<VideoBank::Kind>(kind);
+    unsigned limit = CHARACTER_PAGES_LIMIT;
+    if (bank.kind == VideoBank::Kind::SmallCharacterRam) limit = SMALL_CHARACTER_PAGES_LIMIT;
+    else if (bank.kind == VideoBank::Kind::Nametable) limit = 4U;
+    if (bank.page >= limit) throw hw::StateReader::corrupt("视频窗口指向的页超出范围");
+  }
+  gameProgramPages_ = in.u32();
+  gameCharacterPages_ = in.u32();
+  gameMode_ = in.u8();
+  mirroring_ = in.u32();
+  diskGame_ = in.boolean();
+  gameStarted_ = in.boolean();
+  videoModeSet_ = in.boolean();
+  linesPerFrame_ = in.i32();
+  pendingLinesPerFrame_ = in.i32();
+  haveDisk_ = in.boolean();
+  diskType_ = in.u8();
+  externalLatch_ = in.boolean();
+  autoBank_ = in.boolean();
+  lastNametableAddress_ = in.u16();
+  cpuVideoRead_ = in.boolean();
+  irqEnabled_ = in.boolean();
+  counterIrqPending_ = in.boolean();
+  counterBase_ = in.u16();
+  counterRef_ = in.i64();
+  counterRunning_ = in.boolean();
+  counterDown_ = in.boolean();
+  counterEvent_ = hw::loadEvent(in, scheduler_, *this);
+  lineCounter_ = in.u8();
+  lastIrqScanline_ = in.i32();
+  lineIrqPending_ = in.boolean();
+  lineEvent_ = hw::loadEvent(in, scheduler_, *this);
+  mouseLineIrq_ = in.boolean();
+  lastMouseButtons_ = in.u8();
+  voiceMixer_.loadState(in);
+  voiceMode_ = in.u8();
+  voiceClock_ = in.boolean();
+  voiceInBit_ = in.u8();
+  voiceOutBit_ = in.u8();
+  voiceBitTicks_ = in.f64();
+  voiceNextEdge_ = in.f64();
+  voiceNextDecay_ = in.f64();
+  voiceLevel_ = in.i32();
+  voiceLowPass1_ = in.i32();
+  voiceLowPass2_ = in.i32();
+  voiceDcLevel_ = in.i32();
+  voiceLastOutput_ = static_cast<std::int16_t>(in.u16());
+  frameEvent_ = hw::loadEvent(in, scheduler_, *this);
+  nextFrameTime_ = in.i64();
 }
 
 /* ---------------------------------------------------------------- 每帧处理 */

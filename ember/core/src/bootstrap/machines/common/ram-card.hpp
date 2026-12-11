@@ -21,6 +21,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::bootstrap {
 
 /** 汉卡：128K 内存卡，上电时装入字库，之后可读可写。 */
@@ -66,6 +68,15 @@ class RamCard128 final {
 
   /** 当前选中的内存块（0-7）。 */
   [[nodiscard]] unsigned block() const { return block_; }
+
+  /**
+   * 存档：卡上全部内存（字库也可能被程序改过）与块、
+   * bank、窗口、写允许四个开关；槽号由装配决定，不存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：读回 saveState 写出的状态；块号超出范围时抛 hardware.stateCorrupt。 */
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   unsigned slot_;

@@ -16,6 +16,7 @@
 
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/parallel-port.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -38,6 +39,17 @@ class PrinterUm6576 final : public contracts::hardware::Device {
 
   /** 最近写入的数据。 */
   [[nodiscard]] std::uint8_t data() const { return data_; }
+
+  /** 存档：最近写入的数据；不再送给并口，并口读档时已复位。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("PRN6"));
+    out.u8(data_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("PRN6"));
+    data_ = in.u8();
+  }
 
  private:
   contracts::hardware::ParallelPort& port_;

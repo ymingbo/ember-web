@@ -29,6 +29,8 @@ inline constexpr std::string_view ERROR_NO_PICTURE = "output.noPicture";
 inline constexpr std::string_view ERROR_INVALID_FILE_NAME = "output.invalidFileName";
 /** 无法创建目录或写入文件。 */
 inline constexpr std::string_view ERROR_FILE_FAILED = "output.fileFailed";
+/** 调试输出目录里没有这个文件。 */
+inline constexpr std::string_view ERROR_FILE_NOT_FOUND = "output.fileNotFound";
 
 /** 截图的结果。 */
 struct ScreenshotResult {

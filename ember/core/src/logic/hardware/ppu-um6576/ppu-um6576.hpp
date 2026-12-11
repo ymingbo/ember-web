@@ -28,7 +28,9 @@
 #include "contracts/hardware/irq-line.hpp"
 #include "contracts/hardware/ppu-bus.hpp"
 #include "contracts/hardware/ppu.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -102,6 +104,60 @@ class PpuUm6576 final : public contracts::hardware::Ppu, public contracts::hardw
   void pokeOam(std::size_t index, std::uint8_t value) { oam_.at(index) = value; }
   /** 调试写入：直接改调色板的一个字节（索引 0 到 63）。 */
   void pokePalette(std::size_t index, std::uint8_t value) { palette_.at(index) = value & 0x3FU; }
+
+  /** 存档：行进度与下一行的事件、寄存器、OAM、调色板与两块画面缓冲；行缓冲每行重新画，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("PPU6"));
+    contracts::hardware::saveEvent(out, scheduler_, eventId_);
+    out.i64(nextLineTime_);
+    out.i32(line_);
+    out.u64(frameCount_);
+    out.u8(ctrl_);
+    out.u8(mask_);
+    out.u8(status_);
+    out.u8(oamAddress_);
+    out.u8(reg2008_);
+    out.u8(scrollX_);
+    out.u8(scrollY_);
+    out.boolean(scrollToggle_);
+    out.boolean(addressToggle_);
+    out.u16(address_);
+    out.u8(readBuffer_);
+    out.u8(lastWrite_);
+    out.bytes(oam_);
+    out.bytes(palette_);
+    out.u32(static_cast<std::uint32_t>(drawing_.size()));
+    for (const std::uint32_t pixel : drawing_) out.u32(pixel);
+    out.u32(static_cast<std::uint32_t>(published_.size()));
+    for (const std::uint32_t pixel : published_) out.u32(pixel);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("PPU6"));
+    eventId_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+    nextLineTime_ = in.i64();
+    line_ = in.i32();
+    if (line_ < 0 || line_ >= SCANLINES_PER_FRAME) throw contracts::hardware::StateReader::corrupt("PPU 的行号超出范围");
+    frameCount_ = in.u64();
+    ctrl_ = in.u8();
+    mask_ = in.u8();
+    status_ = in.u8();
+    oamAddress_ = in.u8();
+    reg2008_ = in.u8();
+    scrollX_ = in.u8();
+    scrollY_ = in.u8();
+    scrollToggle_ = in.boolean();
+    addressToggle_ = in.boolean();
+    address_ = in.u16();
+    readBuffer_ = in.u8();
+    lastWrite_ = in.u8();
+    in.bytes(oam_);
+    in.bytes(palette_);
+    if (in.u32() != drawing_.size()) throw contracts::hardware::StateReader::corrupt("PPU 的绘制缓冲大小与存档不同");
+    for (std::uint32_t& pixel : drawing_) pixel = in.u32();
+    if (in.u32() != published_.size()) throw contracts::hardware::StateReader::corrupt("PPU 的发布缓冲大小与存档不同");
+    for (std::uint32_t& pixel : published_) pixel = in.u32();
+  }
 
  private:
   /** 处理一行：渲染、发布一帧、置位或清除垂直消隐。 */

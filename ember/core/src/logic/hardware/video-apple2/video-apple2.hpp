@@ -40,6 +40,7 @@
 
 #include "contracts/hardware/ppu.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -86,7 +87,7 @@ class VideoApple2 final : public contracts::hardware::EventListener {
   /** 帧缓冲的宽与高（像素）。 */
   static constexpr std::uint32_t FRAME_WIDTH = 560;
   static constexpr std::uint32_t FRAME_HEIGHT = 384;
-  /** 每帧的扫描线数与每行的主时钟周期数（用来换算当前的扫描线）。 */
+  /** 每帧的扫描线数。 */
   static constexpr int SCANLINES_PER_FRAME = 262;
   /** 每帧显示画面的扫描线数，其后是垂直消隐。 */
   static constexpr int DISPLAY_SCANLINES = 192;
@@ -159,6 +160,12 @@ class VideoApple2 final : public contracts::hardware::EventListener {
 
   // EventListener
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
+
+  /** 存档：扫描位置、帧计数、等待中的事件、已经画出的像素与高分辨率逐行状态。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：调度器的时钟已经恢复、残留事件已清空之后调用。 */
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** 每行的 CPU 周期数（最后一个被拉长）。 */

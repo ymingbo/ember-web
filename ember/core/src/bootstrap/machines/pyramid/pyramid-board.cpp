@@ -96,16 +96,46 @@ void PyramidBoard::reset(bool power) {
   }
 }
 
+/* ---------------------------------------------------------------- 存档 */
+
+void PyramidBoard::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("PYRB"));
+  out.block(workRam_);
+  out.block(characterRam_);
+  out.bytes(nametable_);
+  out.bytes(registers_);
+  for (const WindowPage& page : windows_) {
+    out.boolean(page.bootImage);
+    out.u64(page.offset);
+  }
+  text_.saveState(out);
+}
+
+void PyramidBoard::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("PYRB"));
+  in.fillBlock(workRam_);
+  in.fillBlock(characterRam_);
+  in.bytes(nametable_);
+  in.bytes(registers_);
+  for (WindowPage& page : windows_) {
+    page.bootImage = in.boolean();
+    page.offset = static_cast<std::size_t>(in.u64());
+    const std::size_t limit = page.bootImage ? BOOT_IMAGE_SIZE : ROM_SIZE;
+    if (page.offset > limit - WINDOW_PAGE_SIZE) throw hw::StateReader::corrupt("程序窗口指向的页超出范围");
+  }
+  text_.loadState(in);
+}
+
 /* ---------------------------------------------------------------- 程序窗口 */
 
-void PyramidBoard::setRomPage(std::size_t window, std::size_t page) { windows_[window] = WindowPage{false, (page % PAGE_COUNT) * ROM_PAGE_SIZE}; }
+void PyramidBoard::setRomPage(std::size_t window, std::size_t page) { windows_[window] = WindowPage{false, (page % PAGE_COUNT) * WINDOW_PAGE_SIZE}; }
 
 void PyramidBoard::setRomBlock(std::size_t first, std::size_t block) {
   setRomPage(first, block * 2);
   setRomPage(first + 1, block * 2 + 1);
 }
 
-void PyramidBoard::setBootPage(std::size_t window) { windows_[window] = WindowPage{true, window * ROM_PAGE_SIZE}; }
+void PyramidBoard::setBootPage(std::size_t window) { windows_[window] = WindowPage{true, window * WINDOW_PAGE_SIZE}; }
 
 void PyramidBoard::applyRegisters() {
   const std::uint8_t control = registers_[0];

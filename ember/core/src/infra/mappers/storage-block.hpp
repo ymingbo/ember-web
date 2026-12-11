@@ -22,8 +22,11 @@
 #include "contracts/hardware/hardware-error.hpp"
 #include "contracts/hardware/storage-region.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::mappers {
+
+using ::ember::i18n::tr;
 
 /** 存储区。 */
 class StorageBlock final : public contracts::hardware::StorageRegion {
@@ -50,7 +53,7 @@ class StorageBlock final : public contracts::hardware::StorageRegion {
   }
 
   void readBlock(std::size_t offset, std::span<std::uint8_t> out) const override {
-    if (offset > bytes_.size() || out.size() > bytes_.size() - offset) throw shared::CoreError(contracts::hardware::ERROR_STORAGE_OUT_OF_RANGE, "读取范围超出存储区的容量");
+    if (offset > bytes_.size() || out.size() > bytes_.size() - offset) throw shared::CoreError(contracts::hardware::ERROR_STORAGE_OUT_OF_RANGE, tr("读取范围超出存储区的容量"));
     std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(offset), out.size(), out.begin());
   }
 
@@ -67,6 +70,9 @@ class StorageBlock final : public contracts::hardware::StorageRegion {
   /** 是否带电池。 */
   [[nodiscard]] bool battery() const noexcept { return battery_; }
 
+  /** 调试改写：不论 ROM 还是 RAM 都直接改一个字节，不检查偏移。 */
+  void patchAt(std::size_t offset, std::uint8_t value) noexcept { bytes_[offset] = value; }
+
   /** 上电复位：不带电池的 RAM 清零，ROM 与带电池的 RAM 保持。 */
   void powerCycle() noexcept {
     if (kind_ == contracts::hardware::StorageKind::Ram && !battery_) std::fill(bytes_.begin(), bytes_.end(), std::uint8_t{0});
@@ -74,7 +80,7 @@ class StorageBlock final : public contracts::hardware::StorageRegion {
 
  private:
   void check(std::size_t offset) const {
-    if (offset >= bytes_.size()) throw shared::CoreError(contracts::hardware::ERROR_STORAGE_OUT_OF_RANGE, "访问超出存储区的容量");
+    if (offset >= bytes_.size()) throw shared::CoreError(contracts::hardware::ERROR_STORAGE_OUT_OF_RANGE, tr("访问超出存储区的容量"));
   }
 
   contracts::hardware::StorageKind kind_;

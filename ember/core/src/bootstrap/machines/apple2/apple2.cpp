@@ -18,8 +18,10 @@
 #include <variant>
 
 #include "bootstrap/machines/apple2/apple2-prom.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "bootstrap/hardware/peripheral-timing.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -166,6 +168,94 @@ void Apple2Machine::runFrame() {
 void Apple2Machine::takeAudio(std::vector<float>& samples) {
   speaker_.take(samples, scheduler_.now());
   tapeDeck_->mixAudio(samples);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view APPLE2_STATE_MACHINE = "apple2";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的型号、
+ * 时钟与盘片身份，再是信号线、总线、各部件，最后是 CPU；
+ * 盘片与磁带的内容不在存档里，存的是它们的身份（盘片的大小与来源、
+ * 磁带的文件与位置），读档时不是同一份就从原来的文件放回去；
+ * 打印机进行中的页也不存。
+ */
+std::vector<std::uint8_t> Apple2Machine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("AP2M"));
+  out.text(std::string(APPLE2_STATE_MACHINE));
+  out.boolean(&bootProm_ == &apple2_prom::BOOT_16);
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  out.boolean(z80Card_.has_value());
+  out.boolean(ramCard_.has_value());
+  saveFloppyIdentity(out, *floppy_);
+  saveFloppyIdentity(out, *floppyB_);
+  saveTapeIdentity(out, *tapeDeck_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  slot_.saveState(out);
+  keyboard_.saveState(out);
+  speaker_.saveState(out);
+  disk_.saveState(out);
+  board_.saveState(out);
+  video_.saveState(out);
+  cpu_.saveState(out);
+  if (z80Card_) z80Card_->saveState(out);
+  if (ramCard_) ramCard_->saveState(out);
+  return out.take();
+}
+
+void Apple2Machine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("AP2M"));
+  if (in.text() != APPLE2_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是苹果 II 的存档");
+  if (in.boolean() != (&bootProm_ == &apple2_prom::BOOT_16)) throw hw::StateReader::corrupt("主板型号（II 还是 II+）与存档不同");
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 插的卡必须与存档时一致；这些检查也在改动任何状态之前。 */
+  const bool withZ80Card = in.boolean();
+  const bool withRamCard = in.boolean();
+  if (withZ80Card != z80Card_.has_value() || withRamCard != ramCard_.has_value()) throw hw::StateReader::corrupt("Z80 卡或汉卡的插法与存档不同");
+  /* 盘片身份的检查在改动任何状态之前。 */
+  checkFloppyIdentity(in, *floppy_, "软驱 A");
+  checkFloppyIdentity(in, *floppyB_, "软驱 B");
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  parallel_.reset();
+  board_.resetPrinter();
+  /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
+  tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
+  scheduler_.restoreClock(now, nextEventId);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  slot_.loadState(in);
+  keyboard_.loadState(in);
+  speaker_.loadState(in);
+  disk_.loadState(in);
+  board_.loadState(in);
+  video_.loadState(in);
+  cpu_.loadState(in);
+  if (z80Card_) z80Card_->loadState(in);
+  if (ramCard_) ramCard_->loadState(in);
+  in.finish();
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 void Apple2Machine::setButtons(unsigned port, std::uint8_t buttons) {

@@ -18,6 +18,8 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/hardware/cartridge-hardware.hpp"
+
 namespace ember::contracts::mappers {
 
 /** 文件头里的名称表镜像方式。 */
@@ -59,6 +61,11 @@ struct CartridgeDescription {
   bool battery{false};
   /** 文件头里的训练器标志。 */
   bool trainer{false};
+  /**
+   * 文件头标明的制式：NES 2.0 头取第 12 字节的低 2 位（1 按 PAL，3 是 Dendy 时序），
+   * 旧 iNES 头取第 9 字节的位 0（1 按 PAL，只在第 11 到 15 字节全是 0 时才信）；其余都是 NTSC。
+   */
+  hardware::Region region{hardware::Region::Ntsc};
   /** PRG 的 CRC-32。 */
   std::uint32_t crc32Prg{0};
   /** PRG 加 CHR 的 CRC-32。 */

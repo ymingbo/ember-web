@@ -2,13 +2,17 @@
  * ------------------------------------------------------------------------
  * 名称：fc.hpp
  * 说明：主机型号 fc（经典 FC）的装配：2K 内部 RAM、2C02 PPU、2A03 APU、精灵 DMA、手柄口、卡槽、
- *       2K 名称表显存，以及卡带声明的制式（NTSC 或 Dendy）
- *       与设备（输入口设备、卡带地址范围内的设备、打印机）。
+ *       2K 名称表显存，以及制式（NTSC、PAL 或 Dendy，构造时给出）
+ *       与卡带声明的设备（输入口设备、卡带地址范围内的设备、打印机）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：时钟：NTSC 的主时钟 21.477272 MHz，
- *       Dendy 的主时钟见 DENDY_MASTER_CLOCK_HZ；CPU 12 分频、PPU 4 分频；
+ * 备注：时钟按制式不同（见 Timing）：NTSC 主时钟 21.477272 MHz，
+ *       CPU 12 分频、PPU 4 分频，每帧 262 行；
+ *       PAL 主时钟 26.601712 MHz，CPU 16 分频、PPU 5 分频，
+ *       每帧 312 行、vblank 从第 241 行起，APU 用 PAL 周期表；
+ *       Dendy 主时钟同 PAL，CPU 15 分频（约 1.7734 MHz）、PPU 5 分频，
+ *       vblank 从第 291 行起，APU 用 NTSC 周期表；
  *       CPU 总线与 PPU 总线的译码见 fc.cpp；具体实现只在这里创建并连线，模块之间不互相引用。
  * ------------------------------------------------------------------------
  */
@@ -58,25 +62,33 @@ namespace ember::bootstrap {
 /** 经典 FC。 */
 class FcMachine final : public contracts::hardware::Machine, private contracts::hardware::MachineDebugger {
  public:
-  /** 主时钟频率（赫兹）。 */
-  static constexpr double MASTER_CLOCK_HZ = 21'477'272.0;
-  /** 每个 CPU 周期的主时钟周期数。 */
-  static constexpr contracts::hardware::MasterTime CPU_TICKS_PER_CYCLE = 12;
-  /** 每个 PPU 点的主时钟周期数。 */
-  static constexpr contracts::hardware::MasterTime PPU_TICKS_PER_DOT = 4;
+  /** 一种制式的时钟与扫描参数。 */
+  struct Timing {
+    /** 主时钟频率（赫兹）。 */
+    double masterClockHz;
+    /** 每个 CPU 周期的主时钟周期数。 */
+    contracts::hardware::MasterTime cpuTicksPerCycle;
+    /** 每个 PPU 点的主时钟周期数。 */
+    contracts::hardware::MasterTime ppuTicksPerDot;
+    /** 每帧的行数。 */
+    int frameLines;
+    /** vblank 置位的行。 */
+    int vblankLine;
+    /** 开启背景的奇数帧是否少一个点。 */
+    bool oddFrameSkip;
+  };
+  /** NTSC：任天堂 NTSC 红白机。 */
+  static constexpr Timing NTSC_TIMING{21'477'272.0, 12, 4, 262, 241, true};
+  /** PAL：任天堂 PAL 红白机，CPU 约 1.6626 MHz。 */
+  static constexpr Timing PAL_TIMING{26'601'712.0, 16, 5, 312, 241, false};
+  /** Dendy 时序（国产 50 Hz 机型与学习机）：CPU 约 1.7734 MHz；卡带声明了每帧的行数时，vblank 起始行是行数减 21。 */
+  static constexpr Timing DENDY_TIMING{26'601'712.0, 15, 5, 312, 291, false};
+  static constexpr int DENDY_VBLANK_LINES_BEFORE_END = 21;
   /**
    * 上电后 PPU 第 0 点相对时间 0 的延迟（主时钟周期数），
    * 决定 CPU 与 PPU 的相位，按 blargg 的 PPU 时序测试调定。
    */
   static constexpr contracts::hardware::MasterTime PPU_PHASE_TICKS = 1;
-  /**
-   * Dendy 制式的主时钟（赫兹）：CPU 约 1.7734 MHz，按本机 CPU 12 分频、
-   * PPU 4 分频折算，与学习机的 15 分频、主时钟 26.601712 MHz 是同一个 CPU 频率。
-   */
-  static constexpr double DENDY_MASTER_CLOCK_HZ = 26'601'712.0 * 12.0 / 15.0;
-  /** Dendy 制式默认每帧的行数；vblank 起始行是每帧行数减 21。 */
-  static constexpr int DENDY_SCANLINES_PER_FRAME = 312;
-  static constexpr int DENDY_VBLANK_LINES_BEFORE_END = 21;
 
   /**
    * @param tapeDeck 磁带机：独立于主机的设备，由外面创建并在多台主机之间共用，
@@ -86,10 +98,12 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
    * @param floppyDrive 软驱 A：独立于主机的设备，卡带声明了软驱控制器时接入；为空时主机没有软驱。
    * @param floppyActivity 软驱马达开关变化时通知它，必须活到主机销毁；为空时不通知。
    * @param printerOutput 卡带声明的打印机把输出的页交给它，必须活到主机销毁；为空时主机不接打印机。
+   * @param region 制式：分频、主时钟与 APU 的周期表都按它定，只能在构造时给出；
+   *   卡带声明的制式必须与它一致（NTSC 除外，默认值）。
    */
   explicit FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, std::shared_ptr<const contracts::hardware::HardwareCatalog> devices = nullptr,
                      std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-                     contracts::hardware::PrinterOutput* printerOutput = nullptr);
+                     contracts::hardware::PrinterOutput* printerOutput = nullptr, contracts::hardware::Region region = contracts::hardware::Region::Ntsc);
   ~FcMachine() override;
 
   FcMachine(const FcMachine&) = delete;
@@ -104,9 +118,9 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return ppu_.frame(); }
   /**
    * NTSC：每帧 262 行，开启背景的奇数帧少一个点，平均每帧 89341.5 个点；
-   * Dendy：每帧 312 行（可加到 313 行），没有跳点。
+   * PAL：每帧 312 行，没有跳点；Dendy：每帧 312 行（可加到 313 行），没有跳点。
    */
-  [[nodiscard]] double framesPerSecond() const override { return masterClockHz_ / (static_cast<double>(PPU_TICKS_PER_DOT) * (341.0 * frameLines_ - (oddFrameSkip_ ? 0.5 : 0.0))); }
+  [[nodiscard]] double framesPerSecond() const override { return masterClockHz_ / (static_cast<double>(timing_.ppuTicksPerDot) * (341.0 * frameLines_ - (oddFrameSkip_ ? 0.5 : 0.0))); }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -120,7 +134,7 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   contracts::hardware::TapeLine* tapeLine() override { return tapeDeck_.get(); }
   contracts::hardware::Scheduler* cartridgeScheduler() override { return &scheduler_; }
-  [[nodiscard]] contracts::hardware::ClockDomain cartridgeCpuClock() const override { return contracts::hardware::ClockDomain{CPU_TICKS_PER_CYCLE}; }
+  [[nodiscard]] contracts::hardware::ClockDomain cartridgeCpuClock() const override { return contracts::hardware::ClockDomain{timing_.cpuTicksPerCycle}; }
   void connectFamilyKeyboard(bool connected) override;
   /** 接上 Family BASIC 键盘或卡带声明了键盘时，键盘属于机器；否则经典 FC 没有键盘。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return familyKeyboardConnected_ || declaredKeyboard_; }
@@ -131,6 +145,12 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   contracts::hardware::PrinterControl* printer() override;
   void applyCartridgeHardware(const contracts::hardware::CartridgeHardware& hardware) override;
   [[nodiscard]] contracts::hardware::CartridgeDevice* cartridgeDevice(std::string_view id) override;
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override {
+    keyboard_.releaseAll();
+    for (const auto& device : portDevices_) device->releaseAll();
+    for (const auto& device : busDevices_) device->releaseAll();
+  }
   [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
   void loadState(std::span<const std::uint8_t> state) override;
 
@@ -176,6 +196,7 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   void startEventLog(std::uint32_t maxEvents) override { debug_.startEventLog(maxEvents); }
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override {
     const auto table = ppu_.colorTable();
     return {table.begin(), table.end()};
@@ -183,6 +204,17 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
 
   /** 按磁带、Family BASIC 键盘（接上时）、卡带声明的输入口设备的顺序重新接好输入口。 */
   void connectInputLayers();
+
+  /** 卡带声明了 Dendy 每帧的行数时，改每帧的行数与 vblank 起始行（行数减 21）。 */
+  void setDendyFrameLines(int lines);
+
+  /** 各制式的时钟与扫描参数。 */
+  static const Timing& timingFor(contracts::hardware::Region region);
+
+  /** 构造时的制式：它决定时钟、分频与 APU 用哪张周期表，必须声明在这些部件之前。 */
+  const contracts::hardware::Region region_;
+  /** 构造时制式的时钟与扫描参数。 */
+  const Timing timing_;
 
   logic::hardware::MasterScheduler scheduler_;
   logic::hardware::WiredOrIrqLine irq_;
@@ -223,12 +255,12 @@ class FcMachine final : public contracts::hardware::Machine, private contracts::
   bool poweredOn_{false};
 
   /**
-   * 当前制式的主时钟、每帧行数与奇数帧是否少一个点；默认是 NTSC，
-   * 卡带声明 Dendy 时在 applyCartridgeHardware 里改。
+   * 当前的主时钟、每帧行数与奇数帧是否少一个点：构造时取制式的值，
+   * 卡带声明了 Dendy 每帧的行数时在 applyCartridgeHardware 里改行数。
    */
-  double masterClockHz_{MASTER_CLOCK_HZ};
-  int frameLines_{262};
-  bool oddFrameSkip_{true};
+  double masterClockHz_{timing_.masterClockHz};
+  int frameLines_{timing_.frameLines};
+  bool oddFrameSkip_{timing_.oddFrameSkip};
 
   /**
    * 卡带声明的设备：软驱接入口、设备目录、输入口设备、卡带地址范围内的设备、

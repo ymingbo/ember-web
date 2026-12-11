@@ -45,8 +45,11 @@
 #include "infra/mappers/storage-block.hpp"
 #include "contracts/hardware/cartridge-host.hpp"
 #include "contracts/hardware/cartridge-device.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::mappers {
+
+using ::ember::i18n::tr;
 
 /** ctx.random 的固定种子。 */
 inline constexpr std::uint32_t RANDOM_SEED = 0x2545F491U;
@@ -85,8 +88,9 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
   void onVideoAddress(std::uint16_t ppuAddress) override;
 
   /**
-   * 存档与读档：RAM 类存储区的内容、窗口的页号与状态、已声明的状态值、名称表连法、IRQ 来源、计时、随机数、按键与手柄掩码；
-   * 用到电路、设备或磁带的插件暂不支持（hardware.stateUnsupported）。
+   * 存档与读档：RAM 类存储区的内容、窗口的页号与状态、已声明的状态值、
+   * 名称表连法、IRQ 来源、计时、随机数、按键与手柄掩码、
+   * 各电路的状态与磁带数据线上的比较器；设备由主机持有，设备的状态随主机存，不在这里。
    */
   void saveState(contracts::hardware::StateWriter& out) const override;
   void loadState(contracts::hardware::StateReader& in) override;
@@ -96,6 +100,7 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
   [[nodiscard]] std::vector<contracts::mappers::StorageSummary> storageList() const override;
   [[nodiscard]] const contracts::hardware::StorageRegion* storage(std::string_view id) const override;
   bool pokeStorage(std::string_view id, std::size_t offset, std::uint8_t value) override;
+  bool patchStorage(std::string_view id, std::size_t offset, std::uint8_t value) override;
   [[nodiscard]] std::optional<std::uint32_t> state(std::string_view name) const override;
   [[nodiscard]] std::vector<std::string> stateNames() const override;
   [[nodiscard]] std::optional<contracts::mappers::ScriptFailure> failure() const override { return failure_; }
@@ -280,6 +285,8 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
    */
   contracts::hardware::TapeLine* tape_{nullptr};
   bool tapeListening_{false};
+  /** 现在设在磁带机数据线上的比较器（清单声明的或脚本设的），存档要带上它。 */
+  contracts::hardware::TapeComparator tapeComparator_{};
   /** 主机的调度器与 CPU 时钟域；主机没有调度器时为空，ctx.cycle 与 ctx.timer 报错。 */
   contracts::hardware::Scheduler* scheduler_{nullptr};
   contracts::hardware::ClockDomain cpuClock_{};
@@ -317,7 +324,7 @@ class MapperChip final : public contracts::mappers::MapperCartridge, private Scr
     }
 
     void loadState(contracts::hardware::StateReader& in) {
-      if (in.u32() != sources_.size()) throw contracts::hardware::StateReader::corrupt("卡带的 IRQ 来源数量与存档不同");
+      if (in.u32() != sources_.size()) throw contracts::hardware::StateReader::corrupt(tr("卡带的 IRQ 来源数量与存档不同"));
       for (std::size_t index = 0; index < sources_.size(); ++index) sources_[index] = in.boolean();
     }
 

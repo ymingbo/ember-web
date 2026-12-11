@@ -18,6 +18,7 @@
 #include "contracts/hardware/clock.hpp"
 #include "contracts/hardware/cpu-bus.hpp"
 #include "contracts/hardware/cpu-z80.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/cpu-z80/cpu-z80.hpp"
 
 namespace ember::bootstrap {
@@ -52,6 +53,15 @@ class Z80Card final : public contracts::hardware::Z80Bus {
   /** Z80 核，调试读写寄存器用。 */
   [[nodiscard]] logic::hardware::CpuZ80& core() { return z80_; }
   [[nodiscard]] const logic::hardware::CpuZ80& core() const { return z80_; }
+
+  /**
+   * 存档：哪颗 CPU 在活动、是否还要在下一次启用时复位 Z80，
+   * 以及 Z80 核的全部寄存器；槽号与时钟换算由装配决定，不存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：读回 saveState 写出的状态。 */
+  void loadState(contracts::hardware::StateReader& in);
 
   // Z80Bus：地址换算后走系统总线，并按 T 状态推进主时钟。
   std::uint8_t read(std::uint16_t address, unsigned tstates) override;

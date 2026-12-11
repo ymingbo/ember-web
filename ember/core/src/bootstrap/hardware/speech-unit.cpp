@@ -30,4 +30,16 @@ void SpeechUnit::reset(bool power) {
 
 void SpeechUnit::mixInto(std::vector<float>& samples) { mixer_.mixInto(samples, scheduler_.now()); }
 
+void SpeechUnit::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("SPCH"));
+  chip_.saveState(out);
+  mixer_.saveState(out);
+}
+
+void SpeechUnit::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("SPCH"));
+  chip_.loadState(in);
+  mixer_.loadState(in);
+}
+
 }  /* namespace ember::bootstrap::hardware */

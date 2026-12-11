@@ -15,8 +15,11 @@
 #include <memory>
 
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::platform {
+
+using ::ember::i18n::tr;
 
 /** 请求的取消标记。 */
 class CancellationToken {
@@ -31,7 +34,7 @@ class CancellationToken {
 
   /** 已取消时抛出 core.cancelled。 */
   void throwIfCancelled() const {
-    if (isCancelled()) throw shared::CoreError(shared::ERROR_CANCELLED, "请求已取消");
+    if (isCancelled()) throw shared::CoreError(shared::ERROR_CANCELLED, tr("请求已取消"));
   }
 
  private:

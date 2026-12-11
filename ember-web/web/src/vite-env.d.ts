@@ -12,3 +12,5 @@ declare const __EMBER_BUILD__: string;
 declare const __EMBER_DATA_SIZE__: number;
 declare const __EMBER_WASM_SIZE__: number;
 declare const __EMBER_DATA_HASH__: string;
+
+declare const __EMBER_WASM_HASH__: string;

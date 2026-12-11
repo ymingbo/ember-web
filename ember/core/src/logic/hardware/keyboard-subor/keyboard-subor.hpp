@@ -31,6 +31,8 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** 小霸王式的半边矩阵键盘。 */
@@ -89,6 +91,31 @@ class KeyboardSubor final {
 
   /** 复位扫描位置与半边（上电与复位时）；按键保持。 */
   void reset();
+
+  /** 存档：每个键位是否按下与扫描状态；键位表与接线由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBSU"));
+    out.u32(static_cast<std::uint32_t>(pressed_.size()));
+    for (const bool down : pressed_) out.boolean(down);
+    out.u32(position_);
+    out.boolean(firstHalf_);
+    out.boolean(strobe_);
+    out.boolean(halfLineHigh_);
+    out.u32(row_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBSU"));
+    if (in.u32() != pressed_.size()) throw contracts::hardware::StateReader::corrupt("键盘的键位表与存档不同");
+    for (std::size_t index = 0; index < pressed_.size(); ++index) pressed_[index] = in.boolean();
+    position_ = in.u32();
+    firstHalf_ = in.boolean();
+    strobe_ = in.boolean();
+    halfLineHigh_ = in.boolean();
+    row_ = in.u32();
+    if (position_ > POSITIONS || row_ >= POSITIONS) throw contracts::hardware::StateReader::corrupt("键盘的扫描位置超出范围");
+    rebuildMatrix();
+  }
 
  private:
   /** 重新由按下的键位算出矩阵。 */

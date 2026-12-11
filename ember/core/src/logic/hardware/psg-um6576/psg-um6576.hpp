@@ -26,6 +26,7 @@
 
 #include "contracts/hardware/clock.hpp"
 #include "contracts/hardware/device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/psg-um6576/dac-retimer.hpp"
 #include "logic/hardware/psg-um6576/reconstruction-filter.hpp"
 #include "shared/audio/band-limited-sampler.hpp"
@@ -65,6 +66,13 @@ class PsgUm6576 final : public contracts::hardware::Device {
 
   /** 通道是否在发声（长度计数器大于 0），供测试。 */
   [[nodiscard]] bool channelActive(unsigned channel) const { return channel < 4 && lengths_[channel] > 0; }
+
+  /**
+   * 存档：各通道、帧序列、三个降采样器与两个重建滤波器；
+   * 还没有被取走的采样不存，读档后从空缓冲重新开始。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** 内部推进一个 CPU 周期。 */

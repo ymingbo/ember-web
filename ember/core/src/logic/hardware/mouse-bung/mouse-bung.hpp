@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/motion/motion-accumulator.hpp"
 
 namespace ember::logic::hardware {
@@ -46,6 +47,23 @@ class MouseBung final {
   Report take();
   /** 有没有还没取走的位移，或按键与 lastButtons 不同。 */
   [[nodiscard]] bool hasActivity(std::uint8_t lastButtons) const;
+
+  /** 存档：还没取走的位移与现在按住的按键。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSBU"));
+    out.i32(motion_.x());
+    out.i32(motion_.y());
+    out.u8(buttons_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSBU"));
+    const int x = in.i32();
+    const int y = in.i32();
+    motion_.clear();
+    motion_.add(x, y);
+    buttons_ = in.u8();
+  }
 
   /**
    * 把一份位移与按键编成系统程序读的 3 个字节。

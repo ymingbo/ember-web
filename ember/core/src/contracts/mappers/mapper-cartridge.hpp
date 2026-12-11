@@ -43,6 +43,8 @@ struct StorageSummary {
   std::size_t size{0};
   /** 是否带电池，只对 RAM 有意义。 */
   bool battery{false};
+  /** ROM 来自 NES 文件的哪一段：prg、chr；RAM 或不来自文件的为空。 */
+  std::string fileSection;
 };
 
 /** 卡带上一个总线地址对应的东西。 */
@@ -93,6 +95,12 @@ class MapperCartridge : public hardware::Cartridge {
    * @return 成功返回 true；ROM、没有这个存储区或偏移超出容量返回 false。
    */
   virtual bool pokeStorage(std::string_view id, std::size_t offset, std::uint8_t value) = 0;
+
+  /**
+   * 调试改写 ROM：直接改存储区的一个字节，ROM 也能改（只改内存里的副本，不碰文件）。
+   * @return 成功返回 true；没有这个存储区或偏移超出容量返回 false。
+   */
+  virtual bool patchStorage(std::string_view id, std::size_t offset, std::uint8_t value) = 0;
 
   /** 脚本状态里全部状态项的名称，按清单声明的顺序。 */
   [[nodiscard]] virtual std::vector<std::string> stateNames() const = 0;

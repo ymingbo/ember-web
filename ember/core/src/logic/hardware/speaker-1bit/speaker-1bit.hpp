@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "contracts/hardware/clock.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -45,6 +46,23 @@ class Speaker1Bit {
    * @param now 主机当前的主时钟时间。
    */
   void take(std::vector<float>& samples, contracts::hardware::MasterTime now);
+
+  /** 存档：还没有被采样消费的翻转、采样已经算到的位置与那里的电平。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("SPK1"));
+    out.u32(static_cast<std::uint32_t>(toggles_.size()));
+    for (const contracts::hardware::MasterTime when : toggles_) out.i64(when);
+    out.f64(position_);
+    out.boolean(high_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("SPK1"));
+    toggles_.resize(in.count(1U << 24U));
+    for (contracts::hardware::MasterTime& when : toggles_) when = in.i64();
+    position_ = in.f64();
+    high_ = in.boolean();
+  }
 
  private:
   double ticksPerSample_;

@@ -6,7 +6,7 @@
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-21
  * 备注：真实 ROM 在仓库的 ember/roms（没有文件头的纯 ROM），软盘镜像与声像磁带在 reference，缺它们时对应用例跳过；设置环境变量 EMBER_REAL_ROM_DUMP 为目录时，把关键时刻的画面存成 PPM 供人工查看；
- *       声像磁带要播约 22 秒的磁带时间（模拟时间，不是真实时间），所以分段运行，避开单次等待 10 秒的限制；
+ *       声像磁带要播约 22 秒的磁带时间（模拟时间，不是真实时间），用例里用授权运行按精确的帧数推进，按键和磁带开始落在哪一帧都固定；
  *       画面只做结构判断（两个画面是否不同、有内容的像素个数），不比较整幅像素；菜单的按键间隔取 8 帧按下、30 帧等待，比这短时菜单偶尔漏键。
  * ------------------------------------------------------------------------
  */
@@ -33,9 +33,6 @@ namespace rt = ember::contracts::runtime;
 using ember::test::readMachineRom;
 using ember::test::RealRomBench;
 
-/** 分段运行的帧数。 */
-constexpr std::uint64_t CHUNK_FRAMES = 450;
-
 /** 与左上角像素颜色不同的像素个数（画面上有没有内容）。 */
 unsigned contentPixels(const rt::FrameImage& image) {
   unsigned total = 0;
@@ -54,30 +51,29 @@ std::size_t differingPixels(const rt::FrameImage& first, const rt::FrameImage& s
   return total;
 }
 
-/** 分段运行 frames 帧；任何一段没跑完就返回 false。 */
-bool runLong(RealRomBench& bench, std::uint64_t frames) {
-  for (std::uint64_t done = 0; done < frames; done += CHUNK_FRAMES) {
-    if (!bench.run(std::min(CHUNK_FRAMES, frames - done))) return false;
-  }
-  return true;
-}
-
 /** 菜单里的一次按键。 */
 void menuKey(RealRomBench& bench, const char* code) { bench.tap(code, 8, 30); }
 
 /** 四个学习卡的 ROM 文件。 */
 class YuxingRoms : public ::testing::TestWithParam<const char*> {};
 
+/** ROM 文件所属的机型：V8.0-C 是 C 型，V8.2-D、V8.3-D 是 D 型，V9.0-98 是 98 型。 */
+std::string machineOf(const std::string& file) {
+  if (file.find("v8.0-c") != std::string::npos) return "yuxingc";
+  if (file.find("-d.") != std::string::npos) return "yuxingd";
+  return "yuxing98";
+}
+
 TEST_P(YuxingRoms, BootsToAScreenWithContentAndNoErrors) {
   const std::string file = GetParam();
   const auto rom = readMachineRom(file);
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/" << file;
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine(machineOf(file), rom);
   ASSERT_TRUE(bench.run(600));
   bench.dump(file + "-0-boot");
   EXPECT_TRUE(bench.errors->entries.empty());
-  EXPECT_EQ(bench.runtime->status().machine, "yuxing");
+  EXPECT_EQ(bench.runtime->status().machine, machineOf(file));
   EXPECT_GT(contentPixels(bench.runtime->captureFrame()), 1000U);
 }
 
@@ -87,7 +83,7 @@ TEST(Yuxing, TheKeyboardBelongsToTheMachineAndTheMachineHasAMouse) {
   const auto rom = readMachineRom("yuxing_v9.0-98.rom");
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v9.0-98.rom";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine("yuxing98", rom);
   ASSERT_TRUE(bench.run(2));
   bool machineInput = false;
   bool mouse = false;
@@ -106,7 +102,7 @@ TEST(Yuxing, TheArrowKeysMoveTheSelectionOfTheMainMenu) {
   const auto rom = readMachineRom("yuxing_v9.0-98.rom");
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v9.0-98.rom";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine("yuxing98", rom);
   ASSERT_TRUE(bench.run(600));
   const auto idle = bench.runtime->captureFrame();
   menuKey(bench, "ArrowRight");
@@ -124,7 +120,7 @@ TEST(Yuxing, MouseMovementMovesTheCursorOfTheMainMenu) {
   const auto rom = readMachineRom("yuxing_v9.0-98.rom");
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v9.0-98.rom";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine("yuxing98", rom);
   ASSERT_TRUE(bench.run(600));
   menuKey(bench, "ArrowRight");
   const auto before = bench.runtime->captureFrame();
@@ -148,7 +144,7 @@ TEST(Yuxing, TheFloppyDriveReadsARealDiskInTheDiskManager) {
   // 同样的操作：进入“磁盘管理”，按回车列目录；有盘时列出文件，没有盘时报“磁盘格式错”。
   const auto listing = [&](bool withDisk) {
     RealRomBench bench;
-    bench.bootMachine("yuxing", rom);
+    bench.bootMachine("yuxing98", rom);
     EXPECT_TRUE(bench.run(600));
     if (withDisk) bench.runtime->useMachine([&](hw::Machine& machine) { machine.floppyDrive(0)->insertImage(disk, false, "disk.img"); });
     menuKey(bench, "ArrowRight");
@@ -168,7 +164,7 @@ TEST(Yuxing, TheDiskOperationScreenOfV83HasNoWhiteBlockInTheTopLeftCorner) {
   const auto rom = readMachineRom("yuxing_v8.3-d.rom");
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v8.3-d.rom";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine("yuxingd", rom);
   ASSERT_TRUE(bench.run(600));
   menuKey(bench, "ArrowRight");
   bench.tap("Enter", 8, 200);
@@ -189,11 +185,24 @@ TEST(Yuxing, RealSoundAndPictureTapeDrivesTheLessonScreenOfTheSoundAndPictureCar
   const auto tape = ember::test::firstTape();
   if (rom.empty() || tape.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v8.0-c.rom 或声像磁带";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
-  ASSERT_TRUE(bench.run(600));
-  // 主菜单第 5 项“声像学习”：进入声像卡的画面，等磁带送数据。
-  for (int index = 0; index < 4; ++index) menuKey(bench, "ArrowDown");
-  bench.tap("Enter", 8, 300);
+  // 开机后先暂停，再用授权运行按精确的帧数推进：自由运行的模拟线程比测试线程多跑几帧，按键落在哪一帧不固定，选中的菜单项也就不固定。
+  rt::MachineBoot boot;
+  boot.machine = "yuxingc";
+  boot.rom = rom;
+  boot.powerOn = true;
+  boot.resume = false;
+  bench.runtime->bootMachine(std::move(boot));
+  const auto runFrames = [&](std::int64_t frames) { return bench.runtime->startRun({rt::RunUnit::Frames, frames}).get().stopped == "completed"; };
+  const auto tapKey = [&](const char* code, std::int64_t hold, std::int64_t gap) {
+    bench.runtime->sendInput(hw::KeyInput{code, true});
+    EXPECT_TRUE(runFrames(hold));
+    bench.runtime->sendInput(hw::KeyInput{code, false});
+    EXPECT_TRUE(runFrames(gap));
+  };
+  ASSERT_TRUE(runFrames(600));
+  // 主菜单第 5 项“声像学习”：第一次按键只唤出光标并选中第一项，再按 4 次到第 5 项，进入声像卡的画面，等磁带送数据。
+  for (int index = 0; index < 5; ++index) tapKey("ArrowDown", 8, 30);
+  tapKey("Enter", 8, 300);
   bench.dump("sound-picture-0-logo");
   const auto logo = bench.runtime->captureFrame();
 
@@ -205,7 +214,7 @@ TEST(Yuxing, RealSoundAndPictureTapeDrivesTheLessonScreenOfTheSoundAndPictureCar
     machine.tape()->load(std::move(source), "tape");
     machine.tape()->play();
   });
-  ASSERT_TRUE(runLong(bench, 1350));
+  ASSERT_TRUE(runFrames(1350));
   bench.dump("sound-picture-1-lesson");
   EXPECT_GT(differingPixels(logo, bench.runtime->captureFrame()), 10000U) << "磁带的数据线驱动了程序，画面应该从声像卡的标志换成课文";
   EXPECT_TRUE(bench.errors->entries.empty());
@@ -217,7 +226,7 @@ TEST(Yuxing, TheSystemCheckMenuLeavesNoStrayTileInTheMessageRow) {
   const auto rom = readMachineRom("yuxing_v9.0-98.rom");
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v9.0-98.rom";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine("yuxing98", rom);
   ASSERT_TRUE(bench.run(600));
   menuKey(bench, "ArrowRight");
   menuKey(bench, "ArrowRight");
@@ -237,7 +246,7 @@ TEST(Yuxing, TheV83CardRunsWithTheSmallMemoryOfItsRevision) {
   const auto rom = readMachineRom("yuxing_v8.3-d.rom");
   if (rom.empty()) GTEST_SKIP() << "没有找到 ember/roms/yuxing_v8.3-d.rom";
   RealRomBench bench;
-  bench.bootMachine("yuxing", rom);
+  bench.bootMachine("yuxingd", rom);
   ASSERT_TRUE(bench.run(2));
   // V8.3-D 的程序 RAM 只有 128K：写入页寄存器的页号只取低 3 位。
   std::int64_t pageRegister = -1;

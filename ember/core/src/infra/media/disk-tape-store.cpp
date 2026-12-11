@@ -24,6 +24,7 @@
 
 #include "contracts/media/media-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 // FFmpeg 是 C 库；它的头文件在 /W4 下有警告，这里只在包含时压住。
 #ifdef _MSC_VER
@@ -42,6 +43,9 @@ extern "C" {
 #endif
 
 namespace ember::infra::media {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::media;
 namespace hw = contracts::hardware;
@@ -144,7 +148,7 @@ class AudioInput {
     if (stream->start_time != AV_NOPTS_VALUE) target += stream->start_time;
     if (av_seek_frame(format_, streamIndex_, target, AVSEEK_FLAG_BACKWARD) < 0) return false;
     avcodec_flush_buffers(codec_);
-    if (swr_init(resampler_) < 0) throw DecodeFailure("无法重置重采样器");
+    if (swr_init(resampler_) < 0) throw DecodeFailure(tr("无法重置重采样器"));
     finished_ = false;
     startPending_ = true;
     startKnown_ = false;
@@ -191,15 +195,15 @@ class AudioInput {
     if (code < 0) throw DecodeFailure(describe(code));
     const AVCodec* decoder = nullptr;
     streamIndex_ = av_find_best_stream(format_, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
-    if (streamIndex_ < 0 || decoder == nullptr) throw DecodeFailure("没有声音轨");
+    if (streamIndex_ < 0 || decoder == nullptr) throw DecodeFailure(tr("没有声音轨"));
     codec_ = avcodec_alloc_context3(decoder);
-    if (codec_ == nullptr) throw DecodeFailure("无法创建解码器");
+    if (codec_ == nullptr) throw DecodeFailure(tr("无法创建解码器"));
     code = avcodec_parameters_to_context(codec_, format_->streams[streamIndex_]->codecpar);
     if (code < 0) throw DecodeFailure(describe(code));
     codec_->flags |= AV_CODEC_FLAG_BITEXACT;
     code = avcodec_open2(codec_, decoder, nullptr);
     if (code < 0) throw DecodeFailure(describe(code));
-    if (codec_->ch_layout.nb_channels < 1 || codec_->sample_rate < 1) throw DecodeFailure("声音的声道或采样率无效");
+    if (codec_->ch_layout.nb_channels < 1 || codec_->sample_rate < 1) throw DecodeFailure(tr("声音的声道或采样率无效"));
 
     AVChannelLayout input{};
     if (codec_->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&input, codec_->ch_layout.nb_channels);
@@ -214,7 +218,7 @@ class AudioInput {
     if (code < 0) throw DecodeFailure(describe(code));
     packet_ = av_packet_alloc();
     frame_ = av_frame_alloc();
-    if (packet_ == nullptr || frame_ == nullptr) throw DecodeFailure("内存不足");
+    if (packet_ == nullptr || frame_ == nullptr) throw DecodeFailure(tr("内存不足"));
   }
 
   void release() {
@@ -293,7 +297,7 @@ Probe probe(const std::string& path) {
     const AudioInput input(path);
     return {input.duration(), input.stereo()};
   } catch (const DecodeFailure&) {
-    throw shared::CoreError(api::ERROR_TAPE_UNSUPPORTED, "文件里没有声音，或格式无法解码：" + path);
+    throw shared::CoreError(api::ERROR_TAPE_UNSUPPORTED, trf("文件里没有声音，或格式无法解码：{path}", {{"path", path}}));
   }
 }
 
@@ -382,7 +386,7 @@ class LibavTapeSource final : public hw::TapeSource {
       input_.reset();
       pending_.clear();
       position_ = 0;
-      if (errors_ != nullptr) errors_->write({"media", "media.tapeDecodeFailed", std::string("磁带解码失败：") + error.what(), nlohmann::json{{"file", file_}}});
+      if (errors_ != nullptr) errors_->write({"media", "media.tapeDecodeFailed", trf("磁带解码失败：{what}", {{"what", error.what()}}), nlohmann::json{{"file", file_}}});
       return false;
     }
   }
@@ -405,10 +409,10 @@ class LibavTapeSource final : public hw::TapeSource {
 class WavTapeSink final : public hw::TapeSink {
  public:
   WavTapeSink(const fs::path& file, const std::string& display) : stream_(file, std::ios::binary | std::ios::trunc), display_(display) {
-    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法创建录音文件：" + display);
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("无法创建录音文件：{display}", {{"display", display}}));
     const auto header = wavHeader(SAMPLE_RATE, 1);
     stream_.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
-    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法写入录音文件：" + display);
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("无法写入录音文件：{display}", {{"display", display}}));
   }
 
   ~WavTapeSink() override {
@@ -432,7 +436,7 @@ class WavTapeSink final : public hw::TapeSink {
     stream_.flush();
     const bool ok = static_cast<bool>(stream_);
     stream_.close();
-    if (!ok) throw shared::CoreError(api::ERROR_SAVE_FAILED, "录音文件写入失败：" + display_);
+    if (!ok) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("录音文件写入失败：{display}", {{"display", display_}}));
   }
 
  private:
@@ -446,10 +450,10 @@ class WavTapeSink final : public hw::TapeSink {
 class WavCaptureSink final : public hw::TapeCaptureSink {
  public:
   WavCaptureSink(const fs::path& file, const std::string& display) : stream_(file, std::ios::binary | std::ios::trunc), display_(display) {
-    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法创建录音文件：" + display);
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("无法创建录音文件：{display}", {{"display", display}}));
     const auto header = wavHeader(hw::TapeSource::SAMPLE_RATE, 2);
     stream_.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
-    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法写入录音文件：" + display);
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("无法写入录音文件：{display}", {{"display", display}}));
   }
 
   ~WavCaptureSink() override {
@@ -473,7 +477,7 @@ class WavCaptureSink final : public hw::TapeCaptureSink {
     stream_.flush();
     const bool ok = static_cast<bool>(stream_);
     stream_.close();
-    if (!ok) throw shared::CoreError(api::ERROR_SAVE_FAILED, "录音文件写入失败：" + display_);
+    if (!ok) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("录音文件写入失败：{display}", {{"display", display_}}));
   }
 
  private:
@@ -499,7 +503,7 @@ class WavOverwriteSink final : public hw::TapeSink {
       : target_(std::move(file)), temp_(target_), display_(std::move(display)), original_(std::move(original)), startFrame_(startFrame) {
     temp_ += ".recording";
     stream_.open(temp_, std::ios::binary | std::ios::trunc);
-    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "无法创建录音文件：" + display_);
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("无法创建录音文件：{display}", {{"display", display_}}));
     try {
       const auto header = wavHeader(hw::TapeSource::SAMPLE_RATE, 2);
       stream_.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
@@ -547,7 +551,7 @@ class WavOverwriteSink final : public hw::TapeSink {
       stream_.close();
       std::error_code error;
       fs::rename(temp_, target_, error);
-      if (error) throw shared::CoreError(api::ERROR_SAVE_FAILED, "录音文件写入失败：" + display_);
+      if (error) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("录音文件写入失败：{display}", {{"display", display_}}));
     } catch (...) {
       discard();
       throw;
@@ -583,7 +587,7 @@ class WavOverwriteSink final : public hw::TapeSink {
   }
 
   void checkStream() const {
-    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, "录音文件写入失败：" + display_);
+    if (!stream_) throw shared::CoreError(api::ERROR_SAVE_FAILED, trf("录音文件写入失败：{display}", {{"display", display_}}));
   }
 
   /** 丢弃临时文件，原文件不动。 */
@@ -618,8 +622,8 @@ std::unique_ptr<hw::TapeSource> DiskTapeStore::open(const std::string& path) con
   const fs::path file = toPath(path);
   std::error_code error;
   const auto status = fs::status(file, error);
-  if (error || !fs::exists(status)) throw shared::CoreError(api::ERROR_FILE_NOT_FOUND, "找不到文件：" + path);
-  if (!fs::is_regular_file(status)) throw shared::CoreError(api::ERROR_FILE_UNREADABLE, "不是普通文件：" + path);
+  if (error || !fs::exists(status)) throw shared::CoreError(api::ERROR_FILE_NOT_FOUND, trf("找不到文件：{path}", {{"path", path}}));
+  if (!fs::is_regular_file(status)) throw shared::CoreError(api::ERROR_FILE_UNREADABLE, trf("不是普通文件：{path}", {{"path", path}}));
   const Probe info = probe(toUtf8(file));
   return std::make_unique<LibavTapeSource>(toUtf8(file), info, errors_);
 }
@@ -632,7 +636,7 @@ std::unique_ptr<hw::TapeSink> DiskTapeStore::overwrite(const std::string& path, 
   const fs::path file = toPath(path);
   std::string extension = toUtf8(file.extension());
   std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-  if (extension != ".wav") throw shared::CoreError(api::ERROR_TAPE_NOT_WRITABLE, "磁带文件不是 WAV，不能在它上面录音：" + path);
+  if (extension != ".wav") throw shared::CoreError(api::ERROR_TAPE_NOT_WRITABLE, trf("磁带文件不是 WAV，不能在它上面录音：{path}", {{"path", path}}));
   auto original = open(path);
   const auto startFrame = static_cast<std::uint64_t>(std::llround(std::max(0.0, startSeconds) * hw::TapeSource::SAMPLE_RATE));
   return std::make_unique<WavOverwriteSink>(file, path, std::move(original), startFrame);

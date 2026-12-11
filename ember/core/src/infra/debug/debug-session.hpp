@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-session.hpp
- * 说明：一条调试连接的会话逻辑：把 WebSocket 文本消息当作 JSON-RPC 2.0 请求处理（握手、令牌、订阅、发现、分发到核心的请求），生成要发回的消息，并按订阅过滤事件；不碰网络，便于测试。
+ * 说明：一条调试连接的会话逻辑：把 WebSocket 文本消息当作 JSON-RPC 2.0 请求处理（握手、订阅、发现、分发到核心的请求），生成要发回的消息，并按订阅过滤事件；不碰网络，便于测试。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -49,8 +49,6 @@ struct SessionContext {
   std::shared_ptr<platform::ErrorLog> errors;
   std::string coreVersion;
   std::string appVersion;
-  /** 当前的令牌；每次握手都重新取，令牌更换后新握手立即按新令牌检查。 */
-  std::function<std::string()> token;
   /** debug.status 的结果。 */
   std::function<contracts::debug::DebugStatusResult()> status;
 };
@@ -92,7 +90,7 @@ class DebugSession {
 
   [[nodiscard]] std::int64_t id() const noexcept { return id_; }
   /** 是否已通过握手。 */
-  [[nodiscard]] bool authenticated() const;
+  [[nodiscard]] bool handshaken() const;
   /** 客户端自报的名称；握手前为空。 */
   [[nodiscard]] std::string client() const;
 
@@ -100,13 +98,13 @@ class DebugSession {
   /** 处理一个请求对象；通知（没有 id）没有返回值。 */
   std::optional<Outgoing> handleRequest(const nlohmann::json& request, HandleResult& result);
   nlohmann::json callMethod(const std::string& method, const nlohmann::json& params, HandleResult& result);
-  nlohmann::json hello(const nlohmann::json& params, HandleResult& result);
+  nlohmann::json hello(const nlohmann::json& params);
   nlohmann::json changeSubscription(const nlohmann::json& params, bool add);
 
   std::int64_t id_;
   std::shared_ptr<const SessionContext> context_;
   mutable std::mutex mutex_;
-  bool authenticated_{false};
+  bool handshaken_{false};
   std::string client_;
   std::set<std::string> subscriptions_;
   platform::CancellationToken current_;

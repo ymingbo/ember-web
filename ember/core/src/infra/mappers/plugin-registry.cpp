@@ -29,8 +29,12 @@
 #include "infra/mappers/mapper-chip.hpp"
 #include "shared/errors/core-error.hpp"
 #include "contracts/hardware/cartridge-host.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::mappers {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace {
 
@@ -77,13 +81,13 @@ std::string join(const std::vector<std::string>& items) {
 std::vector<std::uint8_t> readFile(const fs::path& path, std::size_t limit) {
   std::error_code error;
   const auto size = fs::file_size(path, error);
-  if (error) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "无法读取插件包：" + toUtf8(path.filename()) + "（" + error.message() + "）");
-  if (size > limit) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "插件包超过 " + std::to_string(limit / 1024 / 1024) + " MB 的上限：" + toUtf8(path.filename()));
+  if (error) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("无法读取插件包：{filename}（{message}）", {{"filename", toUtf8(path.filename())}, {"message", error.message()}}));
+  if (size > limit) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("插件包超过 {limit} MB 的上限：{filename}", {{"limit", limit / 1024 / 1024}, {"filename", toUtf8(path.filename())}}));
   std::ifstream stream(path, std::ios::binary);
-  if (!stream) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "无法打开插件包：" + toUtf8(path.filename()));
+  if (!stream) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("无法打开插件包：{filename}", {{"filename", toUtf8(path.filename())}}));
   std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
   stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  if (static_cast<std::size_t>(stream.gcount()) != bytes.size()) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "读取插件包时文件被截断：" + toUtf8(path.filename()));
+  if (static_cast<std::size_t>(stream.gcount()) != bytes.size()) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("读取插件包时文件被截断：{filename}", {{"filename", toUtf8(path.filename())}}));
   return bytes;
 }
 
@@ -91,19 +95,19 @@ std::vector<std::uint8_t> readFile(const fs::path& path, std::size_t limit) {
 void writeFileAtomically(const fs::path& path, const std::string& content) {
   std::error_code error;
   fs::create_directories(path.parent_path(), error);
-  if (error) throw std::runtime_error("无法创建目录：" + error.message());
+  if (error) throw std::runtime_error(trf("无法创建目录：{message}", {{"message", error.message()}}));
   fs::path temporary = path;
   temporary += ".tmp";
   {
     std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
     stream.write(content.data(), static_cast<std::streamsize>(content.size()));
     stream.flush();
-    if (!stream) throw std::runtime_error("无法写入文件：" + toUtf8(path.filename()));
+    if (!stream) throw std::runtime_error(trf("无法写入文件：{filename}", {{"filename", toUtf8(path.filename())}}));
   }
   fs::rename(temporary, path, error);
   if (error) {
     fs::remove(temporary, error);
-    throw std::runtime_error("无法保存文件：" + toUtf8(path.filename()));
+    throw std::runtime_error(trf("无法保存文件：{filename}", {{"filename", toUtf8(path.filename())}}));
   }
 }
 
@@ -113,10 +117,10 @@ void checkDeclaredHardware(const Manifest& manifest, const hw::HardwareCatalog* 
     const auto checkDevices = [&](hw::DeviceRole role, const std::vector<hw::HardwareDevice>& devices) {
       for (const hw::HardwareDevice& device : devices) {
         if (catalog == nullptr || !catalog->knows(role, device.type)) {
-          throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "插件 " + manifest.id + " 的 " + where + " 里的设备 " + device.id + " 用了主机里没有的类型：" + device.type);
+          throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("插件 {id} 的 {where} 里的设备 {id2} 用了主机里没有的类型：{type}", {{"id", manifest.id}, {"where", where}, {"id2", device.id}, {"type", device.type}}));
         }
         const std::string problem = catalog->check(role, device);
-        if (!problem.empty()) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "插件 " + manifest.id + " 的 " + where + " 里的设备 " + device.id + "：" + problem);
+        if (!problem.empty()) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("插件 {id} 的 {where} 里的设备 {id2}：{problem}", {{"id", manifest.id}, {"where", where}, {"id2", device.id}, {"problem", problem}}));
       }
     };
     checkDevices(hw::DeviceRole::Port, hardware.ports);
@@ -153,7 +157,7 @@ std::shared_ptr<const LoadedPlugin> PluginRegistry::checkContents(const EmapPack
   if (knownHosts.empty()) {
     std::vector<std::string> available;
     for (const auto& host : options_.hosts.hosts) available.push_back(host);
-    throw shared::CoreError(api::ERROR_HOST_UNKNOWN, "插件 " + manifest.id + " 要求的主机型号 " + join(manifest.host) + " 都不存在；程序支持的型号：" + join(available));
+    throw shared::CoreError(api::ERROR_HOST_UNKNOWN, trf("插件 {id} 要求的主机型号 {host} 都不存在；程序支持的型号：{available}", {{"id", manifest.id}, {"host", join(manifest.host)}, {"available", join(available)}}));
   }
 
   /* 用空卡带试创建一次：检查脚本能加载并导出了清单声明的函数。 */
@@ -214,7 +218,7 @@ void PluginRegistry::loadDisabled() {
       if (item.is_string()) disabled_.insert(item.get<std::string>());
     }
   } else {
-    logError("mappers.invalidState", "插件状态文件无法识别，已按全部启用处理", STATE_FILE);
+    logError("mappers.invalidState", tr("插件状态文件无法识别，已按全部启用处理"), STATE_FILE);
   }
 }
 
@@ -276,7 +280,7 @@ api::MappersListResult PluginRegistry::list() const {
 api::MappersInfoResult PluginRegistry::info(const std::string& id) const {
   const std::lock_guard lock(mutex_);
   const auto entry = findEffectiveLocked(id);
-  if (!entry) throw shared::CoreError(api::ERROR_NOT_FOUND, "没有标识为 " + id + " 的插件");
+  if (!entry) throw shared::CoreError(api::ERROR_NOT_FOUND, trf("没有标识为 {id} 的插件", {{"id", id}}));
   api::MappersInfoResult result;
   result.plugin = makeDetail(*entry->plugin, entry->source, !disabled_.contains(id));
   return result;
@@ -303,7 +307,7 @@ api::MapperSummary PluginRegistry::installPackage(std::span<const std::uint8_t> 
 
 api::MappersInstallResult PluginRegistry::install(const std::string& path) {
   const fs::path file = fromUtf8(path);
-  if (!isPackageFile(file)) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, "插件包的扩展名应为 .emap：" + toUtf8(file.filename()));
+  if (!isPackageFile(file)) throw shared::CoreError(api::ERROR_INVALID_PACKAGE, trf("插件包的扩展名应为 .emap：{filename}", {{"filename", toUtf8(file.filename())}}));
   const std::vector<std::uint8_t> bytes = readFile(file, MAX_PACKAGE_BYTES);
   api::MappersInstallResult result;
   result.plugin = installPackage(bytes);
@@ -316,16 +320,16 @@ void PluginRegistry::uninstall(const std::string& id) {
     const bool anyUser = std::any_of(entries_.begin(), entries_.end(), [&](const Entry& entry) { return entry.source == PluginSource::User && entry.plugin->manifest.id == id; });
     if (!anyUser) {
       const bool anyDevelopment = std::any_of(entries_.begin(), entries_.end(), [&](const Entry& entry) { return entry.source == PluginSource::Development && entry.plugin->manifest.id == id; });
-      if (anyDevelopment) throw shared::CoreError(api::ERROR_DEVELOPMENT_READONLY, "开发目录里的插件 " + id + " 不能卸载，从开发目录里删除它的目录后重新加载");
+      if (anyDevelopment) throw shared::CoreError(api::ERROR_DEVELOPMENT_READONLY, trf("开发目录里的插件 {id} 不能卸载，从开发目录里删除它的目录后重新加载", {{"id", id}}));
       const bool anyBundled = std::any_of(entries_.begin(), entries_.end(), [&](const Entry& entry) { return entry.plugin->manifest.id == id; });
-      if (anyBundled) throw shared::CoreError(api::ERROR_BUNDLED_READONLY, "预装的插件 " + id + " 只能停用，不能卸载");
-      throw shared::CoreError(api::ERROR_NOT_FOUND, "没有标识为 " + id + " 的插件");
+      if (anyBundled) throw shared::CoreError(api::ERROR_BUNDLED_READONLY, trf("预装的插件 {id} 只能停用，不能卸载", {{"id", id}}));
+      throw shared::CoreError(api::ERROR_NOT_FOUND, trf("没有标识为 {id} 的插件", {{"id", id}}));
     }
     for (const Entry& entry : entries_) {
       if (entry.source != PluginSource::User || entry.plugin->manifest.id != id || entry.file.empty()) continue;
       std::error_code error;
       fs::remove(entry.file, error);
-      if (error) throw std::runtime_error("无法删除插件文件：" + error.message());
+      if (error) throw std::runtime_error(trf("无法删除插件文件：{message}", {{"message", error.message()}}));
     }
     std::erase_if(entries_, [&](const Entry& entry) { return entry.source == PluginSource::User && entry.plugin->manifest.id == id; });
     const bool remains = std::any_of(entries_.begin(), entries_.end(), [&](const Entry& entry) { return entry.plugin->manifest.id == id; });
@@ -344,7 +348,7 @@ api::MappersSetEnabledResult PluginRegistry::setEnabled(const std::string& id, b
   {
     const std::lock_guard lock(mutex_);
     const auto entry = findEffectiveLocked(id);
-    if (!entry) throw shared::CoreError(api::ERROR_NOT_FOUND, "没有标识为 " + id + " 的插件");
+    if (!entry) throw shared::CoreError(api::ERROR_NOT_FOUND, trf("没有标识为 {id} 的插件", {{"id", id}}));
     std::set<std::string> disabled = disabled_;
     if (enabled) disabled.erase(id);
     else disabled.insert(id);
@@ -405,10 +409,10 @@ api::MapperMatch PluginRegistry::match(const api::CartridgeDescription& descript
       else candidates.push_back(Candidate{conditions, std::move(entry), best});
     }
   }
-  const std::string subject = "mapper 号 " + std::to_string(description.mapper) + "、变体 " + std::to_string(description.variant);
+  const std::string subject = trf("mapper 号 {mapper}、变体 {variant}", {{"mapper", description.mapper}, {"variant", description.variant}});
   if (candidates.empty()) {
-    std::string message = "缺少 " + subject + " 的插件，请在“mapper 插件”页安装";
-    if (!disabledMatches.empty()) message = subject + " 的插件 " + join(disabledMatches) + " 已被停用，请在“mapper 插件”页启用";
+    std::string message = trf("缺少 {subject} 的插件，请在“mapper 插件”页安装", {{"subject", subject}});
+    if (!disabledMatches.empty()) message = trf("{subject} 的插件 {disabledMatches} 已被停用，请在“mapper 插件”页启用", {{"subject", subject}, {"disabledMatches", join(disabledMatches)}});
     throw shared::CoreError(api::ERROR_NO_MATCH, message);
   }
   const int best = std::max_element(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.conditions < b.conditions; })->conditions;
@@ -419,11 +423,11 @@ api::MapperMatch PluginRegistry::match(const api::CartridgeDescription& descript
   if (top.size() > 1) {
     std::vector<std::string> ids;
     for (const Candidate* candidate : top) ids.push_back(candidate->entry.plugin->manifest.id);
-    throw shared::CoreError(api::ERROR_CONFLICT, subject + " 有 " + std::to_string(top.size()) + " 个插件同样匹配：" + join(ids) + "，请停用不需要的插件");
+    throw shared::CoreError(api::ERROR_CONFLICT, trf("{subject} 有 {top} 个插件同样匹配：{ids}，请停用不需要的插件", {{"subject", subject}, {"top", top.size()}, {"ids", join(ids)}}));
   }
   const Manifest& manifest = top.front()->entry.plugin->manifest;
   const auto host = std::find_if(manifest.host.begin(), manifest.host.end(), [&](const std::string& name) { return options_.hosts.hosts.contains(name); });
-  if (host == manifest.host.end()) throw shared::CoreError(api::ERROR_HOST_UNKNOWN, "插件 " + manifest.id + " 要求的主机型号 " + join(manifest.host) + " 都不存在");
+  if (host == manifest.host.end()) throw shared::CoreError(api::ERROR_HOST_UNKNOWN, trf("插件 {id} 要求的主机型号 {host} 都不存在", {{"id", manifest.id}, {"host", join(manifest.host)}}));
   return api::MapperMatch{manifest.id, manifest.name, manifest.version, *host, manifest.devices, manifest.hardwareFor(*top.front()->rule)};
 }
 
@@ -433,7 +437,7 @@ std::unique_ptr<api::MapperCartridge> PluginRegistry::create(const api::MapperMa
   {
     const std::lock_guard lock(mutex_);
     const auto entry = findEffectiveLocked(match.pluginId);
-    if (!entry || disabled_.contains(match.pluginId)) throw shared::CoreError(api::ERROR_NOT_FOUND, "插件 " + match.pluginId + " 已被卸载或停用");
+    if (!entry || disabled_.contains(match.pluginId)) throw shared::CoreError(api::ERROR_NOT_FOUND, trf("插件 {pluginId} 已被卸载或停用", {{"pluginId", match.pluginId}}));
     plugin = entry->plugin;
   }
   return std::make_unique<MapperChip>(std::move(plugin), image, irq, pads, options_.limits, options_.circuits.get(), &match.hardware);

@@ -88,6 +88,22 @@ class BackgroundFetch {
   /** 最近一次名称表字节的地址（背景图块的位置）。 */
   [[nodiscard]] std::uint16_t tileAddress() const { return tileAddress_; }
 
+  /** 识别进度，供存档：名称表字节地址、还没有读的背景图案读取次数、当前这次是不是背景的。 */
+  struct Progress {
+    std::uint16_t tileAddress;
+    std::uint8_t pendingPatterns;
+    bool background;
+  };
+  [[nodiscard]] Progress progress() const { return {tileAddress_, pendingPatterns_, background_}; }
+  /** 恢复识别进度；次数超过一个图块要读的字节数时返回 false 且不改变状态。 */
+  bool restore(const Progress& progress) {
+    if (progress.pendingPatterns > PATTERNS_PER_TILE) return false;
+    tileAddress_ = progress.tileAddress;
+    pendingPatterns_ = progress.pendingPatterns;
+    background_ = progress.background;
+    return true;
+  }
+
  private:
   /** 一个图块背景要读的图案字节数：低位平面与高位平面。 */
   static constexpr std::uint8_t PATTERNS_PER_TILE = 2;

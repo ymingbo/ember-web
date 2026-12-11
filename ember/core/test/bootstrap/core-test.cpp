@@ -25,6 +25,7 @@
 
 #include "bootstrap/core.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 #include "../support/plugin-test-support.hpp"
 #include "../support/runtime-test-support.hpp"
 
@@ -190,9 +191,17 @@ TEST_F(CoreTest, PreferencesListSetAndResetThroughTheRequests) {
   EXPECT_EQ(byId["appearance.theme"]["kind"], "choice");
   EXPECT_EQ(byId["appearance.theme"]["value"], "system");
   EXPECT_EQ(byId["appearance.theme"]["options"].size(), 3U);
+  EXPECT_EQ(byId["appearance.zoom"]["kind"], "choice");
+  EXPECT_EQ(byId["appearance.zoom"]["value"], "system");
+  EXPECT_EQ(byId["appearance.zoom"]["options"].size(), 3U);
+  EXPECT_EQ(byId["appearance.language"]["kind"], "choice");
+  EXPECT_EQ(byId["appearance.language"]["value"], "system");
+  EXPECT_EQ(byId["appearance.language"]["options"].size(), 1 + ::ember::i18n::kLanguageCount) << "跟随系统加每种语言";
+  EXPECT_EQ(byId["appearance.language"]["options"][1]["label"], "简体中文");
   EXPECT_EQ(byId["display.aspect"]["defaultValue"], "8:7");
-  EXPECT_EQ(byId["display.filter"]["value"], "pixel");
-  EXPECT_EQ(byId["display.filter"]["options"].size(), 2U);
+  // 画面效果与电视效果保存在界面状态里，不是首选项
+  EXPECT_FALSE(byId.contains("display.filter"));
+  EXPECT_FALSE(byId.contains("display.tvEffect"));
   EXPECT_EQ(byId["display.showAllLines"]["value"], true);
   EXPECT_EQ(byId["display.hideStartupFrames"]["kind"], "switch");
   EXPECT_EQ(byId["display.hideStartupFrames"]["value"], false);
@@ -205,7 +214,12 @@ TEST_F(CoreTest, PreferencesListSetAndResetThroughTheRequests) {
   const auto set = call(core, "2", "preferences.set", R"({"id":"appearance.theme","value":"dark"})");
   ASSERT_TRUE(set.ok);
   EXPECT_EQ(set.payload["value"], "dark");
-  EXPECT_EQ(call(core, "3", "preferences.list", "{}").payload["settings"][0]["value"], "dark");
+  const auto relisted = call(core, "3", "preferences.list", "{}");
+  nlohmann::json themeAfterSet;
+  for (const auto& setting : relisted.payload["settings"]) {
+    if (setting["id"] == "appearance.theme") themeAfterSet = setting["value"];
+  }
+  EXPECT_EQ(themeAfterSet, "dark");
 
   EXPECT_EQ(call(core, "4", "preferences.set", R"({"id":"appearance.theme","value":"pink"})").payload["code"], "preferences.invalidValue");
   EXPECT_EQ(call(core, "5", "preferences.set", R"({"id":"appearance.theme","value":1.5})").payload["code"], "preferences.invalidValue");
@@ -269,6 +283,26 @@ TEST_F(CoreTest, TheColorSwitchRequestIsAnsweredAndShownInTheStatusAndIsNotKeptA
   Core core;
   static_cast<void>(core.start(options()));
   EXPECT_EQ(call(core, "1", "runtime.status", "{}").payload["colorSwitchOn"], true);
+  core.stop();
+}
+
+TEST_F(CoreTest, TheRegionRequestIsAnsweredAndShownInTheStatusAndIsNotKeptAcrossARestart) {
+  {
+    Core core;
+    static_cast<void>(core.start(options()));
+    EXPECT_EQ(call(core, "1", "runtime.status", "{}").payload["regionSetting"], "auto") << "默认是自动";
+    const auto pal = call(core, "2", "runtime.setRegion", R"({"region":"pal"})");
+    ASSERT_TRUE(pal.ok) << pal.payload.dump();
+    EXPECT_EQ(pal.payload["region"], "pal");
+    ASSERT_TRUE(ember::test::waitFor([&] { return call(core, "3", "runtime.status", "{}").payload["regionSetting"] == "pal"; }));
+    EXPECT_EQ(call(core, "4", "runtime.setRegion", R"({"region":"secam"})").payload["code"], "core.invalidParams");
+
+    EXPECT_EQ(call(core, "5", "runtime.setRegion", "{}").payload["code"], "core.invalidParams");
+    core.stop();
+  }
+  Core core;
+  static_cast<void>(core.start(options()));
+  EXPECT_EQ(call(core, "1", "runtime.status", "{}").payload["regionSetting"], "auto");
   core.stop();
 }
 
@@ -427,6 +461,9 @@ TEST_F(CoreTest, RuntimeAndCartridgeRequestsRunACartridgeAndDeliverFramesAndEven
   EXPECT_TRUE(call(core, "9", "runtime.reset", R"({"kind":"hard"})").ok);
   EXPECT_EQ(call(core, "10", "runtime.reset", R"({"kind":"warm"})").payload["code"], "core.invalidParams");
   EXPECT_EQ(call(core, "11", "runtime.reset", "{}").payload["code"], "core.invalidParams");
+  EXPECT_TRUE(call(core, "11a", "runtime.reset", R"({"kind":"soft","holdKeys":["F8"]})").ok);
+  EXPECT_EQ(call(core, "11b", "runtime.reset", R"({"kind":"hard","holdKeys":["F8"]})").payload["code"], "core.invalidParams") << "硬复位不能按住键";
+  EXPECT_EQ(call(core, "11c", "runtime.reset", R"({"kind":"soft","holdKeys":["A","B","C","D","E"]})").payload["code"], "core.invalidParams");
   EXPECT_EQ(call(core, "12", "cartridges.load", "{}").payload["code"], "core.invalidParams");
   EXPECT_EQ(call(core, "13", "cartridges.load", R"({"path":"nothing.nes"})").payload["code"], "cartridges.fileNotFound");
   EXPECT_EQ(call(core, "14", "runtime.powerOff", "{}").payload["state"]["power"], "off");

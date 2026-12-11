@@ -22,7 +22,9 @@
 #include <variant>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "bootstrap/hardware/peripheral-timing.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -85,6 +87,7 @@ BungMachine::BungMachine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
+  debug_.setAudioDebug(&apu_);
   cpuBus_.mount(0x4016, 0x4017, padApuPort_);
   cpuBus_.mount(0x4100, 0xFFFF, board_.cpuSide());
 
@@ -204,6 +207,94 @@ void BungMachine::applyMouse(const hw::MouseInput& mouse) {
   if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_RIGHT);
   if (step->middle) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseBung::BUTTON_MIDDLE);
   mouse_.move(step->dx, step->dy, buttons);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view BUNG_STATE_MACHINE = "bung";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的型号、制式、
+ * 时钟与盘片身份，再是软驱的机械状态、信号线、总线、各片与部件，最后是 CPU；
+ * 盘片的内容不在存档里，存的是它的身份（大小与来源），读档时不是同一张就从原来的文件放回去；
+ * 打印机进行中的页也不存。
+ */
+std::vector<std::uint8_t> BungMachine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("BNGM"));
+  out.text(std::string(BUNG_STATE_MACHINE));
+  out.boolean(ntsc_);
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  saveFloppyIdentity(out, *floppy_);
+  saveFloppyMechanics(out, *floppy_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  ppuBus_.saveState(out);
+  ram_.saveState(out);
+  apu_.saveState(out);
+  ppu_.saveState(out);
+  dma_.saveState(out);
+  joypad_.saveState(out);
+  keyboard_.saveState(out);
+  mouse_.saveState(out);
+  fdc_.controller().saveState(out);
+  speech_.saveState(out);
+  mmc1_.saveState(out);
+  mmc2_.saveState(out);
+  mmc3_.saveState(out);
+  board_.saveState(out);
+  cpu_.saveState(out);
+  return out.take();
+}
+
+void BungMachine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("BNGM"));
+  if (in.text() != BUNG_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是邦谷的存档");
+  const bool ntsc = in.boolean();
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 盘片身份的检查在改动任何状态之前。 */
+  checkFloppyIdentity(in, *floppy_, "软驱");
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  if (printer_ != nullptr) printer_->reset();
+  /* 制式先按存档换好（APU 的采样频率由它定），PPU 的帧长由 PPU 自己的存档恢复。 */
+  setVideoMode(ntsc);
+  scheduler_.restoreClock(now, nextEventId);
+  loadFloppyMechanics(in, *floppy_);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  ppuBus_.loadState(in);
+  ram_.loadState(in);
+  apu_.loadState(in);
+  ppu_.loadState(in);
+  dma_.loadState(in);
+  joypad_.loadState(in);
+  keyboard_.loadState(in);
+  mouse_.loadState(in);
+  fdc_.controller().loadState(in);
+  speech_.loadState(in);
+  mmc1_.loadState(in);
+  mmc2_.loadState(in);
+  mmc3_.loadState(in);
+  board_.loadState(in);
+  cpu_.loadState(in);
+  in.finish();
+  mouseMotion_.reset();
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 /* ---------------------------------------------------------------- 调试接口 */

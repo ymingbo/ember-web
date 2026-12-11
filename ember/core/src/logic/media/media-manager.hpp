@@ -49,6 +49,7 @@
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/devices/device-service.hpp"
 #include "contracts/hardware/floppy-drive.hpp"
+#include "contracts/hardware/media-restorer.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "contracts/media/floppy-image-store.hpp"
 #include "contracts/media/media-service.hpp"
@@ -64,7 +65,7 @@ namespace ember::logic::media {
 /**
  * 介质服务；同时接收软驱马达的开关通知（变化时发 media.changed，软驱状态里的马达字段随之变化）。
  */
-class MediaManager final : public contracts::media::MediaService, public contracts::hardware::FloppyActivity {
+class MediaManager final : public contracts::media::MediaService, public contracts::hardware::FloppyActivity, public contracts::hardware::MediaRestorer {
  public:
   /**
    * @param deck 磁带机：独立于主机的设备，与主机型号目录共用同一台。
@@ -108,6 +109,15 @@ class MediaManager final : public contracts::media::MediaService, public contrac
   contracts::media::MediaTapeSeekResult tapeSeek(const contracts::media::MediaTapeSeekParams& params) override;
   [[nodiscard]] contracts::media::MediaTapeTimelineResult tapeTimeline() override;
   void motorChanged(unsigned drive, bool on) override;
+
+  /**
+   * 读档时把存档时的那张盘从来源文件放回软驱（先写回原来盘片的修改）；
+   * 在模拟线程上调用，不再经 runOnSimulation。
+   */
+  void restoreFloppy(contracts::hardware::FloppyDrive& drive, const std::string& source) override;
+
+  /** 读档时把存档时的那盘磁带从文件放回磁带机；在模拟线程上调用。 */
+  void restoreTape(contracts::hardware::TapeControl& deck, const std::string& path) override;
 
  private:
   /**

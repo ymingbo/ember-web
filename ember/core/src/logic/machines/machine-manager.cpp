@@ -19,8 +19,12 @@
 #include "logic/machines/known-roms.hpp"
 #include "shared/errors/core-error.hpp"
 #include "shared/hash/crc32.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::machines {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::machines;
 
@@ -58,7 +62,7 @@ std::string baseName(const std::string& path) {
 void requireRomName(const std::string& fileName) {
   std::string extension = fileName.size() >= 4 ? fileName.substr(fileName.size() - 4) : std::string();
   std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-  if (extension != ".rom") throw shared::CoreError(api::ERROR_ROM_INVALID, "ROM 文件的扩展名必须是 .rom：" + fileName);
+  if (extension != ".rom") throw shared::CoreError(api::ERROR_ROM_INVALID, trf("ROM 文件的扩展名必须是 .rom：{fileName}", {{"fileName", fileName}}));
 }
 
 /**
@@ -85,31 +89,31 @@ MachineManager::MachineManager(std::shared_ptr<api::RomStorage> storage, std::sh
     : storage_(std::move(storage)),
       runtime_(std::move(runtime)),
       events_(std::move(events)),
-      entries_{{"fc", "经典 FC", false, true, 0},
-               {"sb97", "小霸王 97", true, true, SB97_PRG_SIZE},
-               {"sb2000", "小霸王 2000", true, true, SB2000_PRG_SIZE},
-               {"bbg1", "步步高 软驱一号", true, true, BBG1_PRG_SIZE},
-               {"bbg98", "步步高 98", true, true, BBG98_PRG_SIZE},
-               {"pec9588", "金字塔 PEC-9588", true, true, PYRAMID_PRG_SIZE, 0, 2},
-               {"pec586", "金字塔 PEC-586(686)", true, true, PYRAMID_PRG_SIZE},
-               {"yuxingc", "裕兴 C 型", true, true, YUXING_PRG_SIZE},
-               {"yuxingd", "裕兴 D 型", true, true, YUXING_PRG_SIZE},
-               {"yuxing98", "裕兴 98 型", true, true, YUXING_PRG_SIZE},
-               {"yuxingf", "裕兴 F 型", true, true, YUXING_PRG_SIZE},
-               {"bung", "邦谷", true, true, BUNG_PRG_SIZE, BUNG_KW_EXTRA_SIZE},
-               {"cec1", "中华学习机 CEC-I", true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
-               {"cece", "中华学习机 CEC-E", true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
-               {"cec2000", "中华学习机 CEC-2000", true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
-               {"apple2", "苹果 II", true, true, APPLE2_PRG_SIZE, 0, 2, true, true, true},
-               {"apple2plus", "苹果 II+", true, true, APPLE2_PRG_SIZE, 0, 2, true, true, true},
-               {"apple2e", "苹果 IIe", true, true, APPLE2E_PRG_SIZE, 0, 2, true, true, true},
-               {"apple2ee", "苹果 IIe（增强版）", true, true, APPLE2E_PRG_SIZE, 0, 2, true, true, true}} {}
+      entries_{{"fc", tr("经典 FC"), false, true, 0},
+               {"sb97", tr("小霸王 97"), true, true, SB97_PRG_SIZE},
+               {"sb2000", tr("小霸王 2000"), true, true, SB2000_PRG_SIZE},
+               {"bbg1", tr("步步高 软驱一号"), true, true, BBG1_PRG_SIZE},
+               {"bbg98", tr("步步高 98"), true, true, BBG98_PRG_SIZE},
+               {"pec9588", tr("金字塔 PEC-9588"), true, true, PYRAMID_PRG_SIZE, 0, 2},
+               {"pec586", tr("金字塔 PEC-586(686)"), true, true, PYRAMID_PRG_SIZE},
+               {"yuxingc", tr("裕兴 C 型"), true, true, YUXING_PRG_SIZE},
+               {"yuxingd", tr("裕兴 D 型"), true, true, YUXING_PRG_SIZE},
+               {"yuxing98", tr("裕兴 98 型"), true, true, YUXING_PRG_SIZE},
+               {"yuxingf", tr("裕兴 F 型"), true, true, YUXING_PRG_SIZE},
+               {"bung", tr("邦谷"), true, true, BUNG_PRG_SIZE, BUNG_KW_EXTRA_SIZE},
+               {"cec1", tr("中华学习机 CEC-I"), true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
+               {"cece", tr("中华学习机 CEC-E"), true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
+               {"cec2000", tr("中华学习机 CEC-2000"), true, true, CEC_PRG_SIZE, CEC_LIBRARY_SIZE, 2, true, true, true},
+               {"apple2", tr("苹果 II"), true, true, APPLE2_PRG_SIZE, 0, 2, true, true, true},
+               {"apple2plus", tr("苹果 II+"), true, true, APPLE2_PRG_SIZE, 0, 2, true, true, true},
+               {"apple2e", tr("苹果 IIe"), true, true, APPLE2E_PRG_SIZE, 0, 2, true, true, true},
+               {"apple2ee", tr("苹果 IIe（增强版）"), true, true, APPLE2E_PRG_SIZE, 0, 2, true, true, true}} {}
 
 const MachineManager::Entry& MachineManager::entry(const std::string& id) const {
   for (const Entry& candidate : entries_) {
     if (candidate.id == id) return candidate;
   }
-  throw shared::CoreError(api::ERROR_NOT_FOUND, "没有这个机型：" + id);
+  throw shared::CoreError(api::ERROR_NOT_FOUND, trf("没有这个机型：{id}", {{"id", id}}));
 }
 
 api::MachineInfo MachineManager::info(const Entry& item) const {
@@ -154,8 +158,8 @@ std::string MachineManager::labelOf(const Entry& item, const std::string& fileNa
 void MachineManager::checkRom(const Entry& item, const std::vector<std::uint8_t>& file) {
   if (file.size() == item.prgSize || (item.optionalSize != 0 && file.size() == item.prgSize + item.optionalSize)) return;
   std::string accepted = std::to_string(item.prgSize / 1024) + "KB";
-  if (item.optionalSize != 0) accepted += " 或 " + std::to_string((item.prgSize + item.optionalSize) / 1024) + "KB";
-  throw shared::CoreError(api::ERROR_ROM_INVALID, item.name + " 的 ROM 必须是 " + accepted + " 的 ROM 文件，这个文件是 " + std::to_string(file.size()) + " 字节");
+  if (item.optionalSize != 0) accepted += trf(" 或 {optionalSize}KB", {{"optionalSize", (item.prgSize + item.optionalSize) / 1024}});
+  throw shared::CoreError(api::ERROR_ROM_INVALID, trf("{name} 的 ROM 必须是 {accepted} 的 ROM 文件，这个文件是 {file} 字节", {{"name", item.name}, {"accepted", accepted}, {"file", file.size()}}));
 }
 
 std::optional<KnownRom> MachineManager::identify(const std::vector<std::uint8_t>& file) const {
@@ -174,8 +178,8 @@ api::MachinesListResult MachineManager::list() const {
 
 api::MachinesSetRomResult MachineManager::setRom(const api::MachinesSetRomParams& params) {
   const Entry& target = entry(params.machine);
-  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, target.name + " 不需要 ROM");
-  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, target.name + " 暂未支持");
+  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, trf("{name} 不需要 ROM", {{"name", target.name}}));
+  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, trf("{name} 暂未支持", {{"name", target.name}}));
   requireRomName(baseName(params.path));
   const std::vector<std::uint8_t> file = storage_->readSource(params.path);
   checkRom(target, file);
@@ -220,7 +224,7 @@ api::MachinesSetRomsResult MachineManager::setRoms(const api::MachinesSetRomsPar
 
 api::MachinesListRomsResult MachineManager::listRoms(const api::MachinesListRomsParams& params) const {
   const Entry& target = entry(params.machine);
-  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, target.name + " 不需要 ROM");
+  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, trf("{name} 不需要 ROM", {{"name", target.name}}));
   const auto selected = storage_->find(target.id);
   api::MachinesListRomsResult result;
   for (const api::StoredRom& stored : storage_->list(target.id)) {
@@ -231,8 +235,8 @@ api::MachinesListRomsResult MachineManager::listRoms(const api::MachinesListRoms
 
 api::MachinesSelectRomResult MachineManager::selectRom(const api::MachinesSelectRomParams& params) {
   const Entry& target = entry(params.machine);
-  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, target.name + " 不需要 ROM");
-  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, target.name + " 暂未支持");
+  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, trf("{name} 不需要 ROM", {{"name", target.name}}));
+  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, trf("{name} 暂未支持", {{"name", target.name}}));
   requireRomName(params.fileName);
   checkRom(target, storage_->loadFile(target.id, params.fileName));
   const auto previous = storage_->find(target.id);
@@ -243,7 +247,7 @@ api::MachinesSelectRomResult MachineManager::selectRom(const api::MachinesSelect
 
 api::MachinesRemoveRomResult MachineManager::removeRom(const api::MachinesRemoveRomParams& params) {
   const Entry& target = entry(params.machine);
-  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, target.name + " 不需要 ROM");
+  if (!target.needsRom) throw shared::CoreError(api::ERROR_ROM_NOT_NEEDED, trf("{name} 不需要 ROM", {{"name", target.name}}));
   const bool had = storage_->find(target.id).has_value();
   storage_->clearSelection(target.id);
   if (had) events_->publish(api::MACHINES_CHANGED_EVENT, nlohmann::json(api::MachinesChangedData{target.id}));
@@ -263,9 +267,9 @@ std::optional<contracts::runtime::MachineRom> MachineManager::currentRom(const s
 
 api::MachinesBootResult MachineManager::boot(const api::MachinesBootParams& params) {
   const Entry& target = entry(params.machine);
-  if (!target.needsRom) throw shared::CoreError(api::ERROR_CARTRIDGE_REQUIRED, target.name + " 开机必须有 NES 文件，请改用打开卡带");
-  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, target.name + " 暂未支持");
-  if (!storage_->find(target.id)) throw shared::CoreError(api::ERROR_NO_ROM, target.name + " 还没有添加 ROM，请先在“设置→机型与 ROM”里添加");
+  if (!target.needsRom) throw shared::CoreError(api::ERROR_CARTRIDGE_REQUIRED, trf("{name} 开机必须有 NES 文件，请改用打开卡带", {{"name", target.name}}));
+  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, trf("{name} 暂未支持", {{"name", target.name}}));
+  if (!storage_->find(target.id)) throw shared::CoreError(api::ERROR_NO_ROM, trf("{name} 还没有添加 ROM，请先在“设置→机型与 ROM”里添加", {{"name", target.name}}));
   std::vector<std::uint8_t> rom = storage_->load(target.id);
   checkRom(target, rom);
   const std::string label = versionLabel(rom, storage_->find(target.id)->fileName, target.id, target.prgSize, target.optionalSize);
@@ -275,8 +279,8 @@ api::MachinesBootResult MachineManager::boot(const api::MachinesBootParams& para
 
 api::MachinesBootWithRomResult MachineManager::bootWithRom(const api::MachinesBootWithRomParams& params) {
   const Entry& target = entry(params.machine);
-  if (!target.needsRom) throw shared::CoreError(api::ERROR_CARTRIDGE_REQUIRED, target.name + " 开机必须有 NES 文件，请改用打开卡带");
-  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, target.name + " 暂未支持");
+  if (!target.needsRom) throw shared::CoreError(api::ERROR_CARTRIDGE_REQUIRED, trf("{name} 开机必须有 NES 文件，请改用打开卡带", {{"name", target.name}}));
+  if (!target.supported) throw shared::CoreError(api::ERROR_UNSUPPORTED, trf("{name} 暂未支持", {{"name", target.name}}));
   std::vector<std::uint8_t> rom = storage_->readSource(params.path);
   checkRom(target, rom);
   const std::string label = versionLabel(rom, baseName(params.path), target.id, target.prgSize, target.optionalSize);
@@ -307,7 +311,7 @@ api::MachinesSetCardResult MachineManager::setCard(const api::MachinesSetCardPar
   const Entry& target = entry(params.machine);
   const bool isZ80 = params.card == "z80" && target.z80Card;
   const bool isRam128 = params.card == "ram128" && target.ramCard128;
-  if (!isZ80 && !isRam128) throw shared::CoreError(api::ERROR_CARD_UNSUPPORTED, target.name + " 没有这种扩展卡");
+  if (!isZ80 && !isRam128) throw shared::CoreError(api::ERROR_CARD_UNSUPPORTED, trf("{name} 没有这种扩展卡", {{"name", target.name}}));
   (isZ80 ? z80Installed_ : ramCard128Installed_)[target.id] = params.installed;
   events_->publish(api::MACHINES_CHANGED_EVENT, nlohmann::json(api::MachinesChangedData{target.id}));
   return api::MachinesSetCardResult{info(target)};

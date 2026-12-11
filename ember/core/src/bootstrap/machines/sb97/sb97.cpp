@@ -19,6 +19,8 @@
 #include <variant>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -81,6 +83,7 @@ Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
+  debug_.setAudioDebug(&apu_);
   inputPort_.setLayers({&keyboardLines_});
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, board_.cpuSide());
@@ -184,6 +187,86 @@ void Sb97Machine::setButtons(unsigned port, std::uint8_t buttons) {
 void Sb97Machine::input(const hw::InputEvent& event) {
   /* 键位表里没有的键与鼠标事件丢弃。 */
   if (const auto* key = std::get_if<hw::KeyInput>(&event)) keyboard_.setKey(key->code, key->down);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view SB97_STATE_MACHINE = "sb97";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的型号、时钟与盘片身份，
+ * 再是软驱的机械状态、信号线、总线、各片与部件，最后是 CPU；
+ * 盘片与磁带的内容不在存档里，存的是它们的身份（盘片的大小与来源、
+ * 磁带的文件与位置），读档时不是同一份就从原来的文件放回去。
+ */
+std::vector<std::uint8_t> Sb97Machine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("S97M"));
+  out.text(std::string(SB97_STATE_MACHINE));
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  saveFloppyIdentity(out, *floppy_);
+  saveTapeIdentity(out, *tapeDeck_);
+  saveFloppyMechanics(out, *floppy_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  ppuBus_.saveState(out);
+  ram_.saveState(out);
+  apu_.saveState(out);
+  ppu_.saveState(out);
+  dma_.saveState(out);
+  joypad_.saveState(out);
+  keyboard_.saveState(out);
+  fdc_.controller().saveState(out);
+  speech_.saveState(out);
+  board_.saveState(out);
+  cpu_.saveState(out);
+  return out.take();
+}
+
+void Sb97Machine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("S97M"));
+  if (in.text() != SB97_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是小霸王 97 的存档");
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 盘片身份的检查在改动任何状态之前。 */
+  checkFloppyIdentity(in, *floppy_, "软驱");
+  /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
+  tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
+  scheduler_.restoreClock(now, nextEventId);
+  loadFloppyMechanics(in, *floppy_);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  ppuBus_.loadState(in);
+  ram_.loadState(in);
+  apu_.loadState(in);
+  ppu_.loadState(in);
+  dma_.loadState(in);
+  joypad_.loadState(in);
+  keyboard_.loadState(in);
+  fdc_.controller().loadState(in);
+  speech_.loadState(in);
+  board_.loadState(in);
+  cpu_.loadState(in);
+  in.finish();
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 /* ---------------------------------------------------------------- 调试接口 */

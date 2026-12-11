@@ -109,7 +109,7 @@ target_compile_definitions(ember_core PUBLIC EMBER_CORE_VERSION="${EMBER_CORE_VE
 
 # 调试服务的 TCP 监听（platform/network）：Windows 用 Winsock；回收站（platform/files）用 shell32。
 if(WIN32)
-  target_link_libraries(ember_core PUBLIC ws2_32 shell32)
+  target_link_libraries(ember_core PUBLIC ws2_32 shell32 ole32)
 endif()
 
 if(MSVC)

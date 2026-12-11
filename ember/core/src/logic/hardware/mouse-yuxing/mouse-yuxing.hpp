@@ -19,6 +19,8 @@
 #include <array>
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** 裕兴鼠标。 */
@@ -48,12 +50,13 @@ class MouseYuxing final {
   void move(int dx, int dy, std::uint8_t buttons);
 
   /**
-   * 记录页面送来的**绝对坐标**（0..255 / 0..239）与按键。
+   * 【Web 移植补丁】按画面绝对坐标移动（0~255 / 0~239）。
    *
-   * 与 move() 二选一：绝对坐标模式下每帧由 syncFrame() 自己算位移，
+   * 浏览器未捕获 Pointer Lock 时只能给页面坐标，没有位移可给；
+   * 这里记录目标，由 syncFrame() 每帧按「目标 - 当前」算位移逐步逼近，
    * 快速甩动不会因单帧位移超限而丢掉未走完的部分。
    *
-   * 【Web 移植补丁】上游只有纯位移的 move()，桌面版没有绝对坐标模式；
+   * 上游只有纯位移的 move()，桌面版没有绝对坐标模式；
    * Web 版的普通（未捕获）鼠标只能给页面坐标，必须自己换算成位移流。
    */
   void setPointer(int absX, int absY, std::uint8_t buttons);
@@ -61,11 +64,13 @@ class MouseYuxing final {
   /** 光标离开画面：停止推进虚拟指针。 */
   void releasePointer() { pointerActive_ = false; }
 
+  /** Web 模式沿用 1.3.3：在装包时结算位移；桌面默认仍按帧锁存。 */
+  void setPacketMotion(bool enabled) { packetMotion_ = enabled; }
+
   /**
-   * 虚拟指针单帧最大位移。
-   *
-   * 位移按 7 位打包（-64..63 有效），单帧超过这个范围编码会溢出，
-   * ROM 累加出错光标乱跳。48 同时落在 fceux 定版值与编码安全区内。
+   * Web 虚拟指针每帧推进及每包发送的最大位移。
+   * 协议编码范围是 -128..127；Web 沿用 1.3.3 的 48 像素限幅，
+   * 超出本包限幅的位移保留到后续包，不在帧推进时扣除。
    */
   static constexpr int MAX_STEP = 48;
 
@@ -74,6 +79,36 @@ class MouseYuxing final {
 
   /** 移位寄存器里还剩的位数，供测试。 */
   [[nodiscard]] unsigned bitsLeft() const { return count_ - position_; }
+
+  /** 存档：移位寄存器、位移与按键。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSYX"));
+    for (const bool bit : bits_) out.boolean(bit);
+    out.u32(count_);
+    out.u32(position_);
+    out.boolean(clock_);
+    out.i32(pendingX_);
+    out.i32(pendingY_);
+    out.i32(frameX_);
+    out.i32(frameY_);
+    out.u8(frameButtons_);
+    out.u8(buttons_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSYX"));
+    for (bool& bit : bits_) bit = in.boolean();
+    count_ = in.u32();
+    position_ = in.u32();
+    clock_ = in.boolean();
+    pendingX_ = in.i32();
+    pendingY_ = in.i32();
+    frameX_ = in.i32();
+    frameY_ = in.i32();
+    frameButtons_ = in.u8();
+    buttons_ = in.u8();
+    if (count_ > PACKET_BITS || position_ > count_) throw contracts::hardware::StateReader::corrupt("鼠标的移位寄存器超出范围");
+  }
 
  private:
   /** 装入一个新的数据包。 */
@@ -102,17 +137,12 @@ class MouseYuxing final {
   /** 虚拟指针当前位置。 */
   int pointerX_{0};
   int pointerY_{0};
-  /**
-   * 已经报给 ROM 的位置（ROM 那边光标累加到的位置）。
-   *
-   * 只在 loadPacket() 里推进，且每包最多推进 MAX_STEP ——
-   * 两次装包之间可能积了几帧的位移，7 位编码一包装不下，
-   * 装不下的部分留在这里，下一包继续报，一位都不会丢。
-   */
+  /** 上次装包时的指针位置（算这一段位移用）。 */
   int pointerOldX_{0};
   int pointerOldY_{0};
-  /** 光标是否在画面内。 */
+  /** 是否处于绝对坐标模式：页面送了坐标就为真，切到位移模式时清零。 */
   bool pointerActive_{false};
+  bool packetMotion_{false};
 };
 
 }  // namespace ember::logic::hardware

@@ -21,6 +21,7 @@
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/input-event.hpp"
 #include "contracts/hardware/input-port-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::contracts::hardware {
 
@@ -59,6 +60,19 @@ class CartridgeDevice {
    * @throws std::out_of_range 设备没有这项状态。
    */
   [[nodiscard]] virtual std::uint32_t state(std::string_view name) const = 0;
+
+  /**
+   * 存档：设备自己的全部状态，含它登记在调度器里的事件；
+   * 盘片与磁带不在这里（软驱设备只存盘片的身份与驱动器的机械状态），
+   * 打印机进行中的页不存，界面捕获鼠标的接通状态与位移的小数余量也不存。
+   */
+  virtual void saveState(StateWriter& out) const = 0;
+
+  /**
+   * 读档：读回 saveState 写出的状态；调度器已经按存档恢复了时钟。
+   * 内容超出范围时抛 hardware.stateCorrupt。
+   */
+  virtual void loadState(StateReader& in) = 0;
 
   /** 设备产生的声音（单声道，范围 -1 到 1）混进 samples；没有声音的设备不用重写。 */
   virtual void mixAudio(std::vector<float>& samples) { static_cast<void>(samples); }

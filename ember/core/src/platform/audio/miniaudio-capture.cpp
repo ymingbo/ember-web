@@ -17,8 +17,11 @@
 
 #include "platform/audio/miniaudio-device-id.hpp"
 #include "platform/audio/sample-ring-buffer.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::platform {
+
+using ::ember::i18n::tr;
 
 namespace {
 
@@ -110,7 +113,7 @@ std::unique_ptr<MiniaudioCapture> MiniaudioCapture::open(const std::string& devi
 
   ma_device_id selected{};
   if (device->context.backend == ma_backend_null || !audio_detail::findDeviceId(device->context, ma_device_type_capture, deviceId, selected)) {
-    failure = "找不到所选的声音输入设备";
+    failure = tr("找不到所选的声音输入设备");
     return nullptr;
   }
 

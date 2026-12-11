@@ -83,6 +83,18 @@ class Sb2000FcMapper {
 
   // 测试与调试用
   [[nodiscard]] unsigned window() const { return window_; }
+
+  /** 存档：128K 窗口号；mapper 电路由主机存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("S2FM"));
+    out.u32(window_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("S2FM"));
+    window_ = in.u32();
+    if (window_ > 3) throw contracts::hardware::StateReader::corrupt("128K 窗口号超出范围");
+  }
   /** 电路的内部状态，按稳定的顺序。 */
   [[nodiscard]] std::vector<contracts::hardware::CircuitStateField> chipState() const { return chip_.state(); }
   /** 电路的一项内部状态的值；没有这一项时为 0。 */

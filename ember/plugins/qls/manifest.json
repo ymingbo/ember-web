@@ -24,7 +24,7 @@
   ],
   "state": [
     { "name": "tickCount", "bits": 8, "initial": 0, "description": "累计的计时：每个下降沿加上与两次下降沿间隔成正比的数" },
-    { "name": "sampleCount", "bits": 32, "initial": 0, "description": "距上一次下降沿经过的磁带采样数（96 kHz）" }
+    { "name": "sampleCount", "bits": 32, "initial": 0, "description": "距上一次下降沿经过的磁带时间（单位是 96 kHz 采样的 1/8）" }
   ],
   "tape": {
     "comparator": { "low": -1000, "high": -999, "invert": true },

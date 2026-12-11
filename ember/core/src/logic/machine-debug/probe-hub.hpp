@@ -12,6 +12,7 @@
 #pragma once
 
 #include "contracts/hardware/access-probe.hpp"
+#include "logic/machine-debug/access-log.hpp"
 #include "logic/machine-debug/breakpoint-table.hpp"
 #include "logic/machine-debug/event-log.hpp"
 #include "logic/machine-debug/recorder-table.hpp"
@@ -24,12 +25,14 @@ class ProbeHub final : public contracts::hardware::AccessProbe {
   /**
    * @param events 事件记录：记录在进行时才把访问交给 eventProbe。
    * @param eventProbe 把一次访问写成事件的探针（它知道当前的指令与扫描位置）。
+   * @param accesses 访问记录：记录在进行时才把访问交给 accessProbe。
+   * @param accessProbe 把一次访问记进访问记录的探针（它知道当前的周期数）。
    */
-  ProbeHub(BreakpointTable& breakpoints, RecorderTable& recorders, const EventLog& events, contracts::hardware::AccessProbe& eventProbe)
-      : breakpoints_(breakpoints), recorders_(recorders), events_(events), eventProbe_(eventProbe) {}
+  ProbeHub(BreakpointTable& breakpoints, RecorderTable& recorders, const EventLog& events, contracts::hardware::AccessProbe& eventProbe, const AccessLog& accesses, contracts::hardware::AccessProbe& accessProbe)
+      : breakpoints_(breakpoints), recorders_(recorders), events_(events), eventProbe_(eventProbe), accesses_(accesses), accessProbe_(accessProbe) {}
 
   /** 要不要装到总线上。 */
-  [[nodiscard]] bool needed() const { return breakpoints_.hasAccess() || recorders_.recordsIo() || events_.active(); }
+  [[nodiscard]] bool needed() const { return breakpoints_.hasAccess() || recorders_.recordsIo() || events_.active() || accesses_.active(); }
 
   /** 暂停断点与记录；返回暂停之前的状态，用 restore 恢复。 */
   struct Suspension {
@@ -55,6 +58,7 @@ class ProbeHub final : public contracts::hardware::AccessProbe {
     if (recordingSuspended_) return;
     if (recorders_.recordsIo()) recorders_.onIo(kind, address, value);
     if (events_.active()) eventProbe_.onAccess(kind, address, value);
+    if (accesses_.active()) accessProbe_.onAccess(kind, address, value);
   }
 
  private:
@@ -62,6 +66,8 @@ class ProbeHub final : public contracts::hardware::AccessProbe {
   RecorderTable& recorders_;
   const EventLog& events_;
   contracts::hardware::AccessProbe& eventProbe_;
+  const AccessLog& accesses_;
+  contracts::hardware::AccessProbe& accessProbe_;
   bool breakpointsSuspended_{false};
   bool recordingSuspended_{false};
 };

@@ -18,6 +18,7 @@
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/irq-line.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -66,6 +67,19 @@ class IrqUm6576 final : public contracts::hardware::Device, public contracts::ha
 
   /** 待处理状态。 */
   [[nodiscard]] std::uint8_t status() const { return status_; }
+
+  /** 存档：屏蔽与待处理状态；IRQ 线的电平由线自己存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("IRQ6"));
+    out.u8(mask_);
+    out.u8(status_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("IRQ6"));
+    mask_ = in.u8();
+    status_ = in.u8();
+  }
 
  private:
   /** 屏蔽寄存器的地址，另一个地址（$4033）是状态。 */

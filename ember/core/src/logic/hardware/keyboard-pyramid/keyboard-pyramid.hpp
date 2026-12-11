@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "contracts/hardware/state-stream.hpp"
 namespace ember::logic::hardware {
 
 /** 逐列读出的矩阵键盘。 */
@@ -69,6 +70,24 @@ class KeyboardPyramid final {
 
   /** 行列计数器回到第 0 行第 0 列（上电与复位时）；按键保持。 */
   void reset();
+
+  /** 存档：按键矩阵与行列计数器；扫描写法由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBPY"));
+    out.bytes(rows_);
+    out.u32(row_);
+    out.u32(column_);
+    out.boolean(stepBySix_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBPY"));
+    in.bytes(rows_);
+    row_ = in.u32();
+    column_ = in.u32();
+    stepBySix_ = in.boolean();
+    if (row_ >= ROWS) throw contracts::hardware::StateReader::corrupt("键盘的当前行超出范围");
+  }
 
  private:
   /** 当前行读得到键时，列 column 的键是否按下；读不到键的行返回 false。 */

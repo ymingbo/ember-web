@@ -24,8 +24,12 @@
 #include "contracts/input/generated/input.hpp"
 #include "contracts/input/input-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::input {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace {
 
@@ -47,59 +51,59 @@ bool isButtonName(const std::string& name) {
 
 /** 检查一个槽位；seenKeys 与 seenPads 在两个槽位之间共用，用来发现同一个物理键或同一个手柄被绑定了两次。 */
 bool validateSlot(const api::PadSlot& slot, std::size_t number, std::set<std::string>& seenKeys, std::set<std::pair<std::string, std::int64_t>>& seenPads, std::string& reason) {
-  const std::string where = "玩家 " + std::to_string(number);
+  const std::string where = trf("玩家 {number}", {{"number", number}});
   std::set<std::string> buttons;
   for (const auto& key : slot.keys) {
     if (!isButtonName(key.button)) {
-      reason = where + "：不认识的手柄键 " + key.button;
+      reason = trf("{where}：不认识的手柄键 {button}", {{"where", where}, {"button", key.button}});
       return false;
     }
     if (!buttons.insert(key.button).second) {
-      reason = where + "：键盘上同一个手柄键绑定了多次：" + key.button;
+      reason = trf("{where}：键盘上同一个手柄键绑定了多次：{button}", {{"where", where}, {"button", key.button}});
       return false;
     }
     const bool plain = !key.code.empty() && key.code.size() <= MAX_KEY_CODE_LENGTH && std::all_of(key.code.begin(), key.code.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; });
     if (!plain) {
-      reason = where + "：物理键位不合格：" + key.code;
+      reason = trf("{where}：物理键位不合格：{code}", {{"where", where}, {"code", key.code}});
       return false;
     }
     if (!seenKeys.insert(key.code).second) {
-      reason = where + "：键盘上的 " + key.code + " 已经绑定给了别的手柄键";
+      reason = trf("{where}：键盘上的 {code} 已经绑定给了别的手柄键", {{"where", where}, {"code", key.code}});
       return false;
     }
   }
   if (!slot.gamepad.has_value()) return true;
   const auto& pad = *slot.gamepad;
   if (pad.id.empty() || pad.id.size() > MAX_GAMEPAD_ID_LENGTH || pad.occurrence < 0 || pad.occurrence > MAX_OCCURRENCE) {
-    reason = where + "：手柄的设备标识不合格";
+    reason = trf("{where}：手柄的设备标识不合格", {{"where", where}});
     return false;
   }
   if (!seenPads.emplace(pad.id, pad.occurrence).second) {
-    reason = where + "：这个手柄已经分给了别的玩家";
+    reason = trf("{where}：这个手柄已经分给了别的玩家", {{"where", where}});
     return false;
   }
   buttons.clear();
   for (const auto& binding : pad.bindings) {
     if (!isButtonName(binding.button)) {
-      reason = where + "：不认识的手柄键 " + binding.button;
+      reason = trf("{where}：不认识的手柄键 {button}", {{"where", where}, {"button", binding.button}});
       return false;
     }
     if (!buttons.insert(binding.button).second) {
-      reason = where + "：实体手柄上同一个手柄键绑定了多次：" + binding.button;
+      reason = trf("{where}：实体手柄上同一个手柄键绑定了多次：{button}", {{"where", where}, {"button", binding.button}});
       return false;
     }
     if (binding.kind == "button") {
       if (binding.index < 0 || binding.index > MAX_BUTTON_INDEX) {
-        reason = where + "：按钮编号超出范围";
+        reason = trf("{where}：按钮编号超出范围", {{"where", where}});
         return false;
       }
     } else if (binding.kind == "axis") {
       if (binding.index < 0 || binding.index > MAX_AXIS_INDEX || !binding.direction.has_value() || (*binding.direction != "negative" && *binding.direction != "positive")) {
-        reason = where + "：轴的编号或方向不合格";
+        reason = trf("{where}：轴的编号或方向不合格", {{"where", where}});
         return false;
       }
     } else {
-      reason = where + "：不认识的绑定来源 " + binding.kind;
+      reason = trf("{where}：不认识的绑定来源 {kind}", {{"where", where}, {"kind", binding.kind}});
       return false;
     }
   }
@@ -112,7 +116,7 @@ InputBindingRegistry::InputBindingRegistry(InputBindingRegistryOptions options) 
 
 bool InputBindingRegistry::validate(const api::PadSlots& slots, std::string& reason) {
   if (slots.size() != api::PAD_SLOT_COUNT) {
-    reason = "玩家槽位必须正好有 " + std::to_string(api::PAD_SLOT_COUNT) + " 个";
+    reason = trf("玩家槽位必须正好有 {PAD_SLOT_COUNT} 个", {{"PAD_SLOT_COUNT", api::PAD_SLOT_COUNT}});
     return false;
   }
   std::set<std::string> seenKeys;
@@ -172,13 +176,13 @@ void InputBindingRegistry::load() {
   if (!fs::exists(options_.file, error)) return;
   std::ifstream stream(options_.file, std::ios::binary);
   if (!stream) {
-    logError("input.fileUnreadable", "无法读取手柄绑定文件，已使用默认绑定", error.message());
+    logError("input.fileUnreadable", tr("无法读取手柄绑定文件，已使用默认绑定"), error.message());
     return;
   }
   const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
   const auto document = nlohmann::json::parse(text, nullptr, false);
   if (!document.is_object() || document.value("version", 0) != FILE_VERSION || !document.contains("slots") || !document["slots"].is_array()) {
-    logError("input.fileInvalid", "手柄绑定文件的格式不对，已使用默认绑定", "");
+    logError("input.fileInvalid", tr("手柄绑定文件的格式不对，已使用默认绑定"), "");
     return;
   }
   try {
@@ -186,12 +190,12 @@ void InputBindingRegistry::load() {
     for (std::size_t index = 0; index < document["slots"].size(); ++index) slots.push_back(api::parsePadSlot(document["slots"][index], "slots[" + std::to_string(index) + "]"));
     std::string reason;
     if (!validate(slots, reason)) {
-      logError("input.fileInvalid", "手柄绑定文件里的绑定不合格，已使用默认绑定", reason);
+      logError("input.fileInvalid", tr("手柄绑定文件里的绑定不合格，已使用默认绑定"), reason);
       return;
     }
     current_ = std::make_shared<const api::PadSlots>(std::move(slots));
   } catch (const std::exception& exception) {
-    logError("input.fileInvalid", "手柄绑定文件里的绑定不合格，已使用默认绑定", exception.what());
+    logError("input.fileInvalid", tr("手柄绑定文件里的绑定不合格，已使用默认绑定"), exception.what());
   }
 }
 
@@ -201,7 +205,7 @@ void InputBindingRegistry::save() const {
   try {
     std::error_code error;
     fs::create_directories(options_.file.parent_path(), error);
-    if (error) throw std::runtime_error("无法创建目录：" + error.message());
+    if (error) throw std::runtime_error(trf("无法创建目录：{message}", {{"message", error.message()}}));
     fs::path temporary = options_.file;
     temporary += ".tmp";
     {
@@ -209,15 +213,15 @@ void InputBindingRegistry::save() const {
       const std::string text = document.dump(2);
       stream.write(text.data(), static_cast<std::streamsize>(text.size()));
       stream.flush();
-      if (!stream) throw std::runtime_error("无法写入临时文件");
+      if (!stream) throw std::runtime_error(tr("无法写入临时文件"));
     }
     fs::rename(temporary, options_.file, error);
     if (error) {
       fs::remove(temporary, error);
-      throw std::runtime_error("无法替换手柄绑定文件");
+      throw std::runtime_error(tr("无法替换手柄绑定文件"));
     }
   } catch (const std::exception& exception) {
-    logError("input.saveFailed", "无法保存手柄绑定，绑定只在本次运行里有效", exception.what());
+    logError("input.saveFailed", tr("无法保存手柄绑定，绑定只在本次运行里有效"), exception.what());
   }
 }
 

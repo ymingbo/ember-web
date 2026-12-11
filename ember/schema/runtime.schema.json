@@ -74,9 +74,13 @@
           "keyboard": { "type": "boolean", "description": "键盘现在是否属于机器：学习机在 6576 模式下是（进入 FC 兼容模式后键盘可以当手柄用），经典 FC 接入了 Family BASIC 键盘或卡带的 mapper 插件声明了键盘设备时是；变化时发 stateChanged（reason 为 inputChanged）；没有主机时为 false" },
           "colorSwitch": { "type": "boolean", "description": "机器上是否有彩色/单色拨动开关：中华学习机（CEC-I、CEC-E、CEC-2000）有；没有主机时为 false" },
           "colorSwitchOn": { "type": "boolean", "description": "彩色/单色开关拨在彩色的位置；开关要和程序设置都允许彩色才显示彩色。没有这个开关的机型上只是记住的值，默认 true" },
+          "stateSupported": { "type": "boolean", "description": "当前主机是否支持即时存档（存档与读档）；没有主机时省略" },
+          "region": { "type": "string", "enum": ["ntsc", "pal", "dendy"], "description": "现在实际生效的制式：经典 FC 是装着卡带时按设置与卡带决定的制式，整机机型是机型自己的制式（小霸王 2000 是 pal，其他学习机是 dendy，苹果机型与中华学习机是 ntsc）；经典 FC 没有装卡带与没有主机时没有这一项；pal 是任天堂 PAL 红白机的标准，dendy 是国产 50 Hz 机型（含学习机）的时序" },
+          "regionFixed": { "type": "boolean", "description": "制式是否由机型写死（学习机、苹果机型、中华学习机）：true 时 region 是机型自己的制式，runtime.setRegion 对它无效；经典 FC 与没有主机时没有这一项" },
+          "regionSetting": { "type": "string", "enum": ["auto", "ntsc", "pal", "dendy"], "description": "手动选的制式（runtime.setRegion 设置，不保存，每次启动都是 auto）；auto 表示自动：卡带的插件清单声明了制式用它，其次看 NES 文件头的制式标志，都没有就是 NTSC" },
           "padOccupants": { "type": "array", "items": { "$ref": "#/types/PadOccupant" }, "description": "现在被设备占用的手柄口（这些口的手柄不起作用），变化时发 stateChanged（reason 为 inputChanged）；没有主机时为空" }
         },
-        "required": ["power", "mode", "frame", "cycles", "speed", "maxSpeed", "mouse", "keyboard", "colorSwitch", "colorSwitchOn", "padOccupants"]
+        "required": ["power", "mode", "frame", "cycles", "speed", "maxSpeed", "mouse", "keyboard", "colorSwitch", "colorSwitchOn", "regionSetting", "padOccupants"]
       }
     },
     "powerOn": {
@@ -109,7 +113,7 @@
       "errors": ["runtime.noCartridge", "runtime.notPowered"]
     },
     "saveState": {
-      "description": "存档：把通电中的主机与卡带的状态存成名为 name 的存档（只在内存里，同名覆盖，最多 32 个）；装入卡带、整机机型开机、取出卡带时全部存档作废。目前只有经典 FC 支持，卡带的 mapper 插件声明了电路、设备或磁带时也不支持。",
+      "description": "存档：把通电中的主机与卡带的状态存成名为 name 的存档（只在内存里，同名覆盖，最多 32 个）；装入卡带、整机机型开机、取出卡带时全部存档作废。目前支持经典 FC 的卡带（含声明了设备或监听磁带的）和全部整机机型（含装了 Z80 卡或汉卡的苹果 II 系列与中华学习机）；存档只记软驱里的盘片与磁带机里的磁带是哪一份，读档时不是存档时的那一份就自动从原来的文件放回去，文件读不出来就读档失败。",
       "debugOnly": true,
       "params": {
         "type": "object",
@@ -199,6 +203,16 @@
       "result": { "type": "object", "properties": { "on": { "type": "boolean", "description": "设置之后开关的位置" } }, "required": ["on"] },
       "errors": []
     },
+    "setRegion": {
+      "description": "设置经典 FC 的制式：auto 自动（卡带的插件清单声明了制式用它，其次看 NES 文件头的制式标志，都没有就是 NTSC）、ntsc、pal、dendy（国产 50 Hz 机型的时序）；手动选的优先。之后装入的卡带都按它装配；现在装着卡带且实际制式因此改变时，用同一张卡带重新装配主机（电源与运行模式保持，游戏从头开始，存档作废）。设置不保存，每次启动都是 auto；界面的选择由外壳保存，核心就绪后再送来。",
+      "params": {
+        "type": "object",
+        "properties": { "region": { "type": "string", "enum": ["auto", "ntsc", "pal", "dendy"], "description": "制式" } },
+        "required": ["region"]
+      },
+      "result": { "type": "object", "properties": { "region": { "type": "string", "enum": ["auto", "ntsc", "pal", "dendy"], "description": "设置之后手动选的制式" } }, "required": ["region"] },
+      "errors": []
+    },
     "step": {
       "description": "单步：先暂停（正在进行的授权运行被打断），再按单位运行指定的数量后保持暂停。instruction 一条指令（含随后响应的中断序列）；cycle 至少这么多 CPU 周期（指令不被打断，实际周期数可能多几个）；scanline PPU 的扫描线推进这么多行；frame 完成这么多帧画面。结果里的 pc 是停下时下一条要执行的指令地址。经过的帧会照常显示。",
       "debugOnly": true,
@@ -243,7 +257,7 @@
         "properties": {
           "power": { "type": "string", "enum": ["off", "on"], "description": "新的电源状态" },
           "mode": { "type": "string", "enum": ["paused", "running"], "description": "新的运行模式" },
-          "reason": { "type": "string", "enum": ["load", "eject", "powerOn", "powerOff", "reset", "pause", "resume", "run", "runEnded", "step", "breakpoint", "error", "inputChanged", "speed", "loadState"], "description": "原因：run 开始授权运行，runEnded 授权运行跑完后暂停，step 单步，breakpoint 命中断点后暂停，speed 运行速度变了，loadState 读档，inputChanged 机器的输入设备变了（如学习机进入 FC 兼容模式后不再带鼠标），电源与运行模式不变" }
+          "reason": { "type": "string", "enum": ["load", "eject", "powerOn", "powerOff", "reset", "pause", "resume", "run", "runEnded", "step", "breakpoint", "error", "inputChanged", "speed", "loadState", "regionChanged"], "description": "原因：run 开始授权运行，runEnded 授权运行跑完后暂停，step 单步，breakpoint 命中断点后暂停，speed 运行速度变了，loadState 读档，regionChanged 手动选的制式变了但没有重新装配主机，inputChanged 机器的输入设备变了（如学习机进入 FC 兼容模式后不再带鼠标），电源与运行模式不变" }
         },
         "required": ["power", "mode", "reason"]
       }

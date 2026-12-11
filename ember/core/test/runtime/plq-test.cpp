@@ -80,7 +80,7 @@ TEST(PlqCard, TheLogicRegisterLatchesWritesAndTheMemoryIsMappedLikeTheCard) {
 }
 
 TEST(PlqCard, BootsAndTheTapeDrivesTheScreen) {
-  const auto rom = readReferenceFile("study_roms/普里奇/plq.nes");
+  const auto rom = readReferenceFile("study_roms/普里奇/普里奇声像卡.nes");
   const auto tape = firstTape();
   if (rom.empty() || tape.empty()) GTEST_SKIP() << "没有找到 plq.nes 或声像磁带";
   RealRomBench bench({"plq"});

@@ -149,7 +149,7 @@ std::string Core::start(const std::string& optionsJson) {
   const auto options = nlohmann::json::parse(optionsJson, nullptr, false);
   if (options.is_discarded()) throw shared::SchemaError("启动参数不是合法的 JSON");
   json_fields::requireObject(options, "options");
-  json_fields::rejectUnknown(options, "options", {"userDataPath", "appVersion", "workerCount", "bundledPluginsPath", "debugPort", "debugToken"});
+  json_fields::rejectUnknown(options, "options", {"userDataPath", "appVersion", "workerCount", "bundledPluginsPath", "debugPort"});
   const auto* userDataField = json_fields::find(options, "userDataPath");
   if (userDataField == nullptr) throw shared::SchemaError("options.userDataPath 缺少");
   const auto userDataText = json_fields::readString(*userDataField, "options.userDataPath", 1, std::nullopt, {});
@@ -163,8 +163,6 @@ std::string Core::start(const std::string& optionsJson) {
   const auto* debugPortField = json_fields::find(options, "debugPort");
   std::optional<std::uint16_t> debugPort;
   if (debugPortField != nullptr) debugPort = static_cast<std::uint16_t>(json_fields::readInteger(*debugPortField, "options.debugPort", 1, 65535));
-  const auto* debugTokenField = json_fields::find(options, "debugToken");
-  const auto debugToken = debugTokenField == nullptr ? std::string() : json_fields::readString(*debugTokenField, "options.debugToken", 1, 128, {});
 
   const std::filesystem::path userDataPath(std::u8string(userDataText.begin(), userDataText.end()));
   auto clock = std::make_shared<platform::SystemClock>();
@@ -174,7 +172,7 @@ std::string Core::start(const std::string& optionsJson) {
   std::vector<std::function<void()>> stopHandlers;
   std::vector<std::function<void()>> startHandlers;
   ModuleServices services;
-  ModuleRegistry registry{*router, events_, errors, clock, appVersion, EMBER_CORE_VERSION, userDataPath, std::filesystem::path(std::u8string(bundledText.begin(), bundledText.end())), frames_, services, stopHandlers, startHandlers, events_, debugPort, debugToken};
+  ModuleRegistry registry{*router, events_, errors, clock, appVersion, EMBER_CORE_VERSION, userDataPath, std::filesystem::path(std::u8string(bundledText.begin(), bundledText.end())), frames_, services, stopHandlers, startHandlers, events_, debugPort};
   try {
     for (const auto& module : moduleList()) module.registerModule(registry);
     runtime_ = services.require<contracts::runtime::RuntimeService>();

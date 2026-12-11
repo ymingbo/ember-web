@@ -45,6 +45,7 @@
 
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/speech-lpc/tms-synth.hpp"
 
 namespace ember::logic::hardware {
@@ -116,6 +117,14 @@ class SpeechLpc final : public contracts::hardware::Device {
   /** 复位：清空缓冲，回到等待命令字节，播放结束标志清除，输出静音。 */
   void reset(bool power) override;
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
+
+  /** 存档：接收缓冲、码流位缓存、帧参数、滤波器与等待中的事件；变体与时钟由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  /**
+   * 读档：调度器已经按存档恢复了时钟，
+   * 这里把事件按原编号登记回来；不通知电平回调，由混音器自己读档。
+   */
+  void loadState(contracts::hardware::StateReader& in);
 
   /** 播放结束（读 $4302 低 4 位为 $F）。 */
   [[nodiscard]] bool ended() const { return ended_; }

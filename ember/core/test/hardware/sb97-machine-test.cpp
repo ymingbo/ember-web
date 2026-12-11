@@ -42,13 +42,13 @@ constexpr std::uint8_t PAGE_ZERO_MARK = 0xA5;
 /** 合成的 BIOS：其余字节是 NOP，每页第一个字节标页号，复位向量指向 $FF00 的原地跳转。 */
 std::vector<std::uint8_t> syntheticBios() {
   std::vector<std::uint8_t> bios(Sb97Board::ROM_SIZE, 0xEA);
-  for (std::size_t page = 0; page < Sb97Board::PAGE_COUNT; ++page) bios[page * Sb97Board::PAGE_SIZE] = page == 0 ? PAGE_ZERO_MARK : static_cast<std::uint8_t>(page);
-  const std::size_t vectors = Sb97Board::PAGE_SIZE - 6;
+  for (std::size_t page = 0; page < Sb97Board::PAGE_COUNT; ++page) bios[page * Sb97Board::WINDOW_PAGE_SIZE] = page == 0 ? PAGE_ZERO_MARK : static_cast<std::uint8_t>(page);
+  const std::size_t vectors = Sb97Board::WINDOW_PAGE_SIZE - 6;
   for (std::size_t vector = 0; vector < 3; ++vector) {
     bios[vectors + vector * 2] = 0x00;
     bios[vectors + vector * 2 + 1] = 0xFF;
   }
-  const std::size_t loop = Sb97Board::PAGE_SIZE - 0x100;
+  const std::size_t loop = Sb97Board::WINDOW_PAGE_SIZE - 0x100;
   bios[loop] = 0x4C;
   bios[loop + 1] = 0x00;
   bios[loop + 2] = 0xFF;
@@ -280,6 +280,7 @@ TEST(Sb97Machine, ProgramRunsFromTheResetVectorAndTheFrameIsDendy) {
   EXPECT_EQ(picture.width, 256U);
   EXPECT_EQ(picture.height, 240U);
   EXPECT_NEAR(rig.machine.framesPerSecond(), 50.0, 0.05);
+  EXPECT_EQ(rig.machine.fixedRegion(), hw::Region::Dendy);
   EXPECT_EQ(rig.machine.padPortCount(), 1U);
   EXPECT_TRUE(rig.machine.keyboardIsMachineInput());
   EXPECT_FALSE(rig.machine.hasMouse());

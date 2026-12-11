@@ -34,14 +34,11 @@ void DebugHost::apply(const DebugConfig& config) {
   std::shared_ptr<DebugServer> next = current;
   std::string error;
   const bool keep = config.enabled && current != nullptr && current->listening() && previous.port == config.port;
-  if (keep) {
-    current->setToken(config.token);
-  } else {
+  if (!keep) {
     next.reset();
     if (config.enabled) {
       DebugServerOptions serverOptions;
       serverOptions.port = config.port;
-      serverOptions.token = config.token;
       serverOptions.endpointFile = options_.endpointFile;
       serverOptions.coreVersion = options_.coreVersion;
       serverOptions.appVersion = options_.appVersion;

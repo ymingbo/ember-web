@@ -15,6 +15,9 @@
 #include <cmath>
 #include <span>
 
+#include "contracts/hardware/hardware-error.hpp"
+#include "shared/errors/core-error.hpp"
+
 namespace ember::logic::hardware {
 
 namespace hw = contracts::hardware;
@@ -513,6 +516,71 @@ void Disk2::onEvent(hw::MasterTime /*when*/, std::uint32_t /*tag*/) {
   updateMotor();
   // 停转时丢掉编好的磁道：下次转起来从镜像重编，镜像在这期间被外部改动也能看到。
   dropAllCaches();
+}
+
+void Disk2::saveState(hw::StateWriter& out) const {
+  for (const Unit& target : units_) {
+    if (target.sessionDirty) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "软驱正在写盘，写完之后再存档");
+  }
+  out.section(hw::stateTag("DSK2"));
+  hw::saveEvent(out, scheduler_, motorEvent_);
+  out.u8(magnets_);
+  out.boolean(motorOn_);
+  out.u32(selected_);
+  out.boolean(q6_);
+  out.boolean(q7_);
+  out.u8(latch_);
+  out.u32(readShift_);
+  out.u8(readLatch_);
+  out.i32(latchDelay_);
+  out.u8(headWindow_);
+  out.u32(weakState_);
+  out.u8(shiftReg_);
+  for (const Unit& target : units_) {
+    out.u32(target.halfTrack);
+    out.i64(target.cursor);
+    out.u64(target.nibblePos);
+    out.u32(target.nibbleTrack);
+    out.i64(target.lastDataAccess);
+    out.i64(target.lastLatchRead);
+    out.boolean(target.latchReadValid);
+  }
+}
+
+void Disk2::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("DSK2"));
+  motorEvent_ = hw::loadEvent(in, scheduler_, *this);
+  magnets_ = in.u8();
+  motorOn_ = in.boolean();
+  selected_ = in.u32();
+  if (selected_ >= UNIT_COUNT) throw hw::StateReader::corrupt("软驱的选中编号超出范围");
+  q6_ = in.boolean();
+  q7_ = in.boolean();
+  latch_ = in.u8();
+  readShift_ = in.u32();
+  readLatch_ = in.u8();
+  latchDelay_ = in.i32();
+  headWindow_ = in.u8();
+  weakState_ = in.u32();
+  shiftReg_ = in.u8();
+  for (Unit& target : units_) {
+    target.halfTrack = in.u32();
+    if (target.halfTrack > MAX_HALF_TRACK) throw hw::StateReader::corrupt("读头的位置超出范围");
+    target.cursor = in.i64();
+    target.nibblePos = static_cast<std::size_t>(in.u64());
+    target.nibbleTrack = in.u32();
+    target.lastDataAccess = in.i64();
+    target.lastLatchRead = in.i64();
+    target.latchReadValid = in.boolean();
+    // 编好的磁道不存：丢掉，下次访问时按保存下来的位置从镜像重编
+    for (auto& ring : target.rings) ring.clear();
+    for (auto& ring : target.nibbleRings) ring.clear();
+    target.sessionDirty = false;
+  }
+  updateMotor();
+  for (Unit& target : units_) {
+    if (target.drive != nullptr) target.drive->setCylinder(target.halfTrack / 2);
+  }
 }
 
 }  // namespace ember::logic::hardware

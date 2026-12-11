@@ -28,6 +28,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** 直接接在输入口上的 XT 键盘。 */
@@ -59,6 +61,33 @@ class KeyboardXt final {
 
   /** 读 $4017：被要的半字节（没有报告或没有被要时为 0）。 */
   [[nodiscard]] std::uint8_t read4017() const;
+
+  /** 存档：按着的键、这一帧的报告与命令的进度。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBXT"));
+    for (const bool key : pressed_) out.boolean(key);
+    out.u8(scan_);
+    out.boolean(reporting_);
+    out.boolean(releasePending_);
+    out.boolean(releaseJustReported_);
+    out.boolean(highRequested_);
+    out.boolean(lowRequested_);
+    out.boolean(highAsked_);
+    out.boolean(lowAsked_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBXT"));
+    for (bool& key : pressed_) key = in.boolean();
+    scan_ = in.u8();
+    reporting_ = in.boolean();
+    releasePending_ = in.boolean();
+    releaseJustReported_ = in.boolean();
+    highRequested_ = in.boolean();
+    lowRequested_ = in.boolean();
+    highAsked_ = in.boolean();
+    lowAsked_ = in.boolean();
+  }
 
  private:
   /** 每个键码的键是否按着，下标是键码（扩展键与原键分开记）。 */

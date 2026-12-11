@@ -20,7 +20,7 @@ namespace {
 namespace hw = contracts::hardware;
 
 /** 一页的字节数。 */
-constexpr unsigned ROM_PAGE_SIZE = 256;
+constexpr unsigned OAM_PAGE_SIZE = 256;
 /** PPU 的 OAMDATA 寄存器地址。 */
 constexpr std::uint16_t OAM_DATA_ADDRESS = 0x2004;
 
@@ -66,7 +66,7 @@ void Dma2a03::onEvent(hw::MasterTime when, std::uint32_t tag) {
   const std::uint8_t byte = bus_.read(static_cast<std::uint16_t>(source_ + copied_));
   bus_.write(OAM_DATA_ADDRESS, byte);
   ++copied_;
-  if (copied_ < ROM_PAGE_SIZE) {
+  if (copied_ < OAM_PAGE_SIZE) {
     eventId_ = scheduler_.scheduleAt(when + cpuDomain_.toMaster(2), *this, TAG_COPY);
   } else {
     // 最后一个写周期结束时释放 RDY：中点之后还剩半个周期。

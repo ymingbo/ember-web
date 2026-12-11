@@ -28,14 +28,6 @@ constexpr std::size_t MAX_SUBSCRIPTIONS = 256;
 
 std::string dumpJson(const nlohmann::json& json) { return json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
 
-/** 令牌比较：长度相同时逐字节比较全部内容，不因第一个不同的字节提前返回。 */
-bool tokenEquals(const std::string& expected, const std::string& given) {
-  if (expected.empty() || expected.size() != given.size()) return false;
-  unsigned char difference = 0;
-  for (std::size_t i = 0; i < expected.size(); ++i) difference |= static_cast<unsigned char>(expected[i] ^ given[i]);
-  return difference == 0;
-}
-
 /** 数据里顶层的 data 字段是不是二进制值。 */
 bool hasBinaryData(const nlohmann::json& json) { return json.is_object() && json.contains("data") && json["data"].is_binary(); }
 
@@ -102,9 +94,9 @@ bool subscriptionMatches(std::string_view pattern, std::string_view eventName) n
 
 DebugSession::DebugSession(std::int64_t id, std::shared_ptr<const SessionContext> context) : id_(id), context_(std::move(context)) {}
 
-bool DebugSession::authenticated() const {
+bool DebugSession::handshaken() const {
   std::lock_guard lock(mutex_);
-  return authenticated_;
+  return handshaken_;
 }
 
 std::string DebugSession::client() const {
@@ -165,15 +157,15 @@ std::optional<Outgoing> DebugSession::handleRequest(const nlohmann::json& reques
 }
 
 nlohmann::json DebugSession::callMethod(const std::string& method, const nlohmann::json& params, HandleResult& result) {
-  if (!authenticated()) {
+  if (!handshaken()) {
     if (method != api::DEBUG_HELLO_REQUEST) {
       result.closeCode = ws::CLOSE_UNAUTHORIZED;
       result.closeReason = "没有先完成 debug.hello";
       throw shared::CoreError(api::ERROR_UNAUTHORIZED, "请先调用 debug.hello 完成握手");
     }
-    return hello(params, result);
+    return hello(params);
   }
-  if (method == api::DEBUG_HELLO_REQUEST) return hello(params, result);
+  if (method == api::DEBUG_HELLO_REQUEST) return hello(params);
   if (method == api::DEBUG_SUBSCRIBE_REQUEST) return changeSubscription(params, true);
   if (method == api::DEBUG_UNSUBSCRIBE_REQUEST) return changeSubscription(params, false);
   if (method == api::DEBUG_STATUS_REQUEST) {
@@ -194,17 +186,12 @@ nlohmann::json DebugSession::callMethod(const std::string& method, const nlohman
   return context_->dispatch(method, params, token);
 }
 
-nlohmann::json DebugSession::hello(const nlohmann::json& params, HandleResult& result) {
+nlohmann::json DebugSession::hello(const nlohmann::json& params) {
   const auto parsed = api::parseDebugHelloParams(params, "params");
   if (parsed.protocol.value_or(api::PROTOCOL_VERSION) != api::PROTOCOL_VERSION) throw shared::CoreError(api::ERROR_UNSUPPORTED_PROTOCOL, "不支持的协议版本，服务端只支持 1");
-  if (!tokenEquals(context_->token(), parsed.token)) {
-    result.closeCode = ws::CLOSE_UNAUTHORIZED;
-    result.closeReason = "令牌不对";
-    throw shared::CoreError(api::ERROR_UNAUTHORIZED, "令牌不对");
-  }
   {
     std::lock_guard lock(mutex_);
-    authenticated_ = true;
+    handshaken_ = true;
     client_ = parsed.client;
   }
   return nlohmann::json(api::DebugHelloResult{api::PROTOCOL_VERSION, context_->coreVersion, context_->appVersion, id_});
@@ -231,7 +218,7 @@ nlohmann::json DebugSession::changeSubscription(const nlohmann::json& params, bo
 std::optional<Outgoing> DebugSession::eventMessage(std::string_view name, const nlohmann::json& data) const {
   {
     std::lock_guard lock(mutex_);
-    if (!authenticated_ || !std::ranges::any_of(subscriptions_, [name](const std::string& pattern) { return subscriptionMatches(pattern, name); })) return std::nullopt;
+    if (!handshaken_ || !std::ranges::any_of(subscriptions_, [name](const std::string& pattern) { return subscriptionMatches(pattern, name); })) return std::nullopt;
   }
   nlohmann::json message{{"jsonrpc", "2.0"}, {"method", std::string(name)}, {"params", data}};
   return buildOutgoing(std::move(message), "params");

@@ -25,8 +25,11 @@
 #include "platform/audio/audio-renderer.hpp"
 #include "platform/audio/miniaudio-device-id.hpp"
 #include "platform/audio/sample-ring-buffer.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::platform {
+
+using ::ember::i18n::tr;
 
 namespace {
 
@@ -87,7 +90,7 @@ std::unique_ptr<MiniaudioOutput> MiniaudioOutput::open(unsigned sampleRate, std:
     const bool found = context.backend != ma_backend_null && audio_detail::findDeviceId(context, ma_device_type_playback, deviceId, selected);
     ma_context_uninit(&context);
     if (!found) {
-      failure = "找不到所选的声音输出设备";
+      failure = tr("找不到所选的声音输出设备");
       return nullptr;
     }
   }
@@ -111,7 +114,7 @@ std::unique_ptr<MiniaudioOutput> MiniaudioOutput::open(unsigned sampleRate, std:
   }
   device->initialized = true;
   if (ma_device_get_context(&device->device)->backend == ma_backend_null) {
-    failure = "没有可用的系统声音设备";
+    failure = tr("没有可用的系统声音设备");
     return nullptr;
   }
   result = ma_device_start(&device->device);

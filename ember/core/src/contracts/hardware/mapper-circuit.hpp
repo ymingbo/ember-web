@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::contracts::hardware {
 
 /** 页号所属的存储空间：CPU 侧的程序页或 PPU 侧的图案页。 */
@@ -138,6 +140,12 @@ class MapperCircuit {
 
   /** 内部状态（寄存器、计数器等），按稳定的顺序，给调试用。 */
   [[nodiscard]] virtual std::vector<CircuitStateField> state() const = 0;
+
+  /** 存档：写出会随运行改变的全部状态；装配决定的型号与接线不存，IRQ 线的电平由 IRQ 线自己存。 */
+  virtual void saveState(StateWriter& out) const = 0;
+
+  /** 读档：读回 saveState 写出的状态；内容超出范围时抛 hardware.stateCorrupt。 */
+  virtual void loadState(StateReader& in) = 0;
 };
 
 }  /* namespace ember::contracts::hardware */

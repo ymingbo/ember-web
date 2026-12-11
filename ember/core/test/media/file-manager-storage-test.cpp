@@ -2,7 +2,7 @@
  * ------------------------------------------------------------------------
  * 名称：file-manager-storage-test.cpp
  * 说明：媒体库目录存取的磁盘实现测试：路径校验（拒绝越出目录）、列出、读取、就地改写、
- *       新建、重命名、移动、复制、删除、新建文件夹。
+ *       新建、重命名、移动、复制、目录之外的文件复制进来、删除、新建文件夹。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-30
@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "infra/filemanager/file-manager-storage.hpp"
+#include "contracts/filemanager/file-manager-storage.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace {
@@ -128,6 +129,40 @@ TEST(FileManagerStorage, MakesFoldersWithUniqueNames) {
   EXPECT_TRUE(fs::is_directory(t.path / second));
 }
 
+std::string utf8(const fs::path& path) {
+  const auto text = path.u8string();
+  return std::string(text.begin(), text.end());
+}
+
+TEST(FileManagerStorage, CopiesFilesAndFoldersFromOutsideTheRootInWithUniqueNames) {
+  TempRoot t;
+  TempRoot outside;
+  // 外面的文件进文件夹 sub；再复制一次时重名，名称后加“ - 副本”
+  EXPECT_EQ(t.storage.copyIn(t.root(), utf8(outside.path / "a.dsk"), "sub"), "sub/a.dsk");
+  EXPECT_TRUE(fs::exists(t.path / "sub" / "a.dsk"));
+  EXPECT_EQ(t.storage.copyIn(t.root(), utf8(outside.path / "a.dsk"), "sub"), "sub/a - 副本.dsk");
+  // 外面的文件夹连同里面的内容进目录本身；目录里已有 sub，所以叫“sub - 副本”
+  EXPECT_EQ(t.storage.copyIn(t.root(), utf8(outside.path / "sub"), ""), "sub - 副本");
+  EXPECT_TRUE(fs::exists(t.path / fs::path(std::u8string(u8"sub - 副本")) / "b.nes"));
+  // 来源还在原处
+  EXPECT_TRUE(fs::exists(outside.path / "a.dsk"));
+}
+
+TEST(FileManagerStorage, CopyInRejectsMissingSourcesAndFoldersIntoThemselves) {
+  TempRoot t;
+  EXPECT_THROW(static_cast<void>(t.storage.copyIn(t.root(), utf8(t.path / "nope.dsk"), "")), ember::shared::CoreError);
+  EXPECT_THROW(static_cast<void>(t.storage.copyIn(t.root(), utf8(t.path / "sub"), "sub")), ember::shared::CoreError);
+  EXPECT_THROW(static_cast<void>(t.storage.copyIn(t.root(), utf8(t.path / "a.dsk"), "../")), ember::shared::CoreError);
+}
+
+TEST(FileManagerStorage, TheFullPathOfAFolderCanBeResolvedToo) {
+  TempRoot t;
+  const std::string full = t.storage.absolutePath(t.root(), "sub");
+  EXPECT_EQ(fs::path(std::u8string(full.begin(), full.end())), fs::absolute(t.path / "sub"));
+  EXPECT_THROW(static_cast<void>(t.storage.absolutePath(t.root(), "nope")), ember::shared::CoreError);
+  EXPECT_THROW(static_cast<void>(t.storage.absolutePath(t.root(), "../sub")), ember::shared::CoreError);
+}
+
 TEST(FileManagerStorage, StatAndMissingImage) {
   TempRoot t;
   const auto info = t.storage.stat(t.root(), "a.dsk");
@@ -135,6 +170,12 @@ TEST(FileManagerStorage, StatAndMissingImage) {
   EXPECT_EQ(info->size, 4U);
   EXPECT_FALSE(t.storage.stat(t.root(), "nope.dsk").has_value());
   EXPECT_THROW(static_cast<void>(t.storage.read(t.root(), "nope.dsk")), ember::shared::CoreError);
+}
+
+TEST(FileManagerStorage, A13SectorDiskImageWithTheD13ExtensionIsAFloppy) {
+  const auto kind = ember::contracts::filemanager::kindOfExtension("d13");
+  ASSERT_TRUE(kind.has_value());
+  EXPECT_EQ(*kind, ember::contracts::filemanager::FileKind::Floppy);
 }
 
 }  // namespace

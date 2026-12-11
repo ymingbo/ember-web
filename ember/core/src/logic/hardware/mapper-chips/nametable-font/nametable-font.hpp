@@ -59,6 +59,28 @@ class NametableFont final : public contracts::hardware::MapperCircuit {
   /** 内部状态：mode（方式）。 */
   [[nodiscard]] std::vector<contracts::hardware::CircuitStateField> state() const override;
 
+  /** 存档：显示方式与背景取指的识别进度。 */
+  void saveState(contracts::hardware::StateWriter& out) const override {
+    out.section(contracts::hardware::stateTag("NTFN"));
+    const shared::video::BackgroundFetch::Progress progress = fetch_.progress();
+    out.u8(mode_);
+    out.u16(progress.tileAddress);
+    out.u8(progress.pendingPatterns);
+    out.boolean(progress.background);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) override {
+    in.section(contracts::hardware::stateTag("NTFN"));
+    const std::uint8_t mode = in.u8();
+    shared::video::BackgroundFetch::Progress progress{};
+    progress.tileAddress = in.u16();
+    progress.pendingPatterns = in.u8();
+    progress.background = in.boolean();
+    if (mode > 3) throw contracts::hardware::StateReader::corrupt("字库显示电路的方式超出范围");
+    if (!fetch_.restore(progress)) throw contracts::hardware::StateReader::corrupt("背景取指的识别进度超出范围");
+    mode_ = mode;
+  }
+
  private:
   /** 显示方式（0 到 3）。 */
   std::uint8_t mode_{0};

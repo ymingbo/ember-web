@@ -298,10 +298,10 @@ TEST(WebSocketFrames, Utf8ValidationFollowsTheStandard) {
 }
 
 TEST(WebSocketFrames, CloseFramesCarryTheCodeAndReason) {
-  const auto frame = ws::encodeClose(ws::CLOSE_UNAUTHORIZED, "令牌不对");
+  const auto frame = ws::encodeClose(ws::CLOSE_UNAUTHORIZED, "没有先握手");
   EXPECT_EQ(frame[0], 0x88);
   EXPECT_EQ((frame[2] << 8) | frame[3], 4001);
-  EXPECT_EQ(std::string(frame.begin() + 4, frame.end()), "令牌不对");
+  EXPECT_EQ(std::string(frame.begin() + 4, frame.end()), "没有先握手");
 }
 
 }  // namespace

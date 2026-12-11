@@ -14,8 +14,11 @@
 #include "platform/audio/audio-capture-open.hpp"
 #include "platform/audio/audio-endpoints.hpp"
 #include "platform/audio/miniaudio-device-id.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::platform {
+
+using ::ember::i18n::tr;
 
 namespace audio_detail {
 
@@ -77,7 +80,7 @@ std::vector<AudioDeviceInfo> listAudioDevices(AudioDeviceKind kind, std::string&
   }
   std::vector<AudioDeviceInfo> result;
   if (context.backend == ma_backend_null) {
-    failure = "没有可用的系统声音设备";
+    failure = tr("没有可用的系统声音设备");
     ma_context_uninit(&context);
     return result;
   }
@@ -104,10 +107,10 @@ std::vector<AudioDeviceInfo> listAudioDevices(AudioDeviceKind kind, std::string&
   if (kind == AudioDeviceKind::Capture && context.backend == ma_backend_wasapi) {
     AudioDeviceInfo others;
     others.id = PROCESS_LOOPBACK_DEVICE_ID;
-    others.name = "系统播放声音（不含 Ember 自己的声音）";
+    others.name = tr("系统播放声音（不含 Ember 自己的声音）");
     if (!processLoopbackSupported()) {
       others.available = false;
-      others.unavailableReason = "需要 Windows 11";
+      others.unavailableReason = tr("需要 Windows 11");
     }
     result.push_back(std::move(others));
   }

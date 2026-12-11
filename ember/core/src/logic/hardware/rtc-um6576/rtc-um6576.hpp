@@ -15,6 +15,7 @@
 #include <cstdint>
 
 #include "contracts/hardware/device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -51,6 +52,19 @@ class RtcUm6576 final : public contracts::hardware::Device {
 
   /** 最近写入的数据。 */
   [[nodiscard]] std::uint8_t data() const { return data_; }
+
+  /** 存档：最近写入的地址与数据。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("RTC6"));
+    out.u8(index_);
+    out.u8(data_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("RTC6"));
+    index_ = in.u8();
+    data_ = in.u8();
+  }
 
  private:
   static constexpr std::uint16_t ADDRESS_INDEX = 0x4080;

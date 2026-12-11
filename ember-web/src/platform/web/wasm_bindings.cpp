@@ -175,6 +175,9 @@ class EmberWasm {
   double printerPagesOutput() const {
     return emu_ ? static_cast<double>(ember_printer_pages_output(emu_)) : 0.0;
   }
+  double printerPageRevision() const {
+    return emu_ ? static_cast<double>(ember_printer_page_revision(emu_)) : 0.0;
+  }
   /** 打印机页面指针。宽高和尺寸写在 lastPageW/H/Size 里。 */
   WasmAddress printerGetLastPage() {
     if (!emu_) { lastPageW = 0; lastPageH = 0; lastPageSize = 0; return 0; }
@@ -309,6 +312,7 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       // 打印机
       .function("hasPrinter", &EmberWasm::hasPrinter)
       .function("printerPagesOutput", &EmberWasm::printerPagesOutput)
+      .function("printerPageRevision", &EmberWasm::printerPageRevision)
       .function("printerGetLastPage", &EmberWasm::printerGetLastPage)
       .function("printerPageHasContent", &EmberWasm::printerPageHasContent)
       .function("printerPageSaved", &EmberWasm::printerPageSaved)

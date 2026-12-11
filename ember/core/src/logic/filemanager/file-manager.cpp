@@ -20,8 +20,13 @@
 #include "logic/filemanager/disk-image-opener.hpp"
 #include "logic/filemanager/disk-text.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
+using ::ember::i18n::trNoop;
 
 namespace api = contracts::filemanager;
 namespace hw = contracts::hardware;
@@ -39,9 +44,23 @@ constexpr int MAX_EXPORT_DEPTH = 32;
 constexpr std::size_t MERGE_GAP = 16;
 /** 文件监视来了通知后等多久再刷新，让一阵连续的变化合成一次刷新。 */
 constexpr std::chrono::milliseconds SCAN_DELAY{150};
-constexpr const char* BLANK_IMAGE_NAME = "新建磁盘镜像";
+constexpr const char* BLANK_IMAGE_NAME = trNoop("新建磁盘镜像");
 
 [[noreturn]] void fail(std::string_view code, const std::string& message) { throw shared::CoreError(code, message); }
+
+/** 调用调试输出目录的读写，把 output.* 错误换成本模块的错误码。 */
+template <typename Action>
+auto withOutputErrors(const Action& action) -> decltype(action()) {
+  try {
+    return action();
+  } catch (const shared::CoreError& error) {
+    const std::string code(error.code());
+    if (code == "output.invalidFileName") fail(api::ERROR_INVALID_FILE_NAME, error.what());
+    if (code == "output.fileNotFound") fail(api::ERROR_OUTPUT_FILE_NOT_FOUND, error.what());
+    if (code == "output.fileFailed") fail(api::ERROR_OUTPUT_FILE_FAILED, error.what());
+    throw;
+  }
+}
 
 /** 路径最后一个 . 之后的部分，小写；没有时为空。 */
 std::string extensionOf(const std::string& path) {
@@ -71,11 +90,11 @@ std::string fileLabel(api::FileKind kind, const std::string& extension) {
   }
   switch (kind) {
     case api::FileKind::Cartridge:
-      return upper + " 卡带";
+      return trf("{upper} 卡带", {{"upper", upper}});
     case api::FileKind::Picture:
-      return upper + " 图片";
+      return trf("{upper} 图片", {{"upper", upper}});
     case api::FileKind::Audio:
-      return upper + " 音频";
+      return trf("{upper} 音频", {{"upper", upper}});
     case api::FileKind::Floppy:
       break;
   }
@@ -114,12 +133,12 @@ bool isDirectoryEntry(api::DiskFileSystem& fileSystem, const api::EntryPath& ent
   for (const api::DiskEntry& item : fileSystem.list(parent)) {
     if (equalsIgnoreCase(item.name, entry.back())) return item.directory;
   }
-  fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + entry.back());
+  fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", entry.back()}}));
 }
 
 /** 把一个条目（文件夹连同里面的内容）收进导出的列表。 */
 void collectExport(api::DiskFileSystem& fileSystem, const api::EntryPath& entry, const std::vector<std::string>& prefix, std::vector<api::ExportItem>& items, std::size_t& total, int depth) {
-  if (depth > MAX_EXPORT_DEPTH) fail(api::ERROR_CORRUPT, "文件夹层数过多，文件系统可能已损坏");
+  if (depth > MAX_EXPORT_DEPTH) fail(api::ERROR_CORRUPT, tr("文件夹层数过多，文件系统可能已损坏"));
   if (isDirectoryEntry(fileSystem, entry)) {
     std::vector<std::string> path = prefix;
     path.push_back(windowsSafeName(entry.back()));
@@ -133,7 +152,7 @@ void collectExport(api::DiskFileSystem& fileSystem, const api::EntryPath& entry,
   }
   api::ExportedFile file = fileSystem.readFile(entry);
   total += file.data.size();
-  if (total > MAX_EXPORT_BYTES) fail(api::ERROR_NO_SPACE, "导出的内容超过 64 MB");
+  if (total > MAX_EXPORT_BYTES) fail(api::ERROR_NO_SPACE, tr("导出的内容超过 64 MB"));
   std::vector<std::string> path = prefix;
   path.push_back(windowsSafeName(file.name));
   items.push_back(api::ExportItem{path, false, base64Encode(file.data)});
@@ -141,7 +160,7 @@ void collectExport(api::DiskFileSystem& fileSystem, const api::EntryPath& entry,
 
 /** 把镜像里的一个条目（文件夹连同里面的内容）读成拖入内容的样子，复制时再写进目标。 */
 api::HostItem readImageItem(api::DiskFileSystem& fileSystem, const api::EntryPath& entry, std::size_t& total, int depth) {
-  if (depth > MAX_EXPORT_DEPTH) fail(api::ERROR_CORRUPT, "文件夹层数过多，文件系统可能已损坏");
+  if (depth > MAX_EXPORT_DEPTH) fail(api::ERROR_CORRUPT, tr("文件夹层数过多，文件系统可能已损坏"));
   api::HostItem item;
   if (isDirectoryEntry(fileSystem, entry)) {
     item.name = entry.back();
@@ -155,7 +174,7 @@ api::HostItem readImageItem(api::DiskFileSystem& fileSystem, const api::EntryPat
   }
   api::ExportedFile file = fileSystem.readFile(entry);
   total += file.data.size();
-  if (total > MAX_EXPORT_BYTES) fail(api::ERROR_NO_SPACE, "复制的内容超过 64 MB");
+  if (total > MAX_EXPORT_BYTES) fail(api::ERROR_NO_SPACE, tr("复制的内容超过 64 MB"));
   item.name = file.name;
   item.data = std::move(file.data);
   return item;
@@ -179,7 +198,7 @@ void importItem(api::DiskFileSystem& fileSystem, const api::EntryPath& directory
     fileSystem.writeFile(directory, item.name, item.data);
     return;
   }
-  if (!fileSystem.traits().subdirectories) fail(api::ERROR_UNSUPPORTED, fileSystem.traits().formatName + " 磁盘没有文件夹，不能导入文件夹");
+  if (!fileSystem.traits().subdirectories) fail(api::ERROR_UNSUPPORTED, trf("{formatName} 磁盘没有文件夹，不能导入文件夹", {{"formatName", fileSystem.traits().formatName}}));
   std::string folder = item.name;
   try {
     fileSystem.makeDirectory(directory, folder);
@@ -197,14 +216,15 @@ void importItem(api::DiskFileSystem& fileSystem, const api::EntryPath& directory
 
 FileManager::FileManager(std::shared_ptr<api::FileManagerStorage> storage, std::shared_ptr<platform::FileWatchFactory> watchFactory, std::shared_ptr<contracts::runtime::RuntimeService> runtime,
                                    std::vector<std::shared_ptr<hw::FloppyDrive>> drives, std::shared_ptr<api::FloppyBitstreamCodec> codec, std::shared_ptr<platform::EventSink> events,
-                                   std::shared_ptr<platform::ErrorLog> errors)
+                                   std::shared_ptr<platform::ErrorLog> errors, std::shared_ptr<contracts::output::DebugFileWriter> debugFiles)
     : storage_(std::move(storage)),
       watchFactory_(std::move(watchFactory)),
       runtime_(std::move(runtime)),
       drives_(std::move(drives)),
       codec_(std::move(codec)),
       events_(std::move(events)),
-      errors_(std::move(errors)) {
+      errors_(std::move(errors)),
+      debugFiles_(std::move(debugFiles)) {
   scanThread_ = std::thread([this] { scanLoop(); });
 }
 
@@ -235,7 +255,7 @@ api::FilemanagerSetRootResult FileManager::setRoot(const api::FilemanagerSetRoot
   const bool available = !path.empty() && storage_->isDirectory(path);
   if (available && watchFactory_ != nullptr) {
     newWatcher = watchFactory_->watchDirectory(path, [this] { requestScan(); });
-    if (newWatcher == nullptr) logError(std::string(api::ERROR_IMAGE_UNREADABLE), "无法监视目录，目录里的变化不会自动同步", {});
+    if (newWatcher == nullptr) logError(std::string(api::ERROR_IMAGE_UNREADABLE), tr("无法监视目录，目录里的变化不会自动同步"), {});
   }
   {
     std::lock_guard lock(stateMutex_);
@@ -281,7 +301,7 @@ api::FilemanagerTreeResult FileManager::tree(const api::FilemanagerTreeParams& p
     } else if (const auto kind = api::kindOfExtension(extensionOf(info.path)); !kind) {
       // 扩展名不在管理之内的文件也列出来（免得文件夹看上去是空的而被误删），标为不支持
       node.kind = "unsupported";
-      node.formatName = "不支持";
+      node.formatName = tr("不支持");
     } else {
       node.kind = api::kindId(*kind);
       // 软盘镜像的格式要读内容才知道，打开它（filemanager.list）时才识别
@@ -318,7 +338,7 @@ void FileManager::scanLoop() {
     try {
       runRefresh(root);
     } catch (const std::exception& error) {
-      logError(std::string(shared::ERROR_INTERNAL), std::string("刷新目录失败：") + error.what(), {});
+      logError(std::string(shared::ERROR_INTERNAL), trf("刷新目录失败：{what}", {{"what", error.what()}}), {});
     }
     lock.lock();
   }
@@ -359,7 +379,7 @@ void FileManager::runRefresh(const std::string& root) {
 
 std::string FileManager::currentRoot() {
   std::lock_guard lock(stateMutex_);
-  if (root_.empty()) fail(api::ERROR_NO_ROOT, "还没有设置目录");
+  if (root_.empty()) fail(api::ERROR_NO_ROOT, tr("还没有设置目录"));
   return root_;
 }
 
@@ -389,7 +409,7 @@ FileManager::Source FileManager::loadSource(const std::string& root, const std::
 
 std::unique_ptr<api::DiskFileSystem> FileManager::openFileSystem(std::vector<std::uint8_t>& bytes, const std::string& image) {
   IdentifiedImage identified = identifyImage(bytes, extensionOf(image), codec_.get());
-  if (identified.fileSystem == nullptr) fail(api::ERROR_UNKNOWN_FORMAT, "无法查看这个镜像的内容：" + identified.formatName);
+  if (identified.fileSystem == nullptr) fail(api::ERROR_UNKNOWN_FORMAT, trf("无法查看这个镜像的内容：{formatName}", {{"formatName", identified.formatName}}));
   return std::move(identified.fileSystem);
 }
 
@@ -415,9 +435,9 @@ api::FilemanagerListResult FileManager::list(const api::FilemanagerListParams& p
   if (source.drive >= 0) result.drive = source.drive;
   if (!traits.writable) {
     const std::string extension = extensionOf(params.image);
-    result.readOnlyReason = (extension == "nib" || extension == "woz") ? "位流格式（.nib、.woz）的镜像只能查看，不能修改" : traits.formatName + " 的镜像只能查看，不能修改";
-  } else if (source.drive >= 0 && source.suspended) result.readOnlyReason = "软驱里的盘片被取出，暂时不能修改";
-  else if (source.drive >= 0 && source.writeProtected) result.readOnlyReason = "软驱里的盘片已写保护，不能修改";
+    result.readOnlyReason = (extension == "nib" || extension == "woz") ? tr("位流格式（.nib、.woz）的镜像只能查看，不能修改") : trf("{formatName} 的镜像只能查看，不能修改", {{"formatName", traits.formatName}});
+  } else if (source.drive >= 0 && source.suspended) result.readOnlyReason = tr("软驱里的盘片被取出，暂时不能修改");
+  else if (source.drive >= 0 && source.writeProtected) result.readOnlyReason = tr("软驱里的盘片已写保护，不能修改");
   {
     std::lock_guard lock(stateMutex_);
     const auto steps = undo_.find(params.image);
@@ -455,22 +475,22 @@ void FileManager::writeChanges(const std::string& root, const std::string& image
     }
     for (const Change& change : changes) drive.writeFromHost(change.offset, bytesOf(change));
   });
-  if (replaced) fail(api::ERROR_SAVE_FAILED, "软驱里的盘片已经换了，改动没有生效");
+  if (replaced) fail(api::ERROR_SAVE_FAILED, tr("软驱里的盘片已经换了，改动没有生效"));
 }
 
 void FileManager::apply(const std::string& image, const std::string& description, const std::function<void(api::DiskFileSystem&)>& operation) {
   std::lock_guard edit(editMutex_);
   const std::string root = currentRoot();
   Source source = loadSource(root, image);
-  if (source.drive >= 0 && source.suspended) fail(api::ERROR_READ_ONLY, "软驱里的盘片被取出，暂时不能修改");
-  if (source.drive >= 0 && source.writeProtected) fail(api::ERROR_READ_ONLY, "软驱里的盘片已写保护，不能修改");
+  if (source.drive >= 0 && source.suspended) fail(api::ERROR_READ_ONLY, tr("软驱里的盘片被取出，暂时不能修改"));
+  if (source.drive >= 0 && source.writeProtected) fail(api::ERROR_READ_ONLY, tr("软驱里的盘片已写保护，不能修改"));
   const std::vector<std::uint8_t> before = source.bytes;
   std::vector<std::uint8_t> work = before;
   {
     const std::unique_ptr<api::DiskFileSystem> fileSystem = openFileSystem(work, image);
     if (!fileSystem->traits().writable) {
       const std::string extension = extensionOf(image);
-      fail(api::ERROR_READ_ONLY, (extension == "nib" || extension == "woz") ? "位流格式（.nib、.woz）的镜像只能查看，不能修改" : fileSystem->traits().formatName + " 的镜像只能查看，不能修改");
+      fail(api::ERROR_READ_ONLY, (extension == "nib" || extension == "woz") ? tr("位流格式（.nib、.woz）的镜像只能查看，不能修改") : trf("{formatName} 的镜像只能查看，不能修改", {{"formatName", fileSystem->traits().formatName}}));
     }
     operation(*fileSystem);
   }
@@ -506,7 +526,7 @@ void FileManager::apply(const std::string& image, const std::string& description
 }
 
 api::FilemanagerRenameResult FileManager::rename(const api::FilemanagerRenameParams& params) {
-  apply(params.image, "重命名 " + params.entry.back(), [&params](api::DiskFileSystem& fileSystem) { fileSystem.rename(params.entry, params.name); });
+  apply(params.image, trf("重命名 {back}", {{"back", params.entry.back()}}), [&params](api::DiskFileSystem& fileSystem) { fileSystem.rename(params.entry, params.name); });
   return {};
 }
 
@@ -514,7 +534,7 @@ api::FilemanagerRemoveResult FileManager::remove(const api::FilemanagerRemovePar
   std::vector<api::EntryPath> entries = params.entries;
   // 里面的先删：选中了文件夹和它里面的文件时，不会因为先删了文件夹而找不到文件
   std::stable_sort(entries.begin(), entries.end(), [](const api::EntryPath& a, const api::EntryPath& b) { return a.size() > b.size(); });
-  const std::string description = entries.size() == 1 ? "删除 " + entries.front().back() : "删除 " + std::to_string(entries.size()) + " 个条目";
+  const std::string description = entries.size() == 1 ? trf("删除 {back}", {{"back", entries.front().back()}}) : trf("删除 {entries} 个条目", {{"entries", entries.size()}});
   apply(params.image, description, [&entries](api::DiskFileSystem& fileSystem) {
     for (const api::EntryPath& entry : entries) {
       try {
@@ -528,9 +548,9 @@ api::FilemanagerRemoveResult FileManager::remove(const api::FilemanagerRemovePar
 }
 
 api::FilemanagerMoveResult FileManager::move(const api::FilemanagerMoveParams& params) {
-  const std::string description = params.entries.size() == 1 ? "移动 " + params.entries.front().back() : "移动 " + std::to_string(params.entries.size()) + " 个条目";
+  const std::string description = params.entries.size() == 1 ? trf("移动 {back}", {{"back", params.entries.front().back()}}) : trf("移动 {entries} 个条目", {{"entries", params.entries.size()}});
   apply(params.image, description, [&params](api::DiskFileSystem& fileSystem) {
-    if (!fileSystem.traits().subdirectories) fail(api::ERROR_UNSUPPORTED, fileSystem.traits().formatName + " 磁盘没有文件夹，不能移动文件");
+    if (!fileSystem.traits().subdirectories) fail(api::ERROR_UNSUPPORTED, trf("{formatName} 磁盘没有文件夹，不能移动文件", {{"formatName", fileSystem.traits().formatName}}));
     for (const api::EntryPath& entry : params.entries) fileSystem.move(entry, params.target);
   });
   return {};
@@ -546,7 +566,7 @@ api::FilemanagerCopyResult FileManager::copy(const api::FilemanagerCopyParams& p
     std::size_t total = 0;
     for (const api::EntryPath& entry : params.entries) items.push_back(readImageItem(*fileSystem, entry, total, 0));
   }
-  const std::string description = params.entries.size() == 1 ? "复制 " + params.entries.front().back() : "复制 " + std::to_string(params.entries.size()) + " 个条目";
+  const std::string description = params.entries.size() == 1 ? trf("复制 {back}", {{"back", params.entries.front().back()}}) : trf("复制 {entries} 个条目", {{"entries", params.entries.size()}});
   apply(params.targetImage, description, [&](api::DiskFileSystem& fileSystem) {
     for (const api::HostItem& item : items) importItem(fileSystem, params.target, item);
   });
@@ -554,7 +574,7 @@ api::FilemanagerCopyResult FileManager::copy(const api::FilemanagerCopyParams& p
 }
 
 api::FilemanagerMakeDirectoryResult FileManager::makeDirectory(const api::FilemanagerMakeDirectoryParams& params) {
-  apply(params.image, "新建文件夹 " + params.name, [&params](api::DiskFileSystem& fileSystem) { fileSystem.makeDirectory(params.directory, params.name); });
+  apply(params.image, trf("新建文件夹 {name}", {{"name", params.name}}), [&params](api::DiskFileSystem& fileSystem) { fileSystem.makeDirectory(params.directory, params.name); });
   return {};
 }
 
@@ -573,7 +593,7 @@ api::FilemanagerImportFilesResult FileManager::importFiles(const api::Filemanage
     }
   }
   if (items.empty()) return result;
-  const std::string description = items.size() == 1 ? "导入 " + items.front().name : "导入 " + std::to_string(items.size()) + " 个文件";
+  const std::string description = items.size() == 1 ? trf("导入 {name}", {{"name", items.front().name}}) : trf("导入 {items} 个文件", {{"items", items.size()}});
   apply(params.image, description, [&](api::DiskFileSystem& fileSystem) {
     for (std::size_t i = 0; i < items.size(); ++i) {
       try {
@@ -588,6 +608,36 @@ api::FilemanagerImportFilesResult FileManager::importFiles(const api::Filemanage
   return result;
 }
 
+api::FilemanagerExportToOutputResult FileManager::exportToOutput(const api::FilemanagerExportToOutputParams& params) {
+  withOutputErrors([&] { debugFiles_->validateName(params.file); });
+  const std::string root = currentRoot();
+  Source source = loadSource(root, params.image);
+  const std::unique_ptr<api::DiskFileSystem> fileSystem = openFileSystem(source.bytes, params.image);
+  if (isDirectoryEntry(*fileSystem, params.entry)) fail(api::ERROR_UNSUPPORTED, tr("要导出的是文件夹，请指定里面的文件"));
+  const api::ExportedFile file = fileSystem->readFile(params.entry);
+  const std::string path = withOutputErrors([&] { return debugFiles_->writeBytes(params.file, file.data); });
+  return api::FilemanagerExportToOutputResult{path, static_cast<std::int64_t>(file.data.size())};
+}
+
+api::FilemanagerImportFromOutputResult FileManager::importFromOutput(const api::FilemanagerImportFromOutputParams& params) {
+  withOutputErrors([&] { debugFiles_->validateName(params.file); });
+  const std::vector<std::uint8_t> data = withOutputErrors([&] { return debugFiles_->readBytes(params.file, MAX_EXPORT_BYTES); });
+  const bool replace = params.replace.value_or(false);
+  apply(params.image, trf("导入 {name}", {{"name", params.name}}), [&](api::DiskFileSystem& fileSystem) {
+    if (replace) {
+      api::EntryPath target = params.directory;
+      target.push_back(params.name);
+      try {
+        fileSystem.remove(target);
+      } catch (const shared::CoreError& error) {
+        if (error.code() != api::ERROR_ENTRY_NOT_FOUND) throw;
+      }
+    }
+    fileSystem.writeFile(params.directory, params.name, data);
+  });
+  return {};
+}
+
 api::FilemanagerUndoResult FileManager::undo(const api::FilemanagerUndoParams& params) {
   std::lock_guard edit(editMutex_);
   const std::string root = currentRoot();
@@ -595,17 +645,17 @@ api::FilemanagerUndoResult FileManager::undo(const api::FilemanagerUndoParams& p
   {
     std::lock_guard lock(stateMutex_);
     const auto steps = undo_.find(params.image);
-    if (steps == undo_.end() || steps->second.empty()) fail(api::ERROR_NOTHING_TO_UNDO, "没有可以撤销的操作");
+    if (steps == undo_.end() || steps->second.empty()) fail(api::ERROR_NOTHING_TO_UNDO, tr("没有可以撤销的操作"));
     step = steps->second.back();
   }
   Source source = loadSource(root, params.image);
-  if (source.drive >= 0 && source.suspended) fail(api::ERROR_READ_ONLY, "软驱里的盘片被取出，暂时不能修改");
-  if (source.drive >= 0 && source.writeProtected) fail(api::ERROR_READ_ONLY, "软驱里的盘片已写保护，不能修改");
+  if (source.drive >= 0 && source.suspended) fail(api::ERROR_READ_ONLY, tr("软驱里的盘片被取出，暂时不能修改"));
+  if (source.drive >= 0 && source.writeProtected) fail(api::ERROR_READ_ONLY, tr("软驱里的盘片已写保护，不能修改"));
   // 被撤销的位置必须还是这一步改出来的样子，否则会盖掉后来别人改的内容
   for (const Change& change : step.changes) {
     const bool inRange = change.offset + change.after.size() <= source.bytes.size();
     if (!inRange || !std::equal(change.after.begin(), change.after.end(), source.bytes.begin() + static_cast<std::ptrdiff_t>(change.offset))) {
-      fail(api::ERROR_UNDO_BLOCKED, "镜像在这之后被别的程序或机器改动过，不能撤销");
+      fail(api::ERROR_UNDO_BLOCKED, tr("镜像在这之后被别的程序或机器改动过，不能撤销"));
     }
   }
   writeChanges(root, params.image, source, step.changes, true);
@@ -624,8 +674,8 @@ api::FilemanagerCreateImageResult FileManager::createImage(const api::Filemanage
   const std::string root = currentRoot();
   const std::vector<BlankImageKind>& kinds = blankImageKinds();
   const auto kind = std::find_if(kinds.begin(), kinds.end(), [&params](const BlankImageKind& item) { return item.id == params.kind; });
-  if (kind == kinds.end()) fail(api::ERROR_UNSUPPORTED, "没有这种空白镜像：" + params.kind);
-  const std::string path = storage_->create(root, params.directory, BLANK_IMAGE_NAME, kind->extension, createBlankImage(kind->id));
+  if (kind == kinds.end()) fail(api::ERROR_UNSUPPORTED, trf("没有这种空白镜像：{kind}", {{"kind", params.kind}}));
+  const std::string path = storage_->create(root, params.directory, tr(BLANK_IMAGE_NAME), kind->extension, createBlankImage(kind->id));
   requestScan();
   return api::FilemanagerCreateImageResult{path};
 }
@@ -654,7 +704,7 @@ void FileManager::requireNotInDrive(const std::string& root, const std::string& 
     // 运行服务已经停止：软驱里没有盘片
     if (error.code() != shared::ERROR_UNAVAILABLE) throw;
   }
-  if (inUse) fail(api::ERROR_IN_USE, "镜像正插在软驱里，先从软驱里弹出它再操作");
+  if (inUse) fail(api::ERROR_IN_USE, tr("镜像正插在软驱里，先从软驱里弹出它再操作"));
 }
 
 void FileManager::forgetUndo(const std::string& path) {

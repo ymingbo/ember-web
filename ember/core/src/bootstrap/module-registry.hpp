@@ -53,8 +53,6 @@ struct ModuleRegistry {
   std::shared_ptr<platform::EventSource> eventSource;
   /** 启动参数指定的调试端口（主进程的 --debug-port）；有值时本次运行强制开启调试服务，不写入首选项。 */
   std::optional<std::uint16_t> debugPort;
-  /** 启动参数指定的调试令牌（--debug-token）；空表示用首选项里的令牌。 */
-  std::string debugToken;
 };
 
 /** 一个模块的登记项。 */

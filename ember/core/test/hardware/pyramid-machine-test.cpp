@@ -1,7 +1,8 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：pyramid-machine-test.cpp
- * 说明：主机型号 pec586 的精灵取色：汉字模式下精灵颜色整体后移 2 项；关闭汉字模式时照常取色。
+ * 说明：主机型号 pec586 的精灵取色：汉字模式下精灵颜色整体后移 2 项；关闭汉字模式时照常取色；
+ *       金字塔的制式：Dendy 时序（50 Hz，vblank 从第 291 行起）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-21
@@ -96,6 +97,34 @@ TEST(PyramidMachine, TextModeMovesTheSpriteColorsByTwoEntries) {
   ASSERT_TRUE(rig.machine.board().textMode());
   EXPECT_EQ(pixelAt(rig.machine.frame(), SHOWN_COLUMN, SHOWN_ROW), blue) << "颜色 1 取调色板第 2 + 1 项，即 $3F13";
   EXPECT_NE(pixelAt(rig.machine.frame(), SHOWN_COLUMN, SHOWN_ROW), red);
+}
+
+/** 单步到 PPU 走到指定行。 */
+void stepToLine(PyramidMachine& machine, int line) {
+  for (int guard = 0; guard < 400000 && machine.ppu().scanline() != line; ++guard) machine.debugger()->step(hw::StepUnit::Instruction, 1);
+}
+
+TEST(PyramidMachine, VblankStartsAtLine291LikeADendyConsole) {
+  PyramidMachine machine(PyramidBoard::Model::Pec9588, std::vector<std::uint8_t>(PyramidBoard::ROM_SIZE, NOP));
+  machine.powerOn();
+  stepToLine(machine, 250);
+  ASSERT_EQ(machine.ppu().scanline(), 250);
+  EXPECT_FALSE(machine.ppu().vblankFlag()) << "第 241 行之后还没有进入垂直消隐";
+  stepToLine(machine, 292);
+  ASSERT_EQ(machine.ppu().scanline(), 292);
+  EXPECT_TRUE(machine.ppu().vblankFlag());
+}
+
+TEST(PyramidMachine, TheFrameRateIsFiftyHertzAndTheRegionIsDendyForBothModels) {
+  for (const auto model : {PyramidBoard::Model::Pec9588, PyramidBoard::Model::Pec586}) {
+    PyramidMachine machine(model, std::vector<std::uint8_t>(PyramidBoard::ROM_SIZE, NOP));
+    EXPECT_NEAR(machine.framesPerSecond(), 50.007, 0.001);
+    EXPECT_EQ(machine.fixedRegion(), hw::Region::Dendy);
+  }
+}
+
+TEST(PyramidMachine, TheDiskByteTakesSixtyFourCpuCyclesLikeTheRwtsWriteLoop) {
+  EXPECT_EQ(PyramidMachine::DISK_BIT_TICKS * 8.0, 64.0 * static_cast<double>(PyramidMachine::CPU_TICKS_PER_CYCLE));
 }
 
 }  // namespace

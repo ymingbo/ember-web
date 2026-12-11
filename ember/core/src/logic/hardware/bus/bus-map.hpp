@@ -12,10 +12,12 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "contracts/hardware/access-probe.hpp"
 #include "contracts/hardware/bus-device.hpp"
+#include "contracts/hardware/read-patch.hpp"
 #include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
@@ -41,6 +43,12 @@ class BusMap {
   /** 安装或去掉访问探针（空指针表示去掉）；探针在每次读写之后被通知，必须活到被去掉或总线销毁。 */
   void setProbe(contracts::hardware::AccessProbe* probe) { probe_ = probe; }
 
+  /**
+   * 换掉全部读补丁（空表示去掉）：读到补丁的地址时，
+   * 设备给出的值换成补丁的值；调试读（peek）不受影响。
+   */
+  void setReadPatches(std::vector<contracts::hardware::ReadPatch> patches) { patches_ = std::move(patches); }
+
   /** 存档：总线上最近一次的值（开放总线读到的就是它）；挂载表由装配决定。 */
   void saveState(contracts::hardware::StateWriter& out) const { out.u8(latch_); }
 
@@ -62,6 +70,8 @@ class BusMap {
   /** 总线上最近一次的值（读或写）。 */
   std::uint8_t latch_{0};
   contracts::hardware::AccessProbe* probe_{nullptr};
+  /** 读补丁，条目很少，按顺序查找。 */
+  std::vector<contracts::hardware::ReadPatch> patches_;
 };
 
 }  // namespace ember::logic::hardware

@@ -232,6 +232,45 @@
       },
       "errors": ["filemanager.noRoot", "filemanager.invalidPath", "filemanager.imageNotFound", "filemanager.imageUnreadable", "filemanager.unknownFormat", "filemanager.entryNotFound", "filemanager.noSpace", "filemanager.corrupt"]
     },
+    "exportToOutput": {
+      "description": "把镜像里的一个文件原样存成调试输出目录下的文件（读出盘里的程序、文本、字库，在电脑上改）。条目是文件夹时返回 filemanager.unsupported。镜像要在媒体库目录里（目录由用户在界面里设置）。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "image": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "镜像的相对路径" },
+          "entry": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 255 }, "minItems": 1, "maxItems": 64, "description": "文件的路径：从根目录开始逐级的名称" },
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录下的文件名，只能含字母、数字、点、下划线、短横线与空格，不含目录" }
+        },
+        "required": ["image", "entry", "file"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "保存的文件的完整路径" },
+          "size": { "type": "integer", "minimum": 0, "description": "文件的字节数" }
+        },
+        "required": ["file", "size"]
+      },
+      "errors": ["filemanager.noRoot", "filemanager.invalidPath", "filemanager.imageNotFound", "filemanager.imageUnreadable", "filemanager.unknownFormat", "filemanager.entryNotFound", "filemanager.unsupported", "filemanager.corrupt", "filemanager.invalidFileName", "filemanager.outputFileFailed"]
+    },
+    "importFromOutput": {
+      "description": "把调试输出目录下的文件写进镜像的一个文件夹，名称为 name；replace 为 true 时先删掉同名文件（用改好的文件替换盘里原来的）。立即生效：镜像插在软驱里时改软驱里的盘片并随后写回文件，否则直接改文件，可以用 undo 撤销。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "image": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "镜像的相对路径" },
+          "directory": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 255 }, "maxItems": 64, "description": "写进哪个文件夹；空数组是根目录" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255, "description": "写进镜像后的文件名，规则按文件系统" },
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录下的文件名" },
+          "replace": { "type": "boolean", "description": "先删除同名文件，默认 false" }
+        },
+        "required": ["image", "directory", "name", "file"]
+      },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["filemanager.noRoot", "filemanager.invalidPath", "filemanager.imageNotFound", "filemanager.imageUnreadable", "filemanager.unknownFormat", "filemanager.readOnly", "filemanager.exists", "filemanager.invalidName", "filemanager.noSpace", "filemanager.corrupt", "filemanager.saveFailed", "filemanager.invalidFileName", "filemanager.outputFileNotFound", "filemanager.outputFileFailed"]
+    },
     "importFiles": {
       "description": "把 Windows 上的文件与文件夹导入镜像的一个文件夹（文件夹连同里面的文件）；每个拖入的文件或文件夹各给一个结果，某一个失败不影响其他的。路径只来自拖入窗口的文件，界面不能传。",
       "mainOnly": true,

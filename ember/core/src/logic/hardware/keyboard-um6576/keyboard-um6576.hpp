@@ -18,7 +18,9 @@
 
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/serial-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -47,6 +49,25 @@ class KeyboardUm6576 final : public contracts::hardware::Device, public contract
 
   /** $4022 的值。 */
   [[nodiscard]] std::uint8_t control() const { return control_; }
+
+  /** 存档：收发的字节、控制与时序字节、发送完成中断的事件。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBD6"));
+    out.u8(input_);
+    out.u8(output_);
+    out.u8(control_);
+    out.u8(timingControl_);
+    contracts::hardware::saveEvent(out, scheduler_, eventId_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBD6"));
+    input_ = in.u8();
+    output_ = in.u8();
+    control_ = in.u8();
+    timingControl_ = in.u8();
+    eventId_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+  }
 
  private:
   contracts::hardware::SerialDevice& keyboard_;

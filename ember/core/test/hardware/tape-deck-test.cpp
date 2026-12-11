@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：tape-deck-test.cpp
- * 说明：磁带机的测试：数据线的施密特比较与取反、播放的时间、停止后继续、边沿事件的时刻与间隔、磁带放完与重播、立体声与单声道磁带的声音、录音的采样（数据线、机器的声音、从指定位置开始）。
+ * 说明：磁带机的测试：数据线的施密特比较与取反、直流偏置的滤除、比较器的自适应门限、播放的时间、停止后继续、边沿事件的时刻与间隔、磁带放完与重播、立体声与单声道磁带的声音、录音的采样（数据线、机器的声音、从指定位置开始）。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-15
@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -145,6 +146,77 @@ TEST(TapeDeck, TheComparatorCanInvertTheLevel) {
   EXPECT_FALSE(bench.deck.level()) << "高采样经取反是低";
 }
 
+TEST(TapeDeck, TheLineFlipsBetweenTwoSamplesWhereTheSignalCrossesTheThreshold) {
+  DeckBench bench;
+  bench.deck.load(std::make_unique<FakeSource>(squareWave({10, 10}), false), "t");
+  bench.deck.play();
+  // 低采样在第 9 帧、高采样在第 10 帧，门限 3072 在两者之间约 0.65 处，即第 9.65 帧；不是第 10 帧整点
+  bench.scheduler.advance(9600);
+  EXPECT_FALSE(bench.deck.level()) << "第 9.6 帧还没有跨过门限";
+  bench.scheduler.advance(200);
+  EXPECT_TRUE(bench.deck.level()) << "第 9.8 帧已经跨过门限，不必等到第 10 帧";
+}
+
+TEST(TapeDeck, ADirectCurrentOffsetInTheRecordingDoesNotStretchOneHalfOfEachCycle) {
+  // 数字化的磁带常带着直流偏置：正弦周期 100 帧、幅度 10000、整体抬高 4000，不隔直时高半周与低半周差出一大截。
+  std::vector<std::pair<std::int16_t, std::int16_t>> frames;
+  for (int index = 0; index < 80000; ++index) {
+    const double phase = 2.0 * 3.14159265358979323846 * static_cast<double>(index) / 100.0;
+    frames.emplace_back(0, static_cast<std::int16_t>(4000.0 + 10000.0 * std::sin(phase)));
+  }
+  DeckBench bench;
+  std::vector<std::uint32_t> spacings;
+  bench.deck.setEdgeListener([&](bool, std::uint32_t units) { spacings.push_back(units / TapeDeck::OVERSAMPLE); });
+  bench.deck.load(std::make_unique<FakeSource>(frames, false), "t");
+  bench.deck.play();
+  bench.advanceFrames(80000);
+  ASSERT_GT(spacings.size(), 1500U);
+  // 偏置被滤掉后每个半周期都是 50 帧左右；跳过开头约 0.5 秒的滤波过渡（第 1000 个半周期以后）。
+  for (std::size_t index = 1000; index < spacings.size(); ++index) EXPECT_NEAR(static_cast<double>(spacings[index]), 50.0, 2.0) << "第 " << index << " 个半周期";
+}
+
+TEST(TapeDeck, TheAdaptiveComparatorKeepsFindingEdgesWhenTheRecordingFades) {
+  // 3 kHz 方波（半周期 16 帧）：0.2 秒幅度 10000，0.3 秒幅度 600（掉幅），再 0.2 秒幅度 10000；每个半周期一个边沿。
+  std::vector<std::pair<std::int16_t, std::int16_t>> frames;
+  for (int index = 0; index < 67200; ++index) {
+    const bool weak = index >= 19200 && index < 48000;
+    const std::int16_t amplitude = weak ? 600 : 10000;
+    frames.emplace_back(0, (index / 16) % 2 == 0 ? static_cast<std::int16_t>(-amplitude) : amplitude);
+  }
+  // 返回掉幅的那 0.3 秒里数到的边沿数
+  const auto edgesInTheWeakPart = [&](const hw::TapeComparator& comparator) {
+    DeckBench bench;
+    std::size_t edges = 0;
+    bench.deck.setComparator(comparator);
+    bench.deck.setEdgeListener([&](bool, std::uint32_t) { ++edges; });
+    bench.deck.load(std::make_unique<FakeSource>(frames, false), "t");
+    bench.deck.play();
+    bench.advanceFrames(19200);
+    const std::size_t before = edges;
+    bench.advanceFrames(28800);
+    return edges - before;
+  };
+  EXPECT_LT(edgesInTheWeakPart(hw::TapeComparator{-1000, -999, false, 0}), 100U) << "固定门限 -1000：幅度只有 600 的波形到不了门限，边沿丢光";
+  EXPECT_GT(edgesInTheWeakPart(hw::TapeComparator{-1000, -999, false, 20}), 1400U) << "自适应门限跟着幅度走，掉幅的那一段（共 1800 个半周期）里除开适应的几十毫秒，边沿都在";
+}
+
+TEST(TapeDeck, TheAdaptiveComparatorDoesNotChangeTheEdgesOfAStrongSteadySignal) {
+  // 幅度 10000 的 3 kHz 方波放 0.5 秒：固定门限与自适应门限数到的边沿一样多。
+  std::vector<std::pair<std::int16_t, std::int16_t>> frames;
+  for (int index = 0; index < 48000; ++index) frames.emplace_back(0, (index / 16) % 2 == 0 ? std::int16_t{-10000} : std::int16_t{10000});
+  const auto countEdges = [&](const hw::TapeComparator& comparator) {
+    DeckBench bench;
+    std::size_t edges = 0;
+    bench.deck.setComparator(comparator);
+    bench.deck.setEdgeListener([&](bool, std::uint32_t) { ++edges; });
+    bench.deck.load(std::make_unique<FakeSource>(frames, false), "t");
+    bench.deck.play();
+    bench.advanceFrames(48000);
+    return edges;
+  };
+  EXPECT_NEAR(static_cast<double>(countEdges(hw::TapeComparator{-1000, -999, false, 20})), static_cast<double>(countEdges(hw::TapeComparator{-1000, -999, false, 0})), 3.0);
+}
+
 TEST(TapeDeck, StoppingKeepsThePositionAndPlayResumesFromThere) {
   DeckBench bench;
   bench.deck.load(std::make_unique<FakeSource>(squareWave({100, 100, 100}), false), "t");
@@ -162,23 +234,24 @@ TEST(TapeDeck, StoppingKeepsThePositionAndPlayResumesFromThere) {
   EXPECT_FALSE(bench.deck.level()) << "继续播放：第 201 帧翻回低电平";
 }
 
-TEST(TapeDeck, EdgeNotificationsComeAtTheTimeOfTheEdgeWithTheSampleSpacing) {
+TEST(TapeDeck, EdgeNotificationsComeAtTheTimeOfTheEdgeWithTheSpacingInEighthsOfASample) {
   DeckBench bench;
   std::vector<std::pair<bool, std::uint32_t>> edges;
-  bench.deck.setEdgeListener([&](bool level, std::uint32_t samples) { edges.emplace_back(level, samples); });
+  bench.deck.setEdgeListener([&](bool level, std::uint32_t units) { edges.emplace_back(level, units); });
   bench.deck.load(std::make_unique<FakeSource>(squareWave({100, 200, 300, 50}), false), "t");
   bench.deck.play();
   bench.advanceFrames(99);
   EXPECT_TRUE(edges.empty());
   bench.advanceFrames(1);
   ASSERT_EQ(edges.size(), 1U);
-  EXPECT_EQ(edges[0], std::make_pair(true, 100U));
+  // 从 -10000 跳到 10000，第 99 与 100 个采样之间跨过门限 3072 在 0.65 处，第一个高的内部帧是 99 个采样再加 6/8
+  EXPECT_EQ(edges[0], std::make_pair(true, 99U * 8 + 6));
   bench.advanceFrames(200);
   ASSERT_EQ(edges.size(), 2U);
-  EXPECT_EQ(edges[1], std::make_pair(false, 200U));
+  EXPECT_EQ(edges[1], std::make_pair(false, 200U * 8));
   bench.advanceFrames(300);
   ASSERT_EQ(edges.size(), 3U);
-  EXPECT_EQ(edges[2], std::make_pair(true, 300U));
+  EXPECT_EQ(edges[2], std::make_pair(true, 300U * 8));
   bench.advanceFrames(100);
   EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Stopped) << "放完自动停止";
   EXPECT_EQ(edges.size(), 3U) << "最后一段高电平一直到磁带结束，没有新的翻转";
@@ -187,14 +260,15 @@ TEST(TapeDeck, EdgeNotificationsComeAtTheTimeOfTheEdgeWithTheSampleSpacing) {
 TEST(TapeDeck, ALongSilenceIsScannedInSteps) {
   DeckBench bench;
   std::vector<std::pair<bool, std::uint32_t>> edges;
-  bench.deck.setEdgeListener([&](bool level, std::uint32_t samples) { edges.emplace_back(level, samples); });
+  bench.deck.setEdgeListener([&](bool level, std::uint32_t units) { edges.emplace_back(level, units); });
   bench.deck.load(std::make_unique<FakeSource>(squareWave({250000, 10}), false), "t");
   bench.deck.play();
   bench.advanceFrames(249999);
   EXPECT_TRUE(edges.empty());
   bench.advanceFrames(1);
   ASSERT_EQ(edges.size(), 1U);
-  EXPECT_EQ(edges[0], std::make_pair(true, 250000U));
+  // 翻转时刻按相邻采样之间的线性插值定，不在采样格上：隔直后的跳变从 0 左右到 20000，跨过门限 3072 在 0.15 处，即第 249999 个采样再加 2/8
+  EXPECT_EQ(edges[0], std::make_pair(true, 249999U * 8 + 2));
 }
 
 TEST(TapeDeck, ThePositionAndTheEndOfTheTape) {
@@ -233,7 +307,7 @@ TEST(TapeDeck, SeekingWhileStoppedMovesThePositionAndPlayStartsThere) {
 TEST(TapeDeck, SeekingWhilePlayingContinuesFromTheNewPositionAndReschedulesTheEdges) {
   DeckBench bench;
   std::vector<std::pair<bool, std::uint32_t>> edges;
-  bench.deck.setEdgeListener([&](bool level, std::uint32_t samples) { edges.emplace_back(level, samples); });
+  bench.deck.setEdgeListener([&](bool level, std::uint32_t units) { edges.emplace_back(level, units); });
   bench.deck.load(std::make_unique<FakeSource>(squareWave({1000, 1000, 1000, 1000, 1000}), false), "t");
   bench.deck.play();
   bench.advanceFrames(100);
@@ -247,7 +321,7 @@ TEST(TapeDeck, SeekingWhilePlayingContinuesFromTheNewPositionAndReschedulesTheEd
   EXPECT_EQ(edges.size(), 1U) << "定位处在高电平中间，到第 4000 帧才再翻转";
   bench.advanceFrames(1);
   ASSERT_EQ(edges.size(), 2U);
-  EXPECT_EQ(edges[1], std::make_pair(false, 500U));
+  EXPECT_EQ(edges[1], std::make_pair(false, 3997U)) << "第 3999 与 4000 个采样之间跨过低门限，距定位处约 499.6 个采样";
 }
 
 TEST(TapeDeck, SeekingClampsToTheTapeAndIgnoresRecordingAndEmptyDecks) {
@@ -441,6 +515,212 @@ TEST(TapeDeck, UnbindingFinishesARecordingAndOnlyTheBoundSchedulerCanUnbind) {
   EXPECT_TRUE(finished);
   EXPECT_FALSE(bench.deck.connected());
   EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Stopped);
+}
+
+/** 实时输入的来源：一直有数据的方波。 */
+std::unique_ptr<hw::TapeSource> liveSource() { return std::make_unique<FakeSource>(squareWave(std::vector<std::size_t>(40, 100)), false); }
+
+TEST(TapeDeckLive, StoppingTheVirtualDeckStopsPlaybackKeepsTheTapeAndDoesNothingWhileLiveInputIsOpen) {
+  DeckBench bench;
+  bench.deck.load(std::make_unique<FakeSource>(squareWave({100, 100}), false), "a.wav");
+  bench.deck.play();
+  bench.advanceFrames(10);
+  bench.deck.stopVirtual();
+  EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Stopped);
+  EXPECT_TRUE(bench.deck.loaded());
+  EXPECT_EQ(bench.deck.name(), "a.wav");
+  std::vector<std::int16_t> samples;
+  bool finished = false;
+  bench.deck.record(std::make_unique<FakeSink>(&samples, &finished), "rec");
+  bench.deck.stopVirtual();
+  EXPECT_TRUE(finished) << "录音先写完";
+  EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Stopped);
+  bench.deck.setLiveInput([] { return liveSource(); }, "线路输入");
+  bench.deck.stopVirtual();
+  EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Playing) << "实时输入打开时没有效果";
+}
+
+TEST(TapeDeckLive, LiveInputTakesTheDeckOverAndPutsTheLoadedTapeBackWhenItEnds) {
+  DeckBench bench;
+  bench.deck.load(std::make_unique<FakeSource>(squareWave({100, 100}), false), "a.wav");
+  bench.deck.setLiveInput([] { return liveSource(); }, "线路输入");
+  EXPECT_TRUE(bench.deck.liveInputConfigured());
+  EXPECT_TRUE(bench.deck.liveInputActive());
+  EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Playing) << "实时输入始终在监听";
+  EXPECT_EQ(bench.deck.name(), "线路输入");
+  bench.deck.setLiveInput({}, {});
+  EXPECT_FALSE(bench.deck.liveInputConfigured());
+  EXPECT_FALSE(bench.deck.liveInputActive());
+  EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Stopped);
+  EXPECT_TRUE(bench.deck.loaded());
+  EXPECT_EQ(bench.deck.name(), "a.wav") << "原来的磁带原样放回";
+}
+
+TEST(TapeDeckLive, TheDataLineFollowsTheLiveInput) {
+  DeckBench bench;
+  bench.deck.setLiveInput([] { return liveSource(); }, "线路输入");
+  bench.advanceFrames(50);
+  EXPECT_FALSE(bench.deck.level());
+  bench.advanceFrames(51);
+  EXPECT_TRUE(bench.deck.level()) << "第 101 帧翻成高电平，与播放磁带文件一样";
+  bench.advanceFrames(100);
+  EXPECT_FALSE(bench.deck.level());
+}
+
+TEST(TapeDeckLive, TheLiveTapeSoundIsNotPlayedAgainThroughTheMachine) {
+  const auto stereoSource = [] { return std::make_unique<FakeSource>(squareWave({96000}, 10000, 16384), true); };
+  DeckBench bench;
+  bench.deck.setAudioRate(48000);
+  bench.deck.setLiveInput(stereoSource, "桌面声音");
+  bench.advanceFrames(9600);
+  std::vector<float> mix(4000, 0.25F);
+  bench.deck.mixAudio(mix);
+  EXPECT_NEAR(mix[100], 0.25F, 1e-6F) << "实时输入的声音电脑里本来就能听到，机器只放自己的声音";
+  EXPECT_NEAR(mix[3999], 0.25F, 1e-6F);
+
+  bench.deck.setLiveInput({}, {});
+  bench.deck.load(std::make_unique<FakeSource>(squareWave({96000}, 10000, 16384), true), "stereo");
+  bench.deck.play();
+  bench.advanceFrames(9600);
+  std::vector<float> virtualMix(4000, 0.25F);
+  bench.deck.mixAudio(virtualMix);
+  EXPECT_NEAR(virtualMix[100], 0.25F + 0.5F * 0.8F, 1e-3F) << "虚拟磁带照常经机器出声";
+}
+
+TEST(TapeDeckLive, RecordingTheLiveInputWritesEveryFrameTheDeckReadsAndFinishesWhenTheInputCloses) {
+  struct Capture final : hw::TapeCaptureSink {
+    Capture(std::vector<std::int16_t>* data, bool* done) : samples(data), finished(done) {}
+    void write(const std::int16_t* interleaved, std::size_t frames) override { samples->insert(samples->end(), interleaved, interleaved + frames * 2); }
+    void finish() override { *finished = true; }
+    std::vector<std::int16_t>* samples;
+    bool* finished;
+  };
+  DeckBench bench;
+  std::vector<std::int16_t> samples;
+  bool finished = false;
+  EXPECT_FALSE(bench.deck.startLiveRecording(std::make_unique<Capture>(&samples, &finished))) << "实时输入没有打开时不能录";
+  bench.deck.setLiveInput([] { return std::make_unique<FakeSource>(squareWave(std::vector<std::size_t>(1000, 100)), false); }, "线路输入");
+  ASSERT_TRUE(bench.deck.startLiveRecording(std::make_unique<Capture>(&samples, &finished)));
+  EXPECT_TRUE(bench.deck.liveRecording());
+  bool second = false;
+  EXPECT_FALSE(bench.deck.startLiveRecording(std::make_unique<Capture>(&samples, &second))) << "已经在录时不能再开始";
+  bench.advanceFrames(20000);
+  static_cast<void>(bench.deck.level());  // 没有边沿监听时，磁带机在被读取时才处理到现在
+  ASSERT_FALSE(samples.empty());
+  EXPECT_EQ(samples.size() % 2, 0u) << "左右交错";
+  EXPECT_NEAR(bench.deck.liveRecordedSeconds() * hw::TapeSource::SAMPLE_RATE, static_cast<double>(samples.size() / 2), 0.5) << "已录的时长与写出的帧数一致";
+  EXPECT_FALSE(finished);
+  bench.deck.setLiveInput({}, {});
+  EXPECT_TRUE(finished) << "实时输入关闭时文件写完";
+  EXPECT_FALSE(bench.deck.liveRecording());
+}
+
+TEST(TapeDeckLive, StoppingTheLiveRecordingFinishesTheFileButKeepsTheInputOpen) {
+  struct Capture final : hw::TapeCaptureSink {
+    explicit Capture(bool* done) : finished(done) {}
+    void write(const std::int16_t*, std::size_t) override {}
+    void finish() override { *finished = true; }
+    bool* finished;
+  };
+  DeckBench bench;
+  bool finished = false;
+  bench.deck.setLiveInput([] { return liveSource(); }, "线路输入");
+  ASSERT_TRUE(bench.deck.startLiveRecording(std::make_unique<Capture>(&finished)));
+  bench.deck.stopLiveRecording();
+  EXPECT_TRUE(finished);
+  EXPECT_FALSE(bench.deck.liveRecording());
+  EXPECT_TRUE(bench.deck.liveInputActive()) << "只结束录音，声音输入仍在监听";
+  EXPECT_NO_THROW(bench.deck.stopLiveRecording()) << "没在录时没有效果";
+}
+
+TEST(TapeDeckLive, AnInputThatCannotBeOpenedLeavesTheLoadedTapeAlone) {
+  DeckBench bench;
+  bench.deck.load(std::make_unique<FakeSource>(squareWave({100}), false), "a.wav");
+  bench.deck.setLiveInput([]() -> std::unique_ptr<hw::TapeSource> { return nullptr; }, "线路输入");
+  EXPECT_TRUE(bench.deck.liveInputConfigured());
+  EXPECT_FALSE(bench.deck.liveInputActive());
+  EXPECT_EQ(bench.deck.name(), "a.wav");
+  EXPECT_EQ(bench.deck.mode(), hw::TapeMode::Stopped);
+}
+
+TEST(TapeDeckLive, TheInputOpensWhenTheDeckIsBoundAndClosesWhenItIsUnbound) {
+  TapeDeck deck;
+  int opened = 0;
+  deck.setLiveInput(
+      [&opened] {
+        ++opened;
+        return liveSource();
+      },
+      "线路输入");
+  EXPECT_EQ(opened, 0) << "没有接上主机时不打开设备";
+  EXPECT_FALSE(deck.liveInputActive());
+  MasterScheduler scheduler;
+  deck.bind(scheduler, MASTER_HZ);
+  EXPECT_EQ(opened, 1);
+  EXPECT_TRUE(deck.liveInputActive());
+  deck.unbind();
+  EXPECT_FALSE(deck.liveInputActive());
+  EXPECT_TRUE(deck.liveInputConfigured()) << "设置保留，下次通电再打开";
+}
+
+TEST(TapeDeckLive, LiveOutputSendsTheDataLineAsASquareWaveAndStaysSilentUntilTheLineIsRaised) {
+  DeckBench bench;
+  std::vector<std::int16_t> samples;
+  bool finished = false;
+  bench.deck.setLiveOutput([&] { return std::make_unique<FakeSink>(&samples, &finished); });
+  EXPECT_TRUE(bench.deck.liveOutputActive());
+  bench.advanceFrames(960);
+  std::vector<float> machineSound;
+  bench.deck.mixAudio(machineSound);
+  ASSERT_EQ(samples.size(), 320u);
+  EXPECT_TRUE(std::all_of(samples.begin(), samples.end(), [](std::int16_t value) { return value == 0; })) << "数据线从没拉高过时输出静音";
+  bench.deck.drive(true);
+  bench.advanceFrames(960);
+  bench.deck.mixAudio(machineSound);
+  ASSERT_EQ(samples.size(), 640u);
+  EXPECT_TRUE(std::all_of(samples.begin() + 320, samples.end(), [](std::int16_t value) { return value > 0; }));
+  bench.deck.drive(false);
+  bench.advanceFrames(960);
+  bench.deck.mixAudio(machineSound);
+  ASSERT_EQ(samples.size(), 960u);
+  EXPECT_TRUE(std::all_of(samples.begin() + 640, samples.end(), [](std::int16_t value) { return value < 0; }));
+  bench.deck.setLiveOutput({});
+  EXPECT_TRUE(finished);
+  EXPECT_FALSE(bench.deck.liveOutputActive());
+}
+
+TEST(TapeDeckLive, LiveOutputDoesNotMixTheMachineSound) {
+  DeckBench bench;
+  std::vector<std::int16_t> samples;
+  bool finished = false;
+  bench.deck.setLiveOutput([&] { return std::make_unique<FakeSink>(&samples, &finished); });
+  bench.advanceFrames(960);
+  std::vector<float> machineSound(100, 0.5F);
+  bench.deck.mixAudio(machineSound);
+  ASSERT_EQ(samples.size(), 320u);
+  EXPECT_TRUE(std::all_of(samples.begin(), samples.end(), [](std::int16_t value) { return value == 0; })) << "只送数据线，不送机器的声音";
+}
+
+TEST(TapeDeckLive, AnOutputThatCannotBeOpenedDiscardsTheSignalWithoutFailing) {
+  DeckBench bench;
+  bench.deck.setLiveOutput([]() -> std::unique_ptr<hw::TapeSink> { return nullptr; });
+  EXPECT_TRUE(bench.deck.liveOutputConfigured());
+  EXPECT_FALSE(bench.deck.liveOutputActive());
+  bench.deck.drive(true);
+  bench.advanceFrames(960);
+  std::vector<float> machineSound;
+  EXPECT_NO_THROW(bench.deck.mixAudio(machineSound));
+}
+
+TEST(TapeDeckLive, TheOutputClosesWhenTheDeckIsUnbound) {
+  DeckBench bench;
+  std::vector<std::int16_t> samples;
+  bool finished = false;
+  bench.deck.setLiveOutput([&] { return std::make_unique<FakeSink>(&samples, &finished); });
+  bench.deck.unbind();
+  EXPECT_TRUE(finished);
+  EXPECT_FALSE(bench.deck.liveOutputActive());
+  EXPECT_TRUE(bench.deck.liveOutputConfigured());
 }
 
 }  // namespace

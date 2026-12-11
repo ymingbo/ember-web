@@ -42,6 +42,7 @@
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/irq-line.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
 #include "logic/hardware/mapper-chips/nametable-pattern/nametable-pattern.hpp"
 #include "logic/hardware/speech-lpc/speech-lpc.hpp"
@@ -52,11 +53,11 @@ namespace ember::bootstrap {
 class Sb97Board final {
  public:
   /** 一页 ROM 的大小（16K）。 */
-  static constexpr std::size_t ROM_PAGE_SIZE = 16 * 1024;
+  static constexpr std::size_t WINDOW_PAGE_SIZE = 16 * 1024;
   /** ROM 的页数。 */
   static constexpr std::size_t PAGE_COUNT = 64;
   /** BIOS ROM 的容量（字节）。 */
-  static constexpr std::size_t ROM_SIZE = ROM_PAGE_SIZE * PAGE_COUNT;
+  static constexpr std::size_t ROM_SIZE = WINDOW_PAGE_SIZE * PAGE_COUNT;
   /** 程序 RAM 的容量（字节）。 */
   static constexpr std::size_t PROGRAM_RAM_SIZE = 128 * 1024;
   /** 工作 RAM 的容量（字节），在 $6000-$7FFF。 */
@@ -131,6 +132,10 @@ class Sb97Board final {
   [[nodiscard]] CpuLocation locate(std::uint16_t address) const;
   /** PPU 地址（$0000-$3EFF）当前对应的位置：图案区给字符 RAM 的偏移，名称表给显存偏移。 */
   [[nodiscard]] std::size_t locateVideo(std::uint16_t address, bool& isPattern) const;
+
+  /** 存档：程序 RAM、工作 RAM、字符 RAM、名称表显存、两个寄存器与背景图案表电路；ROM 不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** CPU 侧：$4020-$FFFF。 */

@@ -17,8 +17,12 @@
 #include "logic/filemanager/disk-text.hpp"
 #include "logic/filemanager/dos-catalog.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::filemanager;
 using namespace dos_catalog;
@@ -34,7 +38,7 @@ constexpr std::uint32_t DEFAULT_LOAD_ADDRESS = 0x0800;
 std::string normalizeName(const std::string& input) {
   const std::string name = upperAscii(input);
   if (name.empty() || name.size() > NAME_LENGTH || !isPrintableAscii(name) || name.find(',') != std::string::npos || name.front() == ' ') {
-    fail(api::ERROR_INVALID_NAME, "DOS 3.3 名称是 1 到 30 个字符，只能用 ASCII 可见字符，不能含逗号，不能以空格开头");
+    fail(api::ERROR_INVALID_NAME, tr("DOS 3.3 名称是 1 到 30 个字符，只能用 ASCII 可见字符，不能含逗号，不能以空格开头"));
   }
   return name;
 }
@@ -89,7 +93,7 @@ void AppleDosFileSystem::format(std::vector<std::uint8_t>& linear, unsigned trac
 }
 
 std::uint8_t* AppleDosFileSystem::sectorAt(unsigned track, unsigned sector) {
-  if (track >= identity_.tracks || sector >= sectors_) fail(api::ERROR_CORRUPT, "磁盘的磁道扇区号超出范围，文件系统已损坏");
+  if (track >= identity_.tracks || sector >= sectors_) fail(api::ERROR_CORRUPT, tr("磁盘的磁道扇区号超出范围，文件系统已损坏"));
   return linear_.data() + (static_cast<std::size_t>(track) * sectors_ + sector) * APPLE_SECTOR_SIZE;
 }
 
@@ -107,13 +111,13 @@ std::vector<std::uint8_t*> AppleDosFileSystem::catalogEntries() {
 }
 
 std::uint8_t* AppleDosFileSystem::findEntry(const api::EntryPath& path) {
-  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + (path.empty() ? std::string("条目") : path.back()));
+  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", (path.empty() ? std::string(tr("条目")) : path.back())}}));
   for (std::uint8_t* entry : catalogEntries()) {
     if (entry[0] == 0) break;
     if (entry[0] == ENTRY_DELETED) continue;
     if (equalsIgnoreCase(entryName(entry), path.front())) return entry;
   }
-  fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + path.front());
+  fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {front}", {{"front", path.front()}}));
 }
 
 bool AppleDosFileSystem::sectorFree(unsigned track, unsigned sector) {
@@ -163,11 +167,11 @@ std::vector<AppleDosFileSystem::TrackSector> AppleDosFileSystem::allocateSectors
   }
   // 空间不够：把已经占下的扇区放回去
   for (const auto& [track, sector] : result) setSectorFree(track, sector, true);
-  fail(api::ERROR_NO_SPACE, "磁盘空间不足");
+  fail(api::ERROR_NO_SPACE, tr("磁盘空间不足"));
 }
 
 void AppleDosFileSystem::requireWritable() const {
-  if (!writable_) fail(api::ERROR_READ_ONLY, "这个镜像是只读的");
+  if (!writable_) fail(api::ERROR_READ_ONLY, tr("这个镜像是只读的"));
 }
 
 void AppleDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::Dos, identity_.tracks, sectors_, identity_.dataOffset); }
@@ -217,7 +221,7 @@ api::FileSystemSpace AppleDosFileSystem::space() {
 }
 
 std::vector<api::DiskEntry> AppleDosFileSystem::list(const api::EntryPath& directory) {
-  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, traits_.formatName + " 磁盘没有文件夹");
+  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, trf("{formatName} 磁盘没有文件夹", {{"formatName", traits_.formatName}}));
   std::vector<api::DiskEntry> result;
   for (const std::uint8_t* entry : catalogEntries()) {
     if (entry[0] == 0) break;
@@ -240,7 +244,7 @@ void AppleDosFileSystem::rename(const api::EntryPath& entry, const std::string& 
   for (const std::uint8_t* other : catalogEntries()) {
     if (other[0] == 0) break;
     if (other[0] == ENTRY_DELETED || other == found) continue;
-    if (equalsIgnoreCase(entryName(other), normalized)) fail(api::ERROR_EXISTS, "已有同名文件 " + normalized);
+    if (equalsIgnoreCase(entryName(other), normalized)) fail(api::ERROR_EXISTS, trf("已有同名文件 {normalized}", {{"normalized", normalized}}));
   }
   storeName(found, normalized);
   commit();
@@ -261,9 +265,9 @@ void AppleDosFileSystem::remove(const api::EntryPath& entry) {
   commit();
 }
 
-void AppleDosFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, traits_.formatName + " 磁盘没有文件夹，不能移动文件"); }
+void AppleDosFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, trf("{formatName} 磁盘没有文件夹，不能移动文件", {{"formatName", traits_.formatName}})); }
 
-void AppleDosFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, traits_.formatName + " 磁盘不能新建文件夹"); }
+void AppleDosFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, trf("{formatName} 磁盘不能新建文件夹", {{"formatName", traits_.formatName}})); }
 
 api::ExportedFile AppleDosFileSystem::readFile(const api::EntryPath& entry) {
   const std::uint8_t* found = findEntry(entry);
@@ -296,7 +300,7 @@ api::ExportedFile AppleDosFileSystem::readFile(const api::EntryPath& entry) {
 
 std::string AppleDosFileSystem::writeFile(const api::EntryPath& directory, const std::string& windowsName, std::span<const std::uint8_t> content) {
   requireWritable();
-  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "DOS 3.3 磁盘没有文件夹");
+  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, tr("DOS 3.3 磁盘没有文件夹"));
   // 按扩展名认类型：认得的扩展名去掉，内容原样；不认得的包成 B 型
   const std::size_t dot = windowsName.rfind('.');
   const std::string extension = dot == std::string::npos ? std::string() : upperAscii(windowsName.substr(dot + 1));
@@ -307,7 +311,7 @@ std::string AppleDosFileSystem::writeFile(const api::EntryPath& directory, const
     type = extension == "TXT" ? 0x00 : extension == "BAS" ? 0x02 : extension == "INT" ? 0x01 : 0x04;
     baseName = windowsName.substr(0, dot);
   } else {
-    if (content.size() > 0xFFFFU) fail(api::ERROR_NO_SPACE, "文件太大，DOS 3.3 的 B 型文件最大 64 KB");
+    if (content.size() > 0xFFFFU) fail(api::ERROR_NO_SPACE, tr("文件太大，DOS 3.3 的 B 型文件最大 64 KB"));
     payload.insert(payload.begin(), {static_cast<std::uint8_t>(DEFAULT_LOAD_ADDRESS & 0xFFU), static_cast<std::uint8_t>(DEFAULT_LOAD_ADDRESS >> 8), static_cast<std::uint8_t>(content.size() & 0xFFU),
                                      static_cast<std::uint8_t>(content.size() >> 8)});
   }
@@ -325,9 +329,9 @@ std::string AppleDosFileSystem::writeFile(const api::EntryPath& directory, const
       if (candidate[0] == 0) break;
       continue;
     }
-    if (equalsIgnoreCase(entryName(candidate), baseName)) fail(api::ERROR_EXISTS, "已有同名文件 " + baseName);
+    if (equalsIgnoreCase(entryName(candidate), baseName)) fail(api::ERROR_EXISTS, trf("已有同名文件 {baseName}", {{"baseName", baseName}}));
   }
-  if (slot == nullptr) fail(api::ERROR_NO_SPACE, "DOS 3.3 的目录已满");
+  if (slot == nullptr) fail(api::ERROR_NO_SPACE, tr("DOS 3.3 的目录已满"));
   const std::size_t dataCount = (payload.size() + APPLE_SECTOR_SIZE - 1) / APPLE_SECTOR_SIZE;
   const std::size_t listCount = std::max<std::size_t>(1, (dataCount + PAIRS_PER_LIST - 1) / PAIRS_PER_LIST);
   const std::vector<TrackSector> sectors = allocateSectors(listCount + dataCount);

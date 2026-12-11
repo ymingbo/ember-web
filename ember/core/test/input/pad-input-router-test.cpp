@@ -173,6 +173,19 @@ TEST(PadInputRouter, OnlyChangesAreSentToTheMachineAndAMachineChangeSendsThemAga
   EXPECT_EQ(rig.machine.masks[0], hw::pad_button::A);
 }
 
+TEST(PadInputRouter, AfterAStateIsLoadedTheHeldKeysAreSetAtOnceAndPadValuesSetLaterAreKept) {
+  Rig rig;
+  rig.key("KeyX", true);
+  rig.machine.setButtons(0, hw::pad_button::B);  // 读档换掉了主机里的按键状态
+  rig.router.stateRestored(rig.machine);
+  EXPECT_EQ(rig.machine.masks[0], hw::pad_button::A) << "按着的键立即重新设置，不等下一帧";
+  EXPECT_EQ(rig.machine.masks[1], 0);
+
+  rig.machine.setButtons(1, hw::pad_button::START);  // 经调试服务直接设置手柄 2
+  rig.router.frameCompleted(rig.machine);
+  EXPECT_EQ(rig.machine.masks[1], hw::pad_button::START) << "读档后的第一帧不覆盖这个值";
+}
+
 TEST(PadInputRouter, MouseEventsAreLeftToTheMachine) {
   Rig rig;
   EXPECT_FALSE(rig.router.handle(hw::MouseInput{}, rig.machine));

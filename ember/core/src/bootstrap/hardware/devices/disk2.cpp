@@ -16,6 +16,7 @@
 #include <string_view>
 
 #include "bootstrap/hardware/devices/declaration.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "logic/hardware/disk2/disk2.hpp"
 #include "shared/errors/core-error.hpp"
@@ -76,6 +77,21 @@ class Disk2Device final : public hw::CartridgeDevice {
     if (name == "inserted") return bay_.drive().inserted() ? 1U : 0U;
     if (name == "writeMode") return disk2_.writeMode() ? 1U : 0U;
     unknownRegister(TYPE, name);
+  }
+
+  /* 盘片与驱动器的机械状态跟在控制器前面：读档时盘片不同就经介质还原换回存档时的那张。 */
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DDK2"));
+    saveFloppyIdentity(out, bay_.drive());
+    saveFloppyMechanics(out, bay_.drive());
+    disk2_.saveState(out);
+  }
+
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DDK2"));
+    checkFloppyIdentity(in, bay_.drive(), "软驱");
+    loadFloppyMechanics(in, bay_.drive());
+    disk2_.loadState(in);
   }
 
  private:

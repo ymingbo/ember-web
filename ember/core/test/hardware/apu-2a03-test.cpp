@@ -320,7 +320,10 @@ TEST(ApuNoise, PalPeriodTableSetsTheShiftRate) {
 
 // ---------------------------------------------------------------- DMC 通道
 
-/** 测量 DMC 在速率 index 下，字节 0xFF 的各位使输出电平连续上升的间隔（CPU 周期）；pal 为 true 时用 PAL 的速率表。 */
+/**
+ * 测量 DMC 在速率 index 下，字节 0xFF 的各位使输出电平连续上升的间隔（CPU 周期）；
+ * pal 为 true 时用 PAL 的速率表。
+ */
 std::vector<int> dmcRiseIntervals(unsigned index, bool pal = false) {
   apu::DmcChannel dmc;
   dmc.setPal(pal);

@@ -4,16 +4,11 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "publisher": "Ember",
-  "description": "100-in-1 合集卡（mapper 15）：$8000-$FFFF 写入时地址低 2 位选模式（0 为 32K、1 为 16K 加后半固定、2 为 8K 重复、3 为 16K 加后半同模式），写入值的位 0-6 与位 7 拼成 PRG bank，位 6 选名称表镜像。CHR 访问权限不受模式影响，始终可读写（纯 CHR RAM 的卡依赖这一点）。接小霸王矩阵键盘（$4016/$4017）。",
+  "description": "100-in-1 合集卡（mapper 15）：$8000-$FFFF 写入时地址低 2 位选模式（0 为 32K、1 为 16K 加后半固定、2 为 8K 重复、3 为 16K 加后半同模式），写入值的位 0-6 与位 7 拼成 PRG bank，位 6 选名称表镜像；模式 0、3 时 CHR RAM 只读。",
   "host": ["fc"],
   "match": [
     { "mapper": 15 }
   ],
-  "hardware": {
-    "ports": [
-      { "id": "keyboard", "device": "keyboard-subor", "options": { "keys": "subor" } }
-    ]
-  },
   "storage": [
     { "id": "prg", "kind": "rom", "from": "file.prg" },
     { "id": "chr", "kind": "rom", "from": "file.chr", "fallback": { "kind": "ram", "size": { "header": "chrRam", "default": 8192 } } },

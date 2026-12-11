@@ -17,8 +17,12 @@
 #include "logic/filemanager/disk-text.hpp"
 #include "logic/filemanager/dos-catalog.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::filemanager;
 using namespace dos_catalog;
@@ -32,7 +36,7 @@ constexpr std::size_t PYRAMID_IMAGE_SIZE = PYRAMID_TRACKS * PYRAMID_SECTORS * SE
 
 [[noreturn]] void fail(std::string_view code, const std::string& message) { throw shared::CoreError(code, message); }
 
-[[noreturn]] void failReadOnly() { fail(api::ERROR_READ_ONLY, "金字塔 DOS 的镜像目前只能查看，不能修改"); }
+[[noreturn]] void failReadOnly() { fail(api::ERROR_READ_ONLY, tr("金字塔 DOS 的镜像目前只能查看，不能修改")); }
 
 }  // namespace
 
@@ -46,7 +50,7 @@ std::unique_ptr<PyramidFileSystem> PyramidFileSystem::open(std::vector<std::uint
 
 PyramidFileSystem::PyramidFileSystem(std::vector<std::uint8_t>& image) : image_(image) {
   traits_.formatId = "pyramid";
-  traits_.formatName = "金字塔 DOS";
+  traits_.formatName = tr("金字塔 DOS");
   traits_.writable = false;
   traits_.subdirectories = false;
   traits_.sectorsPerTrack = PYRAMID_SECTORS;
@@ -82,7 +86,7 @@ void PyramidFileSystem::format(std::vector<std::uint8_t>& image) {
 }
 
 const std::uint8_t* PyramidFileSystem::sectorAt(unsigned track, unsigned sector) const {
-  if (track >= PYRAMID_TRACKS || sector >= PYRAMID_SECTORS) fail(api::ERROR_CORRUPT, "磁盘的磁道扇区号超出范围，文件系统已损坏");
+  if (track >= PYRAMID_TRACKS || sector >= PYRAMID_SECTORS) fail(api::ERROR_CORRUPT, tr("磁盘的磁道扇区号超出范围，文件系统已损坏"));
   return image_.data() + (static_cast<std::size_t>(track) * PYRAMID_SECTORS + sector) * SECTOR_SIZE;
 }
 
@@ -100,13 +104,13 @@ std::vector<const std::uint8_t*> PyramidFileSystem::catalogEntries() const {
 }
 
 const std::uint8_t* PyramidFileSystem::findEntry(const api::EntryPath& path) const {
-  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + (path.empty() ? std::string("条目") : path.back()));
+  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", (path.empty() ? std::string(tr("条目")) : path.back())}}));
   for (const std::uint8_t* entry : catalogEntries()) {
     if (entry[0] == 0) break;
     if (entry[0] == ENTRY_DELETED) continue;
     if (equalsIgnoreCase(entryName(entry), path.front())) return entry;
   }
-  fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + path.front());
+  fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {front}", {{"front", path.front()}}));
 }
 
 bool PyramidFileSystem::sectorFree(unsigned track, unsigned sector) const {
@@ -143,7 +147,7 @@ api::FileSystemSpace PyramidFileSystem::space() {
 }
 
 std::vector<api::DiskEntry> PyramidFileSystem::list(const api::EntryPath& directory) {
-  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "金字塔 DOS 磁盘没有文件夹");
+  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, tr("金字塔 DOS 磁盘没有文件夹"));
   std::vector<api::DiskEntry> result;
   for (const std::uint8_t* entry : catalogEntries()) {
     if (entry[0] == 0) break;
@@ -163,9 +167,9 @@ void PyramidFileSystem::rename(const api::EntryPath&, const std::string&) { fail
 
 void PyramidFileSystem::remove(const api::EntryPath&) { failReadOnly(); }
 
-void PyramidFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, "金字塔 DOS 磁盘没有文件夹，不能移动文件"); }
+void PyramidFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, tr("金字塔 DOS 磁盘没有文件夹，不能移动文件")); }
 
-void PyramidFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, "金字塔 DOS 磁盘不能新建文件夹"); }
+void PyramidFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, tr("金字塔 DOS 磁盘不能新建文件夹")); }
 
 api::ExportedFile PyramidFileSystem::readFile(const api::EntryPath& entry) {
   const std::uint8_t* found = findEntry(entry);

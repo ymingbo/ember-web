@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "contracts/hardware/bus-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "bootstrap/machines/common/fdc-port-bridge.hpp"
 #include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
 #include "logic/hardware/paging-um6576/paging-um6576.hpp"
@@ -56,6 +57,17 @@ class Sb2000ProgramMemory final : public contracts::hardware::BusDevice {
   /** 扩展 RAM。 */
   [[nodiscard]] std::vector<std::uint8_t>& extendedRam() { return extendedRam_; }
   [[nodiscard]] const std::vector<std::uint8_t>& extendedRam() const { return extendedRam_; }
+
+  /** 存档：扩展 RAM；BIOS ROM 不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("S2PM"));
+    out.block(extendedRam_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("S2PM"));
+    in.fillBlock(extendedRam_);
+  }
 
   /** 上电：扩展 RAM 清零。 */
   void clear() { std::fill(extendedRam_.begin(), extendedRam_.end(), std::uint8_t{0}); }
@@ -105,6 +117,22 @@ class Sb2000VideoMemory final : public contracts::hardware::BusDevice {
   [[nodiscard]] const std::vector<std::uint8_t>& characterRam() const { return characterRam_; }
   [[nodiscard]] std::vector<std::uint8_t>& extendedVram() { return extendedVram_; }
   [[nodiscard]] const std::vector<std::uint8_t>& extendedVram() const { return extendedVram_; }
+
+  /** 存档：字符 RAM、扩展显存与页。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("S2VM"));
+    out.block(characterRam_);
+    out.block(extendedVram_);
+    out.u8(bank_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("S2VM"));
+    in.fillBlock(characterRam_);
+    in.fillBlock(extendedVram_);
+    bank_ = in.u8();
+    if (bank_ > 0x0F) throw contracts::hardware::StateReader::corrupt("扩展显存的页号超出范围");
+  }
 
  private:
   std::uint8_t* locate(std::uint16_t address) {

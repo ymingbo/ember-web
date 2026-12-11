@@ -55,7 +55,7 @@ struct BbgVariant {
 
   /** 步步高软驱一号：128K BIOS、512K DRAM、32K 字符页。 */
   static const BbgVariant& floppyOne();
-  /** 步步高 98：2048K BIOS、2048K DRAM、256K 字符页。 */
+  /** 步步高 98：2048K BIOS、512K DRAM（BIOS 的内存检测显示 1024K，与真机一致）、256K 字符页。 */
   static const BbgVariant& model98();
 };
 
@@ -152,6 +152,13 @@ class BbgBoard final : public contracts::hardware::EventListener {
   [[nodiscard]] std::size_t locateVideo(std::uint16_t address, bool& isPattern) const;
   /** 当前行号（行时钟下一次触发的行）。 */
   [[nodiscard]] int line() const { return line_; }
+
+  /**
+   * 存档：各块存储、整机寄存器、分屏队列与行时钟的事件；ROM 与机型的容量不存。MMC3 电路由主机存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  /** 读档：调度器已经按存档恢复了时钟，这里把行时钟的事件按原编号登记回来。 */
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** CPU 侧：$4020-$FFFF。 */

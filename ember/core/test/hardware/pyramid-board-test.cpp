@@ -39,7 +39,7 @@ class FakeTapeLine final : public hw::TapeLine {
 /** 每个 8K 页的字节都等于页号的 512K ROM。 */
 std::vector<std::uint8_t> pagedRom() {
   std::vector<std::uint8_t> rom(PyramidBoard::ROM_SIZE);
-  for (std::size_t index = 0; index < rom.size(); ++index) rom[index] = static_cast<std::uint8_t>(index / PyramidBoard::PAGE_SIZE);
+  for (std::size_t index = 0; index < rom.size(); ++index) rom[index] = static_cast<std::uint8_t>(index / PyramidBoard::WINDOW_PAGE_SIZE);
   return rom;
 }
 

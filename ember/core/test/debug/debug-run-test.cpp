@@ -163,6 +163,40 @@ TEST_F(DebugRunTest, InputRequestsValidateAndAcceptEvents) {
   core.stop();
 }
 
+TEST_F(DebugRunTest, TypeTextNeedsAMachineKeyboardThenTypesAndAnnouncesTheEnd) {
+  Core core;
+  start(core);
+  loadAndPowerOn(core);
+  EXPECT_EQ(call(core, "input.typeText", {{"text", "a"}}).payload["code"], "input.noKeyboard") << "经典 FC 没接键盘，文字没有地方可敲";
+  ASSERT_TRUE(call(core, "input.setFamilyKeyboard", {{"connected", true}}).ok);
+  const auto started = call(core, "input.typeText", {{"text", "Hi 中"}});
+  ASSERT_TRUE(started.ok) << started.payload.dump();
+  EXPECT_EQ(started.payload["active"], true);
+  ASSERT_TRUE(call(core, "runtime.run", {{"frames", 300}, {"wait", true}}).ok);
+  ASSERT_TRUE(ember::test::waitFor([&] { return !eventsNamed("input.typingFinished").empty(); }));
+  const auto finished = eventsNamed("input.typingFinished").front();
+  EXPECT_EQ(finished["typed"], 3);
+  EXPECT_EQ(finished["skipped"], 1);
+  EXPECT_EQ(finished["aborted"], false);
+  core.stop();
+}
+
+TEST_F(DebugRunTest, TypeTextWhileTypingStopsTheTyping) {
+  Core core;
+  start(core);
+  loadAndPowerOn(core);
+  ASSERT_TRUE(call(core, "input.setFamilyKeyboard", {{"connected", true}}).ok);
+  ASSERT_EQ(call(core, "input.typeText", {{"text", "abcdef"}}).payload["active"], true);
+  const auto stopped = call(core, "input.typeText", {{"text", "ignored"}});
+  ASSERT_TRUE(stopped.ok) << stopped.payload.dump();
+  EXPECT_EQ(stopped.payload["active"], false);
+  ASSERT_TRUE(ember::test::waitFor([&] { return !eventsNamed("input.typingFinished").empty(); }));
+  const auto finished = eventsNamed("input.typingFinished").front();
+  EXPECT_EQ(finished["typed"], 0);
+  EXPECT_EQ(finished["aborted"], true);
+  core.stop();
+}
+
 TEST_F(DebugRunTest, ScreenshotHasNoPictureBeforePowerOnAndSavesAPngAfterwards) {
   Core core;
   start(core);
@@ -205,15 +239,10 @@ TEST_F(DebugRunTest, ScreenshotTravelsAsABinaryFrameOverTheDebugConnection) {
   listener.reset();
   ASSERT_TRUE(call(core, "preferences.set", {{"id", "debug.port"}, {"value", port}}).ok);
   ASSERT_TRUE(call(core, "preferences.set", {{"id", "debug.enabled"}, {"value", true}}).ok);
-  const auto listed = call(core, "preferences.list");
-  std::string token;
-  for (const auto& item : listed.payload["settings"]) {
-    if (item["id"] == "debug.token") token = item["value"].get<std::string>();
-  }
 
   auto client = DebugTestClient::connect(port);
   ASSERT_TRUE(client != nullptr);
-  ASSERT_TRUE(client->hello(token).contains("result"));
+  ASSERT_TRUE(client->hello().contains("result"));
 
   const json request{{"jsonrpc", "2.0"}, {"id", 7}, {"method", "output.screenshot"}, {"params", {{"format", "rgba"}}}};
   ASSERT_TRUE(client->sendText(request.dump()));

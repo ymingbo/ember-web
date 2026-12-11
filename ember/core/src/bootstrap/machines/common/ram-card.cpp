@@ -12,6 +12,7 @@
 #include "bootstrap/machines/common/ram-card.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include "bootstrap/machines/common/hanzi-library.hpp"
 
@@ -61,6 +62,31 @@ void RamCard128::access(std::uint8_t reg) {
 std::size_t RamCard128::offset(std::uint16_t address) const {
   const std::size_t inBlock = address < BANK_SPLIT ? (bank2_ ? BANK_SIZE : 0U) + (address - HIGH_FIRST) : UPPER_FIRST + (address - BANK_SPLIT);
   return static_cast<std::size_t>(block_) * BLOCK_SIZE + inBlock;
+}
+
+void RamCard128::saveState(contracts::hardware::StateWriter& out) const {
+  out.section(contracts::hardware::stateTag("RAMC"));
+  out.bytes(memory_);
+  out.u8(static_cast<std::uint8_t>(block_));
+  out.boolean(bank2_);
+  out.boolean(driveWindow_);
+  out.boolean(writeRam_);
+}
+
+void RamCard128::loadState(contracts::hardware::StateReader& in) {
+  in.section(contracts::hardware::stateTag("RAMC"));
+  std::vector<std::uint8_t> memory(MEMORY_SIZE);
+  in.bytes(memory);
+  const std::uint8_t block = in.u8();
+  const bool bank2 = in.boolean();
+  const bool driveWindow = in.boolean();
+  const bool writeRam = in.boolean();
+  if (block >= BLOCK_COUNT) throw contracts::hardware::StateReader::corrupt("汉卡的内存块号超出范围");
+  memory_ = std::move(memory);
+  block_ = block;
+  bank2_ = bank2;
+  driveWindow_ = driveWindow;
+  writeRam_ = writeRam;
 }
 
 }  // namespace ember::bootstrap

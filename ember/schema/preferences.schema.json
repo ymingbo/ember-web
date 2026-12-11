@@ -34,7 +34,7 @@
         "maximum": { "type": "integer", "description": "integer 的最大值，其他种类没有这一项" },
         "maxLength": { "type": "integer", "minimum": 1, "description": "text 的最大字节数（UTF-8），其他种类没有这一项" },
         "hidden": { "type": "boolean", "description": "为 true 时首选项页不显示，只保存取值（如音量）" },
-        "picker": { "type": "string", "enum": ["directory", "regenerate"], "description": "text 设置项输入框旁的按钮：取值是文件夹路径时为 directory，页面显示“选择”按钮；取值由核心生成（置空即重新生成）时为 regenerate，页面显示“更换”按钮（请求恢复默认）并且不显示“恢复默认”；其他设置项没有这一项" },
+        "picker": { "type": "string", "enum": ["directory"], "description": "text 设置项输入框旁的按钮：取值是文件夹路径时为 directory，页面显示“选择”按钮；其他设置项没有这一项" },
         "defaultValue": { "description": "出厂默认值：choice 为字符串，switch 为布尔值，integer 为整数" },
         "value": { "description": "当前取值，类型同 defaultValue" }
       },

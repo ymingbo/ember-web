@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -69,6 +70,9 @@ class Machine : public CartridgeHost {
    * 运行服务按它限速，使声音的产出与播放速度一致。
    */
   [[nodiscard]] virtual double framesPerSecond() const = 0;
+
+  /** 机型写死的制式（学习机、苹果机型，运行中可变的机型返回现在的制式）；制式可由用户选的经典 FC 没有值。 */
+  [[nodiscard]] virtual std::optional<Region> fixedRegion() const { return std::nullopt; }
 
   /** 声音的采样率（赫兹），单声道。 */
   [[nodiscard]] virtual unsigned audioSampleRate() const = 0;
@@ -163,6 +167,19 @@ class Machine : public CartridgeHost {
    *         hardware.floppyUnavailable：设备要软驱，主机没有。
    */
   virtual void applyCartridgeHardware(const CartridgeHardware& hardware) { static_cast<void>(hardware); }
+
+  /**
+   * 这个主机型号是否支持存档与读档（该主机上插着的卡带也支持时才算，
+   * 卡带不支持时 saveState 仍会抛出）；默认不支持。
+   */
+  [[nodiscard]] virtual bool supportsState() const { return false; }
+
+  /**
+   * 松开键盘上全部按着的键（含 Shift、Ctrl、Alt 这类修饰键）：读档后由运行服务调用，
+   * 存档里记着的是存档那一刻按着的键，和现在用户真正按着的不一定一致（不松开就会一直卡住 Ctrl 之类）。
+   * 默认什么都不做。只在模拟线程使用。
+   */
+  virtual void releaseKeys() {}
 
   /**
    * 存档：把主机与插着的卡带的全部可变状态写成一个字节块（时钟、调度器事件、CPU、PPU、APU、各片 RAM、卡带）。

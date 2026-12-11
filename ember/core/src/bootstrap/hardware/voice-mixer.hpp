@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::bootstrap::hardware {
 
@@ -29,6 +30,9 @@ class VoiceMixer {
   void note(contracts::hardware::MasterTime when, double level);
   /** 把 [上次混音的时间, now] 里的电平混进 samples（采样均匀分布在这段时间里）。 */
   void mixInto(std::vector<float>& samples, contracts::hardware::MasterTime now);
+  /** 存档：还没有混进去的电平变化、当前电平与上次混音的时间。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   std::vector<std::pair<contracts::hardware::MasterTime, double>> changes_;

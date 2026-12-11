@@ -26,7 +26,9 @@
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/dma-memory.hpp"
 #include "contracts/hardware/rdy-line.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -56,6 +58,26 @@ class DmaUm6576 final : public contracts::hardware::Device {
 
   /** 通用 DMA 寄存器 $4048-$404F 的值。 */
   [[nodiscard]] std::uint8_t generalRegister(unsigned index) const { return registers_[index % 8]; }
+
+  /** 存档：通用 DMA 寄存器、精灵 DMA 的传输进度与等待中的事件；RDY 线的电平由线自己存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("DMA6"));
+    out.bytes(registers_);
+    out.boolean(active_);
+    out.u16(source_);
+    out.u32(copied_);
+    contracts::hardware::saveEvent(out, scheduler_, eventId_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("DMA6"));
+    in.bytes(registers_);
+    active_ = in.boolean();
+    source_ = in.u16();
+    copied_ = in.u32();
+    if (copied_ > 256) throw contracts::hardware::StateReader::corrupt("DMA 的传输进度超出范围");
+    eventId_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+  }
 
  private:
   static constexpr std::uint32_t TAG_COPY = 0;

@@ -32,18 +32,23 @@
 #include "logic/media/printer-service.hpp"
 #include "platform/files/os-file-watch.hpp"
 #include "requests/media/media-requests.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::bootstrap {
+
+using ::ember::i18n::trNoop;
+
+using ::ember::i18n::tr;
 
 namespace {
 
 void registerPrinterSettings(contracts::preferences::PreferenceService& service) {
   namespace api = contracts::preferences;
-  service.addGroup({contracts::media::SETTING_PRINTER_GROUP, "打印机"});
+  service.addGroup({contracts::media::SETTING_PRINTER_GROUP, trNoop("打印机")});
   service.addSetting({.id = contracts::media::SETTING_PRINTER_OUTPUT_DIRECTORY,
                       .group = contracts::media::SETTING_PRINTER_GROUP,
-                      .label = "图片保存位置",
-                      .description = "打印机输出的每一页保存成一张 PNG 图片，文件名按日期时间自动生成；留空时保存在用户数据目录下的 printer-output。",
+                      .label = trNoop("图片保存位置"),
+                      .description = trNoop("打印机输出的每一页保存成一张 PNG 图片，文件名按日期时间自动生成；留空时保存在用户数据目录下的 printer-output。"),
                       .kind = api::SettingKind::Text,
                       .maxLength = 260,
                       .picker = "directory",

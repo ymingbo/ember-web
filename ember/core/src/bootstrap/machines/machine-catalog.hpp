@@ -62,7 +62,7 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
    */
   [[nodiscard]] contracts::hardware::FloppyDrives floppyDrives() const { return {{floppyDrive_, floppyDriveB_}}; }
 
-  [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> create(const std::string& host) const override;
+  [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> create(const std::string& host, contracts::hardware::Region region) const override;
   [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> createWithRom(const std::string& machine, std::vector<std::uint8_t> rom,
                                                                           const contracts::runtime::MachineOptions& options = {}) const override;
 

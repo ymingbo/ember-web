@@ -17,8 +17,13 @@
 #include "contracts/filemanager/filemanager-error.hpp"
 #include "logic/filemanager/disk-text.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
+using ::ember::i18n::trNoop;
 
 namespace api = contracts::filemanager;
 
@@ -38,7 +43,7 @@ constexpr std::size_t LFN_CHARS_PER_ENTRY = 13;
 constexpr std::size_t LFN_CHAR_OFFSETS[LFN_CHARS_PER_ENTRY] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
 /** 递归删除文件夹的最大深度，防止损坏的磁盘里循环引用。 */
 constexpr int MAX_DEPTH = 32;
-constexpr const char* NAME_RULE = "FAT 名称必须是 8.3 格式：主名最多 8 个字符、扩展名最多 3 个字符，只能用字母、数字和 $%'-_@~!(){}^#&";
+constexpr const char* NAME_RULE = trNoop("FAT 名称必须是 8.3 格式：主名最多 8 个字符、扩展名最多 3 个字符，只能用字母、数字和 $%'-_@~!(){}^#&");
 
 [[noreturn]] void fail(std::string_view code, const std::string& message) { throw shared::CoreError(code, message); }
 
@@ -97,13 +102,13 @@ bool isShortNameChar(char c) {
 
 /** 用户给的名称换成 8.3 名称的 11 个字节；不合格时抛出 invalidName。 */
 std::array<std::uint8_t, 11> parseShortName(const std::string& input) {
-  if (input.empty() || !isPrintableAscii(input)) fail(api::ERROR_INVALID_NAME, NAME_RULE);
+  if (input.empty() || !isPrintableAscii(input)) fail(api::ERROR_INVALID_NAME, tr(NAME_RULE));
   const std::string name = upperAscii(input);
   const std::size_t dot = name.rfind('.');
   const std::string main = dot == std::string::npos ? name : name.substr(0, dot);
   const std::string ext = dot == std::string::npos ? std::string() : name.substr(dot + 1);
-  if (main.empty() || main.size() > 8 || ext.size() > 3 || (dot != std::string::npos && ext.empty())) fail(api::ERROR_INVALID_NAME, NAME_RULE);
-  if (!std::all_of(main.begin(), main.end(), isShortNameChar) || !std::all_of(ext.begin(), ext.end(), isShortNameChar)) fail(api::ERROR_INVALID_NAME, NAME_RULE);
+  if (main.empty() || main.size() > 8 || ext.size() > 3 || (dot != std::string::npos && ext.empty())) fail(api::ERROR_INVALID_NAME, tr(NAME_RULE));
+  if (!std::all_of(main.begin(), main.end(), isShortNameChar) || !std::all_of(ext.begin(), ext.end(), isShortNameChar)) fail(api::ERROR_INVALID_NAME, tr(NAME_RULE));
   std::array<std::uint8_t, 11> result;
   result.fill(' ');
   std::copy(main.begin(), main.end(), result.begin());
@@ -179,12 +184,12 @@ std::uint32_t FatFileSystem::fatGet(std::uint32_t cluster) const {
   const std::size_t limit = static_cast<std::size_t>(geometry_.fatSectors) * geometry_.bytesPerSector;
   if (geometry_.fat12) {
     const std::size_t index = cluster + cluster / 2;
-    if (index + 1 >= limit) fail(api::ERROR_CORRUPT, "磁盘的 FAT 表已损坏");
+    if (index + 1 >= limit) fail(api::ERROR_CORRUPT, tr("磁盘的 FAT 表已损坏"));
     const std::uint32_t word = readLe16(image_.data() + base + index);
     return (cluster & 1U) != 0 ? word >> 4 : word & 0x0FFFU;
   }
   const std::size_t index = static_cast<std::size_t>(cluster) * 2;
-  if (index + 1 >= limit) fail(api::ERROR_CORRUPT, "磁盘的 FAT 表已损坏");
+  if (index + 1 >= limit) fail(api::ERROR_CORRUPT, tr("磁盘的 FAT 表已损坏"));
   return readLe16(image_.data() + base + index);
 }
 
@@ -194,21 +199,21 @@ void FatFileSystem::fatSet(std::uint32_t cluster, std::uint32_t value) {
     const std::size_t base = (static_cast<std::size_t>(geometry_.fatStart) + static_cast<std::size_t>(copy) * geometry_.fatSectors) * geometry_.bytesPerSector;
     if (geometry_.fat12) {
       const std::size_t index = cluster + cluster / 2;
-      if (index + 1 >= limit) fail(api::ERROR_CORRUPT, "磁盘的 FAT 表已损坏");
+      if (index + 1 >= limit) fail(api::ERROR_CORRUPT, tr("磁盘的 FAT 表已损坏"));
       std::uint8_t* word = image_.data() + base + index;
       const std::uint32_t old = readLe16(word);
       const std::uint32_t updated = (cluster & 1U) != 0 ? (old & 0x000FU) | ((value & 0x0FFFU) << 4) : (old & 0xF000U) | (value & 0x0FFFU);
       writeLe16(word, updated);
     } else {
       const std::size_t index = static_cast<std::size_t>(cluster) * 2;
-      if (index + 1 >= limit) fail(api::ERROR_CORRUPT, "磁盘的 FAT 表已损坏");
+      if (index + 1 >= limit) fail(api::ERROR_CORRUPT, tr("磁盘的 FAT 表已损坏"));
       writeLe16(image_.data() + base + index, value);
     }
   }
 }
 
 std::size_t FatFileSystem::clusterOffset(std::uint32_t cluster) const {
-  if (cluster < 2 || cluster >= geometry_.clusterCount + 2) fail(api::ERROR_CORRUPT, "磁盘的簇号超出范围，文件系统已损坏");
+  if (cluster < 2 || cluster >= geometry_.clusterCount + 2) fail(api::ERROR_CORRUPT, tr("磁盘的簇号超出范围，文件系统已损坏"));
   return (static_cast<std::size_t>(geometry_.dataStart) + static_cast<std::size_t>(cluster - 2) * geometry_.sectorsPerCluster) * geometry_.bytesPerSector;
 }
 
@@ -216,7 +221,7 @@ std::vector<std::uint32_t> FatFileSystem::chain(std::uint32_t first) const {
   std::vector<std::uint32_t> result;
   std::uint32_t cluster = first;
   while (true) {
-    if (cluster < 2 || cluster >= geometry_.clusterCount + 2 || result.size() > geometry_.clusterCount) fail(api::ERROR_CORRUPT, "磁盘的簇链已损坏");
+    if (cluster < 2 || cluster >= geometry_.clusterCount + 2 || result.size() > geometry_.clusterCount) fail(api::ERROR_CORRUPT, tr("磁盘的簇链已损坏"));
     result.push_back(cluster);
     const std::uint32_t next = fatGet(cluster);
     if (isEndOfChain(next)) break;
@@ -231,7 +236,7 @@ std::vector<std::uint32_t> FatFileSystem::allocateChain(std::size_t count) {
   for (std::uint32_t cluster = 2; cluster < geometry_.clusterCount + 2 && clusters.size() < count; ++cluster) {
     if (fatGet(cluster) == 0) clusters.push_back(cluster);
   }
-  if (clusters.size() < count) fail(api::ERROR_NO_SPACE, "磁盘空间不足");
+  if (clusters.size() < count) fail(api::ERROR_NO_SPACE, tr("磁盘空间不足"));
   for (std::size_t i = 0; i < clusters.size(); ++i) fatSet(clusters[i], i + 1 < clusters.size() ? clusters[i + 1] : endOfChain());
   return clusters;
 }
@@ -350,19 +355,19 @@ FatFileSystem::DirRef FatFileSystem::resolveDirectory(const api::EntryPath& path
   for (const std::string& name : path) {
     const std::vector<Item> items = readDirectory(current);
     const Item* item = findItem(items, name);
-    if (item == nullptr || !item->directory()) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到文件夹 " + name);
-    if (item->cluster < 2) fail(api::ERROR_CORRUPT, "文件夹 " + name + " 的簇号无效，文件系统已损坏");
+    if (item == nullptr || !item->directory()) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到文件夹 {name}", {{"name", name}}));
+    if (item->cluster < 2) fail(api::ERROR_CORRUPT, trf("文件夹 {name} 的簇号无效，文件系统已损坏", {{"name", name}}));
     current = DirRef{false, item->cluster};
   }
   return current;
 }
 
 FatFileSystem::Item FatFileSystem::resolveItem(const api::EntryPath& path, DirRef& parent) const {
-  if (path.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "没有指定条目");
+  if (path.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, tr("没有指定条目"));
   parent = resolveDirectory(api::EntryPath(path.begin(), path.end() - 1));
   const std::vector<Item> items = readDirectory(parent);
   const Item* item = findItem(items, path.back());
-  if (item == nullptr) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + path.back());
+  if (item == nullptr) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", path.back()}}));
   return *item;
 }
 
@@ -390,7 +395,7 @@ std::vector<std::size_t> FatFileSystem::findFreeSlots(const DirRef& directory, s
     if (start == all.size() && runLength > 0) start = runStart;
     if (all.size() - start >= count) return std::vector<std::size_t>(all.begin() + static_cast<std::ptrdiff_t>(start), all.begin() + static_cast<std::ptrdiff_t>(start + count));
     // 放不下：子目录接一个新簇，根目录是固定大小的
-    if (directory.root) fail(api::ERROR_NO_SPACE, "根目录已满");
+    if (directory.root) fail(api::ERROR_NO_SPACE, tr("根目录已满"));
     const std::vector<std::uint32_t> existing = chain(directory.cluster);
     const std::uint32_t added = allocateChain(1).front();
     fatSet(existing.back(), added);
@@ -419,7 +424,7 @@ void FatFileSystem::deleteSlots(const Item& item) {
 }
 
 void FatFileSystem::removeItem(const Item& item, int depth) {
-  if (depth > MAX_DEPTH) fail(api::ERROR_CORRUPT, "文件夹层数过多，文件系统可能已损坏");
+  if (depth > MAX_DEPTH) fail(api::ERROR_CORRUPT, tr("文件夹层数过多，文件系统可能已损坏"));
   if (item.directory() && item.cluster >= 2) {
     for (const Item& child : readDirectory(DirRef{false, item.cluster})) removeItem(child, depth + 1);
   }
@@ -431,7 +436,7 @@ void FatFileSystem::ensureNameFree(const std::vector<Item>& items, const std::ar
   const std::string text = shortNameText(shortName);
   for (const Item& item : items) {
     if (ignore != nullptr && item.offset == ignore->offset) continue;
-    if (equalsIgnoreCase(item.shortDisplay, text) || equalsIgnoreCase(item.display, text)) fail(api::ERROR_EXISTS, "已有同名条目 " + text);
+    if (equalsIgnoreCase(item.shortDisplay, text) || equalsIgnoreCase(item.display, text)) fail(api::ERROR_EXISTS, trf("已有同名条目 {text}", {{"text", text}}));
   }
 }
 
@@ -472,7 +477,7 @@ std::array<std::uint8_t, 11> FatFileSystem::importShortName(const std::string& w
     const auto candidate = build(main.substr(0, std::min(main.size(), 8 - tail.size())) + tail);
     if (!taken(candidate)) return candidate;
   }
-  fail(api::ERROR_EXISTS, "已有同名条目 " + windowsName);
+  fail(api::ERROR_EXISTS, trf("已有同名条目 {windowsName}", {{"windowsName", windowsName}}));
 }
 
 // ---------------------------------------------------------------- 接口
@@ -484,10 +489,10 @@ std::vector<api::DiskEntry> FatFileSystem::list(const api::EntryPath& directory)
     entry.name = item.display;
     entry.directory = item.directory();
     if (entry.directory) {
-      entry.type = "文件夹";
+      entry.type = tr("文件夹");
     } else {
       const std::size_t dot = item.shortDisplay.rfind('.');
-      entry.type = dot == std::string::npos ? "文件" : upperAscii(item.shortDisplay.substr(dot + 1));
+      entry.type = dot == std::string::npos ? tr("文件") : upperAscii(item.shortDisplay.substr(dot + 1));
       entry.size = item.size;
     }
     entry.modified = modifiedText(item.writeDate, item.writeTime);
@@ -517,7 +522,7 @@ void FatFileSystem::move(const api::EntryPath& entry, const api::EntryPath& targ
   if (item.directory() && targetDirectory.size() >= entry.size()) {
     bool inside = true;
     for (std::size_t i = 0; i < entry.size(); ++i) inside = inside && equalsIgnoreCase(entry[i], targetDirectory[i]);
-    if (inside) fail(api::ERROR_MOVE_INTO_SELF, "不能把文件夹移动到它自己里面");
+    if (inside) fail(api::ERROR_MOVE_INTO_SELF, tr("不能把文件夹移动到它自己里面"));
   }
   const DirRef target = resolveDirectory(targetDirectory);
   if (parent.root == target.root && (parent.root || parent.cluster == target.cluster)) return;
@@ -550,7 +555,7 @@ void FatFileSystem::makeDirectory(const api::EntryPath& directory, const std::st
 api::ExportedFile FatFileSystem::readFile(const api::EntryPath& entry) {
   DirRef parent;
   const Item item = resolveItem(entry, parent);
-  if (item.directory()) fail(api::ERROR_UNSUPPORTED, "文件夹不能当作文件读取");
+  if (item.directory()) fail(api::ERROR_UNSUPPORTED, tr("文件夹不能当作文件读取"));
   api::ExportedFile file;
   file.name = item.display;
   file.data.reserve(item.size);
@@ -562,7 +567,7 @@ api::ExportedFile FatFileSystem::readFile(const api::EntryPath& entry) {
     const auto begin = image_.begin() + static_cast<std::ptrdiff_t>(clusterOffset(cluster));
     file.data.insert(file.data.end(), begin, begin + static_cast<std::ptrdiff_t>(take));
   }
-  if (file.data.size() != item.size) fail(api::ERROR_CORRUPT, "文件 " + item.display + " 的簇链比它的长度短，文件系统已损坏");
+  if (file.data.size() != item.size) fail(api::ERROR_CORRUPT, trf("文件 {display} 的簇链比它的长度短，文件系统已损坏", {{"display", item.display}}));
   return file;
 }
 

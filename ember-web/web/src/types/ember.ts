@@ -192,6 +192,8 @@ export interface EmberWasmInstance {
   hasPrinter(): boolean;
   /** 自启动以来输出的页数 */
   printerPagesOutput(): number;
+  /** 最新位图的更新序号，含同一张纸的再次输出。 */
+  printerPageRevision(): number;
   /**
    * 获取最新一页打印输出（位图）。
    * 宽高和尺寸分别写在 lastPageW / lastPageH / lastPageSize 属性里。

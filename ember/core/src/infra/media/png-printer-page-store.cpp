@@ -17,8 +17,12 @@
 
 #include "contracts/media/media-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::media {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::media;
 namespace fs = std::filesystem;
@@ -61,13 +65,13 @@ void writeFile(const fs::path& folder, const std::string& name, const std::vecto
     if (!stream) {
       stream.close();
       fs::remove(temporary, error);
-      saveFailed("无法写入打印页：" + name);
+      saveFailed(trf("无法写入打印页：{name}", {{"name", name}}));
     }
   }
   fs::rename(temporary, target, error);
   if (error) {
     fs::remove(temporary, error);
-    saveFailed("无法保存打印页：" + name);
+    saveFailed(trf("无法保存打印页：{name}", {{"name", name}}));
   }
 }
 
@@ -75,7 +79,7 @@ fs::path createFolder(const std::string& directory) {
   const fs::path folder = toPath(directory);
   std::error_code error;
   fs::create_directories(folder, error);
-  if (error) saveFailed("无法创建保存目录：" + directory);
+  if (error) saveFailed(trf("无法创建保存目录：{directory}", {{"directory", directory}}));
   return folder;
 }
 
@@ -92,7 +96,7 @@ std::vector<std::uint8_t> PngPrinterPageStore::encode(const contracts::hardware:
   }
   mz_ulong compressedSize = mz_compressBound(static_cast<mz_ulong>(raw.size()));
   std::vector<std::uint8_t> compressed(compressedSize);
-  if (mz_compress2(compressed.data(), &compressedSize, raw.data(), static_cast<mz_ulong>(raw.size()), 6) != MZ_OK) saveFailed("无法压缩打印页");
+  if (mz_compress2(compressed.data(), &compressedSize, raw.data(), static_cast<mz_ulong>(raw.size()), 6) != MZ_OK) saveFailed(tr("无法压缩打印页"));
   compressed.resize(compressedSize);
 
   std::vector<std::uint8_t> header;

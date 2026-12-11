@@ -93,6 +93,72 @@ Apple2eBoard::Apple2eBoard(std::vector<std::uint8_t> rom, const std::array<std::
   }
 }
 
+void Apple2eBoard::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("AP2E"));
+  out.boolean(enhanced_);
+  out.block(ram_);
+  out.block(auxRam_);
+  out.block(languageCard_);
+  out.block(auxLanguageCard_);
+  out.boolean(switches_.text);
+  out.boolean(switches_.mixed);
+  out.boolean(switches_.page2);
+  out.boolean(switches_.hires);
+  for (const bool annunciator : switches_.annunciators) out.boolean(annunciator);
+  out.boolean(switches_.lcReadRam);
+  out.boolean(switches_.lcWriteRam);
+  out.boolean(switches_.lcBank2);
+  out.u32(switches_.lcPreWrite);
+  out.boolean(switches_.store80);
+  out.boolean(switches_.ramRead);
+  out.boolean(switches_.ramWrite);
+  out.boolean(switches_.intCxRom);
+  out.boolean(switches_.altZp);
+  out.boolean(switches_.slotC3Rom);
+  out.boolean(switches_.column80);
+  out.boolean(switches_.altCharset);
+  out.boolean(switches_.doubleHires);
+  out.boolean(switches_.intC8Rom);
+  out.boolean(tapeOutput_);
+  out.boolean(button0_);
+  out.boolean(button1_);
+  out.bytes(paddleValues_);
+  out.i64(paddleTrigger_);
+}
+
+void Apple2eBoard::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("AP2E"));
+  if (in.boolean() != enhanced_) throw hw::StateReader::corrupt("主板型号（是否增强型）与存档不同");
+  in.fillBlock(ram_);
+  in.fillBlock(auxRam_);
+  in.fillBlock(languageCard_);
+  in.fillBlock(auxLanguageCard_);
+  switches_.text = in.boolean();
+  switches_.mixed = in.boolean();
+  switches_.page2 = in.boolean();
+  switches_.hires = in.boolean();
+  for (bool& annunciator : switches_.annunciators) annunciator = in.boolean();
+  switches_.lcReadRam = in.boolean();
+  switches_.lcWriteRam = in.boolean();
+  switches_.lcBank2 = in.boolean();
+  switches_.lcPreWrite = in.u32();
+  switches_.store80 = in.boolean();
+  switches_.ramRead = in.boolean();
+  switches_.ramWrite = in.boolean();
+  switches_.intCxRom = in.boolean();
+  switches_.altZp = in.boolean();
+  switches_.slotC3Rom = in.boolean();
+  switches_.column80 = in.boolean();
+  switches_.altCharset = in.boolean();
+  switches_.doubleHires = in.boolean();
+  switches_.intC8Rom = in.boolean();
+  tapeOutput_ = in.boolean();
+  button0_ = in.boolean();
+  button1_ = in.boolean();
+  in.bytes(paddleValues_);
+  paddleTrigger_ = in.i64();
+}
+
 void Apple2eBoard::reset(bool power) {
   if (power) {
     // 真机的 DRAM 上电不归零：填入固定种子的伪随机值，开机画面是每次相同的杂字符。

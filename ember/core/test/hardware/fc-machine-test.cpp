@@ -1,21 +1,26 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：fc-machine-test.cpp
- * 说明：fc 主机型号的装配测试：CPU 总线与 PPU 总线的译码、卡槽转交、名称表镜像、精灵 DMA、手柄、NMI、运行一帧、电源与复位。
+ * 说明：fc 主机型号的装配测试：CPU 总线与 PPU 总线的译码、卡槽转交、名称表镜像、精灵 DMA、手柄、NMI、运行一帧、电源与复位，
+ *       以及硬复位后磁带机的实时输入随新时钟继续走。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
- * 日期：2026-11-14
+ * 日期：2026-12-07
  * 备注：用手写的小程序经 iNES 解析与 nrom 插件装配成卡带运行，再从内部 RAM、PPU 总线与 PPU 内部状态读取结果。
  * ------------------------------------------------------------------------
  */
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
 
 #include "contracts/hardware/button-input.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/tape-deck.hpp"
 #include "fc-test-support.hpp"
+#include "logic/hardware/tape-deck/tape-deck.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace {
@@ -186,6 +191,7 @@ TEST(FcMachine, TheFrameRateIsTheNtscRate) {
   main.jmpSelf();
   FcRig rig(makeNromFile(main));
   EXPECT_NEAR(rig.machine.framesPerSecond(), 60.0988, 0.0005);
+  EXPECT_FALSE(rig.machine.fixedRegion().has_value()) << "经典 FC 的制式可以选";
 }
 
 TEST(FcMachine, RunAdvancesTheClockByAtLeastTheRequestedTicks) {
@@ -235,6 +241,34 @@ TEST(FcMachine, AnEmptySlotReadsTheOpenBusAndTheMachineStillRuns) {
   EXPECT_EQ(machine.cpuRegisters().pc, 0x0000);
   machine.runFrame();
   EXPECT_EQ(machine.ppu().frameCount(), 1U);
+}
+
+/** 一直有数据、恒为静音的实时输入。 */
+class SilentLiveSource final : public hw::TapeSource {
+ public:
+  std::size_t read(std::int16_t* interleaved, std::size_t frames) override {
+    std::fill_n(interleaved, frames * 2, std::int16_t{0});
+    return frames;
+  }
+  void rewind() override {}
+  [[nodiscard]] double durationSeconds() const override { return 0.0; }
+  [[nodiscard]] bool stereo() const override { return false; }
+};
+
+TEST(FcMachine, TheLiveTapeInputKeepsRunningAfterAHardReset) {
+  auto deck = std::make_shared<ember::logic::hardware::TapeDeck>();
+  deck->setLiveInput([] { return std::make_unique<SilentLiveSource>(); }, "线路输入");
+  ember::bootstrap::FcMachine machine(deck);
+  machine.powerOn();
+  for (int frame = 0; frame < 10; ++frame) machine.runFrame();
+  EXPECT_GT(deck->positionSeconds(), 0.1);
+
+  // 硬复位：主机的时钟归零，磁带机的时间基准也要跟着归零，实时输入才会随新时钟继续走。
+  machine.powerOn();
+  EXPECT_TRUE(deck->liveInputActive());
+  for (int frame = 0; frame < 3; ++frame) machine.runFrame();
+  EXPECT_EQ(deck->mode(), hw::TapeMode::Playing);
+  EXPECT_GT(deck->positionSeconds(), 0.04) << "三帧约 0.05 秒";
 }
 
 }  // namespace

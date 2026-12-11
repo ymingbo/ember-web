@@ -16,7 +16,7 @@ namespace ember::logic::hardware::mapper_chips {
 namespace {
 
 /** 图案页的大小：4K。 */
-constexpr std::size_t ROM_PAGE_SIZE = 0x1000;
+constexpr std::size_t BAND_PAGE_SIZE = 0x1000;
 /** 关闭分带时图案表 1 用的页号。 */
 constexpr unsigned PLAIN_PAGE = 1;
 
@@ -51,7 +51,7 @@ bool NametableBand::takeBankChange() {
 std::size_t NametableBand::bankSize(contracts::hardware::BankSpace space, std::uint16_t address) const {
   static_cast<void>(space);
   static_cast<void>(address);
-  return ROM_PAGE_SIZE;
+  return BAND_PAGE_SIZE;
 }
 
 unsigned NametableBand::bank(contracts::hardware::BankSpace space, std::uint16_t address) const {

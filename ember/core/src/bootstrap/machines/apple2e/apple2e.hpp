@@ -114,6 +114,7 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return video_.frame(); }
   [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / static_cast<double>(MASTER_TICKS_PER_LINE * logic::hardware::VideoApple2::SCANLINES_PER_FRAME); }
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return contracts::hardware::Region::Ntsc; }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -130,6 +131,10 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : index == 1 ? floppyB_.get() : nullptr; }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override { keyboard_.releaseAll(); }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] Apple2eBoard& board() { return board_; }
@@ -171,6 +176,7 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
   /** 低分辨率图形的 16 种颜色（没有 64 色调色板）。 */
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override;
 
   logic::hardware::MasterScheduler scheduler_;

@@ -1,15 +1,15 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：bbg.hpp
- * 说明：主机型号 bbg（步步高学习机：软驱一号与 98 两个容量变体，
- *       Dendy 制式）的装配：2A03 的 CPU 与 APU、2C02 的 PPU、精灵 DMA、
+ * 说明：主机型号 bbg（步步高学习机：软驱一号与 98 两个容量变体）的装配：2A03 的 CPU 与 APU、2C02 的 PPU、精灵 DMA、
  *       手柄口 1、键盘、鼠标、软驱控制器、并口、语音芯片、MMC3 电路与主板。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-16
  * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），
  *       PPU 5 分频（每个 CPU 周期 3 个点），每行 341 点、每帧 312 行、
- *       vblank 从第 291 行起（50 Hz）；APU 用 NTSC 的周期表；
+ *       vblank 从第 291 行起、没有奇数帧跳点（50 Hz，Dendy 时序）；
+ *       APU 用 NTSC 周期表；
  *       CPU 总线与 PPU 总线的译码见 bbg.cpp 与 bbg-board.hpp；
  *       整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
  *       软驱控制器的中断不接 CPU，固件靠查询 $FF98 的位 6 得知；
@@ -66,7 +66,7 @@
 
 namespace ember::bootstrap {
 
-/** 步步高学习机（Dendy 制式）。 */
+/** 步步高学习机。 */
 class BbgMachine final : public contracts::hardware::Machine, private contracts::hardware::MachineDebugger {
  public:
   /** 主时钟频率（赫兹）。 */
@@ -105,6 +105,7 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return ppu_.frame(); }
   [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * SCANLINES_PER_FRAME); }
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return contracts::hardware::Region::Dendy; }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -124,6 +125,10 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override { keyboard_.releaseAll(); }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
@@ -175,6 +180,7 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   void startEventLog(std::uint32_t maxEvents) override { debug_.startEventLog(maxEvents); }
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override {
     const auto table = ppu_.colorTable();
     return {table.begin(), table.end()};

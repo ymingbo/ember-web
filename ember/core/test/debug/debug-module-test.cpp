@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-module-test.cpp
- * 说明：调试服务模块的端到端测试（真实的核心、真实的套接字）：默认关闭、令牌自动生成并保存、首选项里开启与关闭、端口与令牌更换、启动参数强制开启、端点文件、经调试连接调用核心请求与接收事件、debug.* 请求经界面通道的行为、接口描述文档。
+ * 说明：调试服务模块的端到端测试（真实的核心、真实的套接字）：默认关闭、首选项里开启与关闭、端口更换、启动参数强制开启、端点文件、经调试连接调用核心请求与接收事件、debug.* 请求经界面通道的行为、接口描述文档。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -90,7 +90,7 @@ class DebugModuleTest : public testing::Test {
   std::filesystem::path userData_;
 };
 
-TEST_F(DebugModuleTest, IsOffByDefaultButAlreadyHasAToken) {
+TEST_F(DebugModuleTest, IsOffByDefault) {
   Core core;
   static_cast<void>(core.start(baseOptions().dump()));
   const auto status = call(core, "debug.status");
@@ -101,23 +101,12 @@ TEST_F(DebugModuleTest, IsOffByDefaultButAlreadyHasAToken) {
   EXPECT_TRUE(status.payload["connections"].empty());
   EXPECT_FALSE(std::filesystem::exists(userData_ / "run" / "debug-endpoint.json"));
 
-  const auto token = setting(core, "debug.token");
-  EXPECT_EQ(token["kind"], "text");
-  EXPECT_EQ(token["maxLength"], 128);
-  EXPECT_EQ(token["value"].get<std::string>().size(), 32u);
   EXPECT_EQ(setting(core, "debug.enabled")["value"], false);
   EXPECT_EQ(setting(core, "debug.port")["value"], 5688);
-  // 打印机的图片保存位置与调试输出目录是文件夹路径：页面据此显示“选择”按钮；令牌由核心生成：显示“更换”按钮；其他文字设置项没有 picker。
+  // 打印机的图片保存位置与调试输出目录是文件夹路径：页面据此显示“选择”按钮；其他文字设置项没有 picker。
   EXPECT_EQ(setting(core, "printer.outputDirectory")["picker"], "directory");
   EXPECT_EQ(setting(core, "debug.outputDirectory")["picker"], "directory");
-  EXPECT_EQ(token["picker"], "regenerate");
   core.stop();
-
-  // 令牌保存在首选项里，重启后不变。
-  Core again;
-  static_cast<void>(again.start(baseOptions().dump()));
-  EXPECT_EQ(setting(again, "debug.token")["value"], token["value"]);
-  again.stop();
 }
 
 TEST_F(DebugModuleTest, StartsAndStopsFromThePreferencesAndServesCoreRequests) {
@@ -138,11 +127,10 @@ TEST_F(DebugModuleTest, StartsAndStopsFromThePreferencesAndServesCoreRequests) {
   EXPECT_EQ(status["listening"], true);
   EXPECT_EQ(status["port"], port);
 
-  const auto token = setting(core, "debug.token")["value"].get<std::string>();
   auto client = DebugTestClient::connect(port);
   ASSERT_TRUE(client != nullptr);
   ASSERT_EQ(client->handshake().status, 101);
-  const auto hello = client->hello(token, "e2e");
+  const auto hello = client->hello("e2e");
   ASSERT_TRUE(hello.contains("result")) << hello.dump();
   EXPECT_EQ(hello["result"]["appVersion"], "9.8.7");
 
@@ -153,7 +141,7 @@ TEST_F(DebugModuleTest, StartsAndStopsFromThePreferencesAndServesCoreRequests) {
   // 参数校验与界面通道相同。
   EXPECT_EQ(client->call("output.setVolume", {{"volume", 101}}, 4)["error"]["code"], -32602);
   // 握手类请求不会在核心的请求通道里被处理。
-  EXPECT_EQ(call(core, "debug.hello", {{"client", "x"}, {"token", token}}).payload["code"], "debug.connectionOnly");
+  EXPECT_EQ(call(core, "debug.hello", {{"client", "x"}}).payload["code"], "debug.connectionOnly");
 
   // 订阅后，首选项的变化与状态变化都会推给调试连接。
   ASSERT_TRUE(client->call("debug.subscribe", {{"events", json::array({"preferences.*", "debug.*"})}}, 5).contains("result"));
@@ -173,7 +161,7 @@ TEST_F(DebugModuleTest, StartsAndStopsFromThePreferencesAndServesCoreRequests) {
     return std::ranges::any_of(events, [](const json& event) { return event["name"] == "debug.statusChanged" && event["data"]["connections"] == 1; });
   }));
 
-  // 端点文件里有地址与令牌。
+  // 端点文件里有地址，没有令牌。
   json endpointJson;
   {
     std::ifstream endpoint(userData_ / "run" / "debug-endpoint.json");
@@ -181,34 +169,13 @@ TEST_F(DebugModuleTest, StartsAndStopsFromThePreferencesAndServesCoreRequests) {
     endpointJson = json::parse(endpoint);
   }
   EXPECT_EQ(endpointJson["port"], port);
-  EXPECT_EQ(endpointJson["token"], token);
-
-  // 重新生成令牌（恢复默认）：旧令牌的连接被关闭，新令牌才能连；回复里的取值是重新生成之后的新令牌，不是空串。
-  const auto resetReply = call(core, "preferences.reset", {{"id", "debug.token"}});
-  ASSERT_TRUE(resetReply.ok);
-  const auto newToken = setting(core, "debug.token")["value"].get<std::string>();
-  EXPECT_EQ(resetReply.payload["value"], newToken);
-  EXPECT_EQ(newToken.size(), 32u);
-  EXPECT_NE(newToken, token);
-  bool closedWithTokenChange = false;
-  for (int i = 0; i < 20 && !closedWithTokenChange; ++i) {
-    const auto frame = client->receive(500);
-    if (!frame) break;
-    closedWithTokenChange = frame->opcode == ws::Opcode::Close && frame->closeCode() == ws::CLOSE_TOKEN_CHANGED;
-  }
-  EXPECT_TRUE(closedWithTokenChange);
-  auto stale = DebugTestClient::connect(port);
-  ASSERT_TRUE(stale != nullptr);
-  EXPECT_EQ(stale->hello(token)["error"]["data"]["code"], "debug.unauthorized");
-  auto fresh = DebugTestClient::connect(port);
-  ASSERT_TRUE(fresh != nullptr);
-  EXPECT_TRUE(fresh->hello(newToken).contains("result"));
+  EXPECT_FALSE(endpointJson.contains("token"));
 
   // 关闭：连接被关闭（1001），端口释放，端点文件删除，状态变为未监听。
   ASSERT_TRUE(call(core, "preferences.set", {{"id", "debug.enabled"}, {"value", false}}).ok);
   bool goingAway = false;
   for (int i = 0; i < 20 && !goingAway; ++i) {
-    const auto frame = fresh->receive(500);
+    const auto frame = client->receive(500);
     if (!frame) break;
     goingAway = frame->opcode == ws::Opcode::Close && frame->closeCode() == 1001;
   }
@@ -259,29 +226,21 @@ TEST_F(DebugModuleTest, TheStartupOptionForcesTheServiceOnWithoutTouchingThePref
   const auto port = freePort();
   auto options = baseOptions();
   options["debugPort"] = port;
-  options["debugToken"] = "from-the-command-line";
   Core core;
   static_cast<void>(core.start(options.dump()));
   EXPECT_EQ(call(core, "debug.status").payload["port"], port);
   EXPECT_EQ(setting(core, "debug.enabled")["value"], false);
   EXPECT_EQ(setting(core, "debug.port")["value"], 5688);
-  EXPECT_NE(setting(core, "debug.token")["value"], "from-the-command-line");
 
   auto client = DebugTestClient::connect(port);
   ASSERT_TRUE(client != nullptr);
-  EXPECT_TRUE(client->hello("from-the-command-line").contains("result"));
-  json endpointJson;
-  {
-    std::ifstream endpoint(userData_ / "run" / "debug-endpoint.json");
-    endpointJson = json::parse(endpoint);
-  }
-  EXPECT_EQ(endpointJson["token"], "from-the-command-line");
+  EXPECT_TRUE(client->hello().contains("result"));
   core.stop();
   EXPECT_FALSE(std::filesystem::exists(userData_ / "run" / "debug-endpoint.json"));
 }
 
 TEST_F(DebugModuleTest, RejectsBadStartupOptions) {
-  for (const json bad : {json{{"debugPort", 0}}, json{{"debugPort", 70000}}, json{{"debugPort", "5688"}}, json{{"debugToken", ""}}, json{{"debugToken", 5}}}) {
+  for (const json bad : {json{{"debugPort", 0}}, json{{"debugPort", 70000}}, json{{"debugPort", "5688"}}, json{{"debugToken", "abc"}}}) {
     auto options = baseOptions();
     options.update(bad);
     Core core;
@@ -293,12 +252,11 @@ TEST_F(DebugModuleTest, DiscoverReturnsTheOpenRpcDocumentCoveringEveryRequest) {
   const auto port = freePort();
   auto options = baseOptions();
   options["debugPort"] = port;
-  options["debugToken"] = "discover-token";
   Core core;
   const auto info = json::parse(core.start(options.dump()));
   auto client = DebugTestClient::connect(port);
   ASSERT_TRUE(client != nullptr);
-  ASSERT_TRUE(client->hello("discover-token").contains("result"));
+  ASSERT_TRUE(client->hello().contains("result"));
   const auto document = client->call("rpc.discover", json::object(), 2)["result"];
   EXPECT_EQ(document["openrpc"], "1.3.2");
   std::set<std::string> described;

@@ -14,8 +14,11 @@
 
 #include "contracts/cartridges/cartridge-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::cartridges {
+
+using ::ember::i18n::tr;
 
 namespace api = contracts::cartridges;
 
@@ -77,7 +80,7 @@ api::CartridgesParseHeaderResult CartridgeManager::parseHeader(const api::Cartri
 
 api::CartridgesInfoResult CartridgeManager::info() const {
   auto current = runtime_->cartridge();
-  if (!current) throw shared::CoreError(api::ERROR_EMPTY, "卡槽是空的，没有插入卡带");
+  if (!current) throw shared::CoreError(api::ERROR_EMPTY, tr("卡槽是空的，没有插入卡带"));
   return api::CartridgesInfoResult{std::move(*current)};
 }
 

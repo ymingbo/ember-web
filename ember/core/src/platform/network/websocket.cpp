@@ -89,6 +89,34 @@ bool keyValid(std::string_view key) {
   return std::ranges::all_of(key.substr(0, 22), [](unsigned char ch) { return std::isalnum(ch) || ch == '+' || ch == '/'; });
 }
 
+/** 状态码对应的原因短语；没有登记的按 400 处理。 */
+const char* statusText(int status) {
+  switch (status) {
+    case 200:
+      return "OK";
+    case 202:
+      return "Accepted";
+    case 403:
+      return "Forbidden";
+    case 404:
+      return "Not Found";
+    case 405:
+      return "Method Not Allowed";
+    case 408:
+      return "Request Timeout";
+    case 411:
+      return "Length Required";
+    case 413:
+      return "Content Too Large";
+    case 426:
+      return "Upgrade Required";
+    case 500:
+      return "Internal Server Error";
+    default:
+      return "Bad Request";
+  }
+}
+
 }  // namespace
 
 std::array<std::uint8_t, 20> sha1(std::string_view data) {
@@ -296,6 +324,24 @@ bool clientHandshakeAccepted(const HandshakeResponseParse& response, std::string
   return accept != response.headers.end() && accept->second == acceptKey(key);
 }
 
+HandshakeCheck checkLocalOrigin(const HttpRequest& request, std::uint16_t port) {
+  HandshakeCheck check;
+  check.status = 403;
+  const auto* host = header(request, "host");
+  if (host == nullptr || !hostAllowed(*host, port)) {
+    check.reason = "Host 不是本机地址";
+    return check;
+  }
+  const auto* origin = header(request, "origin");
+  if (origin != nullptr && !originAllowed(*origin)) {
+    check.reason = "Origin 不是本机页面";
+    return check;
+  }
+  check.ok = true;
+  check.status = 200;
+  return check;
+}
+
 HandshakeCheck checkHandshake(const HttpRequest& request, const HandshakePolicy& policy) {
   HandshakeCheck check;
   const auto reject = [&check](int status, std::string reason) {
@@ -307,10 +353,7 @@ HandshakeCheck checkHandshake(const HttpRequest& request, const HandshakePolicy&
   if (request.method != "GET") return reject(405, "只接受 GET");
   if (request.target != policy.target) return reject(404, "没有这个路径");
 
-  const auto* host = header(request, "host");
-  if (host == nullptr || !hostAllowed(*host, policy.port)) return reject(403, "Host 不是本机地址");
-  const auto* origin = header(request, "origin");
-  if (origin != nullptr && !originAllowed(*origin)) return reject(403, "Origin 不是本机页面");
+  if (const auto local = checkLocalOrigin(request, policy.port); !local.ok) return reject(local.status, local.reason);
 
   const auto* upgrade = header(request, "upgrade");
   const auto* connection = header(request, "connection");
@@ -336,27 +379,20 @@ std::string buildHandshakeResponse(const HandshakeCheck& check) {
 }
 
 std::string buildHttpError(int status, std::string_view reason) {
-  const char* text = "Bad Request";
-  switch (status) {
-    case 403:
-      text = "Forbidden";
-      break;
-    case 404:
-      text = "Not Found";
-      break;
-    case 405:
-      text = "Method Not Allowed";
-      break;
-    case 426:
-      text = "Upgrade Required";
-      break;
-    default:
-      break;
-  }
   const std::string body(reason);
-  std::string response = "HTTP/1.1 " + std::to_string(status) + " " + text + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n";
+  std::string response = "HTTP/1.1 " + std::to_string(status) + " " + statusText(status) + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n";
   if (status == 426) response += "Sec-WebSocket-Version: 13\r\n";
   response += "\r\n" + body;
+  return response;
+}
+
+std::string buildHttpResponse(int status, std::string_view contentType, std::string_view body, const std::vector<std::pair<std::string, std::string>>& headers) {
+  std::string response = "HTTP/1.1 " + std::to_string(status) + " " + statusText(status) + "\r\n";
+  if (!contentType.empty()) response += "Content-Type: " + std::string(contentType) + "\r\n";
+  response += "Content-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n";
+  for (const auto& [name, value] : headers) response += name + ": " + value + "\r\n";
+  response += "\r\n";
+  response += body;
   return response;
 }
 

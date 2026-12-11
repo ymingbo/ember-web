@@ -116,6 +116,7 @@ class Sb2000Machine final : public contracts::hardware::Machine, private contrac
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return fcMode_ ? fcPpu_.frame() : ppu_.frame(); }
   /** 6576 模式与 FC 兼容模式都是每帧 312 行、每行 341 点（PAL）。 */
   [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * 312.0); }
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return contracts::hardware::Region::Pal; }
   [[nodiscard]] unsigned audioSampleRate() const override { return fcMode_ ? logic::hardware::Apu2a03::SAMPLE_RATE : logic::hardware::PsgUm6576::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -134,6 +135,12 @@ class Sb2000Machine final : public contracts::hardware::Machine, private contrac
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override {
+    for (unsigned code = 0; code < 256; ++code) keyboardDevice_.setKey(static_cast<std::uint8_t>(code), false);
+  }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] logic::hardware::PpuUm6576& ppu() { return ppu_; }
@@ -193,6 +200,7 @@ class Sb2000Machine final : public contracts::hardware::Machine, private contrac
   void startEventLog(std::uint32_t maxEvents) override { debug_.startEventLog(maxEvents); }
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override {
     if (fcMode_) {
       const auto table = fcPpu_.colorTable();

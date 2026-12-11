@@ -758,4 +758,204 @@ TEST(Cpu6502Timing, CycleTicksProviderStretchesIndividualCycles) {
   EXPECT_EQ(rig.scheduler.now() - start, 24 + 14 + 12);
 }
 
+// ---------------------------------------------------------------- 65C02
+
+/** 按 65C02 把程序放在 $0200 并从那里开始。 */
+void startCmosProgram(CpuRig& rig, std::initializer_list<std::uint8_t> program) {
+  rig.cpu.setCmos(true);
+  startProgram(rig, program);
+}
+
+TEST(Cpu65C02Cycles, NewInstructionsAndChangedTimingsTakeTheDocumentedCycles) {
+  // 与 EveryAddressingModeTakesTheDocumentedCycles 同样的做法：$10 处放指针 $1234。
+  const std::vector<CycleCase> cases{
+      {"BRA", {0x80, 0x00}, 0, 0, 3},
+      {"PHX", {0xDA}, 0, 0, 3},
+      {"PHY", {0x5A}, 0, 0, 3},
+      {"PLX", {0xFA}, 0, 0, 4},
+      {"PLY", {0x7A}, 0, 0, 4},
+      {"STZ zp", {0x64, 0x10}, 0, 0, 3},
+      {"STZ zp,X", {0x74, 0x10}, 1, 0, 4},
+      {"STZ abs", {0x9C, 0x34, 0x12}, 0, 0, 4},
+      {"STZ abs,X", {0x9E, 0x34, 0x12}, 1, 0, 5},
+      {"TSB zp", {0x04, 0x10}, 0, 0, 5},
+      {"TSB abs", {0x0C, 0x34, 0x12}, 0, 0, 6},
+      {"TRB zp", {0x14, 0x10}, 0, 0, 5},
+      {"TRB abs", {0x1C, 0x34, 0x12}, 0, 0, 6},
+      {"INC A", {0x1A}, 0, 0, 2},
+      {"DEC A", {0x3A}, 0, 0, 2},
+      {"BIT #imm", {0x89, 0x01}, 0, 0, 2},
+      {"BIT zp,X", {0x34, 0x10}, 1, 0, 4},
+      {"BIT abs,X", {0x3C, 0x34, 0x12}, 1, 0, 4},
+      {"LDA (zp)", {0xB2, 0x10}, 0, 0, 5},
+      {"STA (zp)", {0x92, 0x10}, 0, 0, 5},
+      {"JMP (abs)", {0x6C, 0x34, 0x12}, 0, 0, 6},
+      {"JMP (abs,X)", {0x7C, 0x34, 0x12}, 1, 0, 6},
+      {"ASL abs,X 不跨页", {0x1E, 0x34, 0x12}, 1, 0, 6},
+      {"ASL abs,X 跨页", {0x1E, 0x34, 0x12}, 0xFF, 0, 7},
+      {"INC abs,X", {0xFE, 0x34, 0x12}, 1, 0, 7},
+      {"非官方操作码 $03 是一周期空操作", {0x03}, 0, 0, 1},
+      {"非官方操作码 $A7 是一周期空操作", {0xA7}, 0, 0, 1},
+      {"非官方操作码 $02 是两周期两字节空操作", {0x02, 0x00}, 0, 0, 2},
+      {"非官方操作码 $5C 是八周期三字节空操作", {0x5C, 0x34, 0x12}, 0, 0, 8},
+      {"非官方操作码 $DC 是四周期三字节空操作", {0xDC, 0x34, 0x12}, 0, 0, 4},
+  };
+
+  for (const CycleCase& item : cases) {
+    CpuRig rig;
+    rig.cpu.setCmos(true);
+    rig.memory.load(0x0200, {0xA2, item.x, 0xA0, item.y});  // LDX #x; LDY #y
+    for (std::size_t i = 0; i < item.instruction.size(); ++i) rig.memory.poke(static_cast<std::uint16_t>(0x0204 + i), item.instruction[i]);
+    rig.memory.load(0x0010, {0x34, 0x12});
+    rig.startAt(0x0200);
+    rig.step();
+    rig.step();
+
+    EXPECT_EQ(rig.step(), item.cycles) << item.name;
+  }
+}
+
+TEST(Cpu65C02Instructions, StzWritesZero) {
+  CpuRig rig;
+  rig.memory.poke(0x0010, 0x55);
+  startCmosProgram(rig, {0x64, 0x10});  // STZ $10
+  rig.step();
+  EXPECT_EQ(rig.memory.peek(0x0010), 0x00);
+}
+
+TEST(Cpu65C02Instructions, TsbSetsAndTrbClearsTheBitsOfAAndTestAndWithMemoryIntoZ) {
+  CpuRig rig;
+  rig.memory.poke(0x0010, 0xF0);
+  startCmosProgram(rig, {0xA9, 0x0F, 0x04, 0x10, 0x14, 0x10});  // LDA #$0F; TSB $10; TRB $10
+  rig.step();
+  rig.step();
+  EXPECT_EQ(rig.memory.peek(0x0010), 0xFF);
+  EXPECT_EQ(rig.cpu.registers().status & STATUS_Z, STATUS_Z) << "A 与存储单元没有相同的位，Z 为 1";
+  rig.step();
+  EXPECT_EQ(rig.memory.peek(0x0010), 0xF0);
+  EXPECT_EQ(rig.cpu.registers().status & STATUS_Z, 0) << "TRB 前存储单元与 A 有相同的位，Z 为 0";
+}
+
+TEST(Cpu65C02Instructions, BitImmediateOnlyChangesTheZeroFlag) {
+  CpuRig rig;
+  startCmosProgram(rig, {0xA9, 0x01, 0x89, 0xC0, 0x89, 0xC1});  // LDA #1; BIT #$C0; BIT #$C1
+  rig.step();
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().status, STATUS_U | STATUS_I | STATUS_Z) << "N 与 V 不取立即数的位 7、6";
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().status, STATUS_U | STATUS_I);
+}
+
+TEST(Cpu65C02Instructions, IncAndDecWorkOnTheAccumulator) {
+  CpuRig rig;
+  startCmosProgram(rig, {0xA9, 0xFF, 0x1A, 0x3A});  // LDA #$FF; INC A; DEC A
+  rig.step();
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().a, 0x00);
+  EXPECT_EQ(rig.cpu.registers().status & STATUS_Z, STATUS_Z);
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().a, 0xFF);
+  EXPECT_EQ(rig.cpu.registers().status & STATUS_N, STATUS_N);
+}
+
+TEST(Cpu65C02Instructions, PushAndPullXAndY) {
+  CpuRig rig;
+  startCmosProgram(rig, {0xA2, 0x7A, 0xA0, 0x31, 0xDA, 0x5A, 0xFA, 0x7A});  // LDX #$7A; LDY #$31; PHX; PHY; PLX; PLY
+  for (int i = 0; i < 6; ++i) rig.step();
+  const auto regs = rig.cpu.registers();
+  EXPECT_EQ(regs.x, 0x31) << "后压入的 Y 先弹到 X";
+  EXPECT_EQ(regs.y, 0x7A);
+  EXPECT_EQ(regs.sp, 0xFD);
+}
+
+TEST(Cpu65C02Instructions, ZeroPageIndirectLoadsThroughThePointer) {
+  CpuRig rig;
+  rig.memory.load(0x0010, {0x00, 0x03});
+  rig.memory.poke(0x0300, 0x42);
+  startCmosProgram(rig, {0xB2, 0x10});  // LDA ($10)
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().a, 0x42);
+}
+
+TEST(Cpu65C02Instructions, BraAlwaysBranches) {
+  CpuRig rig;
+  startCmosProgram(rig, {0x80, 0x02, 0xEA, 0xEA, 0xA9, 0x77});  // BRA +2; NOP; NOP; LDA #$77
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().pc, 0x0204);
+}
+
+TEST(Cpu65C02Jumps, IndirectJumpCarriesAcrossThePointerPage) {
+  CpuRig rig;
+  startCmosProgram(rig, {0x6C, 0xFF, 0x03});  // JMP ($03FF)
+  rig.memory.poke(0x03FF, 0x34);
+  rig.memory.poke(0x0300, 0x12);  // NMOS 取到的高字节，65C02 不取这里
+  rig.memory.poke(0x0400, 0x56);
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().pc, 0x5634);
+}
+
+TEST(Cpu65C02Jumps, IndexedIndirectJumpAddsXToThePointer) {
+  CpuRig rig;
+  startCmosProgram(rig, {0xA2, 0x02, 0x7C, 0x00, 0x03});  // LDX #2; JMP ($0300,X)
+  rig.memory.poke(0x0302, 0x78);
+  rig.memory.poke(0x0303, 0x56);
+  rig.step();
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().pc, 0x5678);
+}
+
+TEST(Cpu65C02Bus, ReadModifyWriteReadsTheOldValueAgainInsteadOfWritingItBack) {
+  CpuRig rig;
+  rig.memory.poke(0x0010, 0x7F);
+  startCmosProgram(rig, {0xE6, 0x10});  // INC $10
+  rig.step();
+  const std::vector<Seen> expected{{false, 0x0200, 0xE6}, {false, 0x0201, 0x10}, {false, 0x0010, 0x7F}, {false, 0x0010, 0x7F}, {true, 0x0010, 0x80}};
+  EXPECT_EQ(seenOf(rig), expected);
+}
+
+TEST(Cpu65C02Decimal, AdcAndSbcGiveValidZeroAndNegativeFlagsFromTheDecimalResult) {
+  CpuRig rig;
+  rig.cpu.setDecimalMode(true);
+  startCmosProgram(rig, {0xF8, 0xA9, 0x99, 0x18, 0x69, 0x01, 0xA9, 0x00, 0x38, 0xE9, 0x01});  // SED; LDA #$99; CLC; ADC #1; LDA #0; SEC; SBC #1
+  for (int i = 0; i < 4; ++i) rig.step();
+  EXPECT_EQ(rig.cpu.registers().a, 0x00);
+  EXPECT_EQ(rig.cpu.registers().status, STATUS_U | STATUS_I | STATUS_D | STATUS_Z | STATUS_C) << "NMOS 的 Z 取二进制和 $9A，不为 0";
+  for (int i = 0; i < 3; ++i) rig.step();
+  EXPECT_EQ(rig.cpu.registers().a, 0x99);
+  EXPECT_EQ(rig.cpu.registers().status, STATUS_U | STATUS_I | STATUS_D | STATUS_N);
+}
+
+TEST(Cpu65C02Decimal, AdcTakesOneMoreCycleInDecimalMode) {
+  CpuRig rig;
+  rig.cpu.setDecimalMode(true);
+  startCmosProgram(rig, {0x69, 0x01, 0xF8, 0x69, 0x01});  // ADC #1; SED; ADC #1
+  EXPECT_EQ(rig.step(), 2U);
+  rig.step();
+  EXPECT_EQ(rig.step(), 3U);
+}
+
+TEST(Cpu65C02Interrupts, BrkAndResetClearTheDecimalFlag) {
+  CpuRig rig;
+  rig.setVectors(0x0300, 0x0400);
+  startCmosProgram(rig, {0xF8, 0x00, 0x00});  // SED; BRK
+  rig.step();
+  rig.step();
+  EXPECT_EQ(rig.memory.peek(0x01FB) & STATUS_D, STATUS_D) << "压栈的状态仍带 D";
+  EXPECT_EQ(rig.cpu.registers().status & STATUS_D, 0) << "进入中断后 D 清零";
+  rig.cpu.setRegisters({0x0200, 0, 0, 0, 0xFD, STATUS_D, 0});
+  rig.cpu.reset(false);
+  EXPECT_EQ(rig.cpu.registers().status & STATUS_D, 0);
+}
+
+TEST(Cpu65C02Illegal, UnofficialOpcodesAreNoOperations) {
+  CpuRig rig;
+  startCmosProgram(rig, {0x02, 0x00, 0xA7, 0xA9, 0x33});  // $02（NMOS 里是 KIL）; $A7（NMOS 里是 LAX zp）; LDA #$33
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().pc, 0x0202);
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().pc, 0x0203);
+  rig.step();
+  EXPECT_EQ(rig.cpu.registers().a, 0x33);
+}
+
 }  // namespace

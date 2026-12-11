@@ -103,12 +103,24 @@ TEST(MouseCursorTracker, TheCursorComesBackWhenItsSpriteIsShownAgain) {
   EXPECT_FALSE(tracker.cursorLost());
 }
 
-TEST(MouseCursorTracker, NoSpriteFollowingTwoMotionsInARowMeansThereIsNoCursor) {
+TEST(MouseCursorTracker, NoSpriteFollowingThreeMotionsInARowMeansThereIsNoCursor) {
   MouseCursorTracker tracker;
   moveWithoutFollower(tracker);
-  EXPECT_FALSE(tracker.cursorLost()) << "一次对不上还不能确定";
+  moveWithoutFollower(tracker);
+  EXPECT_FALSE(tracker.cursorLost()) << "两次对不上还不能确定";
   moveWithoutFollower(tracker);
   EXPECT_TRUE(tracker.cursorLost());
+}
+
+TEST(MouseCursorTracker, ACursorThatCrawlsAtAFewPercentOfASlowMotionIsStillTheCursor) {
+  MouseCursorTracker tracker;
+  Oam before = emptyOam();
+  Oam after = emptyOam();
+  place(before, 0, 150, 130);
+  place(after, 0, 146, 126);
+  // 慢移时机器只走位移的约 8%：鼠标 -48，精灵只走 4
+  for (int round = 0; round < 3; ++round) moveCursor(tracker, before, after, -48, -48);
+  EXPECT_FALSE(tracker.cursorLost());
 }
 
 TEST(MouseCursorTracker, ASpriteMovingTheOtherWayIsNotTheCursor) {
@@ -117,8 +129,7 @@ TEST(MouseCursorTracker, ASpriteMovingTheOtherWayIsNotTheCursor) {
   Oam after = emptyOam();
   place(before, 0, 100, 80);
   place(after, 0, 70, 100);
-  moveCursor(tracker, before, after, 30, -20);
-  moveCursor(tracker, before, after, 30, -20);
+  for (int round = 0; round < 3; ++round) moveCursor(tracker, before, after, 30, -20);
   EXPECT_TRUE(tracker.cursorLost());
 }
 
@@ -130,8 +141,7 @@ TEST(MouseCursorTracker, ManySpritesMovingTogetherIsAScrollNotACursor) {
     place(before, sprite, 10 + static_cast<int>(sprite) * 5, 50);
     place(after, sprite, 40 + static_cast<int>(sprite) * 5, 50);
   }
-  moveCursor(tracker, before, after, 30, 0);
-  moveCursor(tracker, before, after, 30, 0);
+  for (int round = 0; round < 3; ++round) moveCursor(tracker, before, after, 30, 0);
   EXPECT_TRUE(tracker.cursorLost());
 }
 
@@ -139,8 +149,7 @@ TEST(MouseCursorTracker, SmallMotionsAreNotJudged) {
   MouseCursorTracker tracker;
   Oam still = emptyOam();
   place(still, 0, 100, 80);
-  moveCursor(tracker, still, still, 3, 0);
-  moveCursor(tracker, still, still, 3, 0);
+  for (int round = 0; round < 4; ++round) moveCursor(tracker, still, still, 20, 0);
   EXPECT_FALSE(tracker.cursorLost());
 }
 
@@ -148,9 +157,27 @@ TEST(MouseCursorTracker, ReleasingTheMouseForgetsTheFailedMotions) {
   MouseCursorTracker tracker;
   moveWithoutFollower(tracker);
   moveWithoutFollower(tracker);
+  moveWithoutFollower(tracker);
   ASSERT_TRUE(tracker.cursorLost());
   tracker.onLeave();
   EXPECT_FALSE(tracker.cursorLost()) << "程序可能已经换成有光标的，重新判断";
+}
+
+TEST(MouseCursorTracker, ReleasingTheMouseForgetsTheRecognisedCursorToo) {
+  MouseCursorTracker tracker;
+  Oam before = emptyOam();
+  Oam after = emptyOam();
+  place(before, 0, 100, 80);
+  place(after, 0, 130, 80);
+  moveCursor(tracker, before, after, 30, 0);
+  // 程序换了画面，光标换成别的精灵，原来认出的那个看不到了
+  Oam other = emptyOam();
+  place(other, 56, 128, 128);
+  tracker.onFrame(other);
+  ASSERT_TRUE(tracker.cursorLost());
+  tracker.onLeave();
+  tracker.onFrame(other);
+  EXPECT_FALSE(tracker.cursorLost()) << "释放之后重新捕获不能一开始就被当成没有光标";
 }
 
 TEST(MouseCursorTracker, ResetForgetsEverything) {

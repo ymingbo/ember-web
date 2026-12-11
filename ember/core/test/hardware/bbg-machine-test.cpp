@@ -68,8 +68,13 @@ std::vector<std::uint8_t> syntheticBios(const BbgVariant& variant) {
 
 /** 读真实的 BIOS：文件不存在或大小不对时返回空。 */
 std::vector<std::uint8_t> realBios(const char* name, const BbgVariant& variant) {
-  const std::filesystem::path path = std::filesystem::path(EMBER_TEST_DATA_DIR) / ".." / ".." / ".." / "roms" / name;
-  std::ifstream stream(path, std::ios::binary);
+  const std::filesystem::path emberRoot = std::filesystem::path(EMBER_TEST_DATA_DIR) / ".." / ".." / "..";
+  std::ifstream stream(emberRoot / "roms" / name, std::ios::binary);
+  // Web 工作树使用相同的裸 BIOS，避免真实开机回归在此布局里静默跳过。
+  if (!stream) {
+    stream.clear();
+    stream.open(emberRoot / ".." / "ember-web" / "web" / "public" / "roms" / name, std::ios::binary);
+  }
   if (!stream) return {};
   std::vector<std::uint8_t> file((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
   if (file.size() != variant.romSize) return {};
@@ -147,14 +152,14 @@ TEST(BbgMachine, RejectsABiosOfTheWrongSize) {
   }
 }
 
-TEST(BbgMachine, TheTwoVariantsDifferInRomDramAndCharacterPages) {
+TEST(BbgMachine, TheTwoVariantsDifferInRomAndCharacterPagesAndShareTheDramSize) {
   const BbgVariant& one = BbgVariant::floppyOne();
   const BbgVariant& ninetyEight = BbgVariant::model98();
   EXPECT_EQ(one.romSize, 128U * 1024);
   EXPECT_EQ(one.dramSize, 512U * 1024);
   EXPECT_EQ(one.characterPageMask, 0x1FU);
   EXPECT_EQ(ninetyEight.romSize, 2048U * 1024);
-  EXPECT_EQ(ninetyEight.dramSize, 2048U * 1024);
+  EXPECT_EQ(ninetyEight.dramSize, 512U * 1024) << "真机 98 的 DRAM 是 512K，BIOS 的内存检测显示 1024K";
   EXPECT_EQ(ninetyEight.characterPageMask, 0xFFU);
   BbgMachine machine(ninetyEight, syntheticBios(ninetyEight));
   std::size_t romSize = 0;
@@ -207,7 +212,7 @@ TEST(BbgMachine, SystemWorkAreaIsTheTopSixteenKilobytesOfDramAtFourThousand) {
   poke(machine, 0x4300, 0x99);
   EXPECT_EQ(peek(machine, 0x4300), 0) << "$4020-$43FF 没有器件";
   BbgMachine machine98(BbgVariant::model98(), syntheticBios(BbgVariant::model98()));
-  EXPECT_EQ(machine98.board().systemBase(), 2048U * 1024 - 32 * 1024);
+  EXPECT_EQ(machine98.board().systemBase(), 512U * 1024 - 32 * 1024);
 }
 
 TEST(BbgMachine, UpperHalfBecomesDramWhenMapRamOrForceRamIsSetButRegistersStayWritable) {
@@ -291,23 +296,29 @@ TEST(BbgMachine, VideoControlSelectsTheNametableConnection) {
   EXPECT_EQ(peekVideo(machine, 0x3000), 0x06) << "$3000 起镜像 $2000 起";
 }
 
-TEST(BbgMachine, VblankStartsAtLine291LikeADendyConsole) {
-  BbgMachine machine(BbgVariant::floppyOne(), syntheticBios(BbgVariant::floppyOne()));
-  machine.powerOn();
-  stepToLine(machine, 250);
-  ASSERT_EQ(machine.ppu().scanline(), 250);
-  EXPECT_FALSE(machine.ppu().vblankFlag()) << "第 241 行之后还没有进入垂直消隐";
-  stepToLine(machine, 292);
-  ASSERT_EQ(machine.ppu().scanline(), 292);
-  EXPECT_TRUE(machine.ppu().vblankFlag());
-  stepToLine(machine, 311);
-  stepToLine(machine, 5);
-  EXPECT_FALSE(machine.ppu().vblankFlag());
+TEST(BbgMachine, BothVariantsKeepDendyVblankAtLine291) {
+  for (const BbgVariant variant : {BbgVariant::floppyOne(), BbgVariant::model98()}) {
+    SCOPED_TRACE(variant.id);
+    BbgMachine machine(variant, syntheticBios(variant));
+    machine.powerOn();
+    stepToLine(machine, 243);
+    ASSERT_EQ(machine.ppu().scanline(), 243);
+    EXPECT_FALSE(machine.ppu().vblankFlag()) << "不能提前到 PAL-D 的第 241 行消隐";
+    stepToLine(machine, 290);
+    EXPECT_FALSE(machine.ppu().vblankFlag());
+    stepToLine(machine, 292);
+    ASSERT_EQ(machine.ppu().scanline(), 292);
+    EXPECT_TRUE(machine.ppu().vblankFlag());
+    stepToLine(machine, 311);
+    stepToLine(machine, 5);
+    EXPECT_FALSE(machine.ppu().vblankFlag());
+  }
 }
 
 TEST(BbgMachine, TheFrameRateIsFiftyHertz) {
   BbgMachine machine(BbgVariant::floppyOne(), syntheticBios(BbgVariant::floppyOne()));
   EXPECT_NEAR(machine.framesPerSecond(), 50.007, 0.001);
+  EXPECT_EQ(machine.fixedRegion(), hw::Region::Dendy);
 }
 
 TEST(BbgMachine, TheScanlineCounterRaisesAnIrqWhenItWrapsAroundOnAVisibleLine) {
@@ -478,11 +489,20 @@ void bootRealBios(const char* file, const BbgVariant& variant, const char* label
   std::set<std::uint32_t> colors(picture.pixels.begin(), picture.pixels.end());
   EXPECT_GT(colors.size(), 1U) << "BIOS 开机后画面不应该是纯色";
   if (const std::string dump = dumpPath(); !dump.empty()) dumpFrame(picture, dump + "." + label + ".ppm");
+  // 真实 BIOS 下也验证存档继续执行；恢复时 PPU 必须保留修复后的时序。
+  const auto saved = machine.saveState();
+  machine.runFrame();
+  const auto continued = machine.saveState();
+  machine.loadState(saved);
+  EXPECT_EQ(machine.saveState(), saved);
+  machine.runFrame();
+  EXPECT_EQ(machine.saveState(), continued);
 }
 
 TEST(BbgMachine, RealBios10BootsToAPicture) { bootRealBios("bbg1_bios.rom", BbgVariant::floppyOne(), "bios10", 300, nullptr); }
 
-TEST(BbgMachine, RealBios20BootsToAPicture) { bootRealBios("bbg98_bios.rom", BbgVariant::model98(), "bios20", 300, nullptr); }
+// 98 的内存检测与启动会经过暂时黑屏；一直跑到主界面，不能只检查首屏。
+TEST(BbgMachine, RealBios20BootsToAPicture) { bootRealBios("bbg98_bios.rom", BbgVariant::model98(), "bios20", 1600, nullptr); }
 
 TEST(BbgMachine, RealBios10BootsTheDosDisk) { bootRealBios("bbg1_bios.rom", BbgVariant::floppyOne(), "bios10-dos", 2500, u8"dos启动盘.IMG"); }
 

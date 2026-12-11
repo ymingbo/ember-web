@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-host.hpp
- * 说明：调试服务的宿主：按配置（是否开启、端口、令牌）启动、重启或停止调试服务器，实现状态查询，状态变化时发布 debug.statusChanged 事件，并把核心的事件转给服务器推送。
+ * 说明：调试服务的宿主：按配置（是否开启、端口）启动、重启或停止调试服务器，实现状态查询，状态变化时发布 debug.statusChanged 事件，并把核心的事件转给服务器推送。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
@@ -31,7 +31,6 @@ namespace ember::infra::debug {
 struct DebugConfig {
   bool enabled{false};
   std::uint16_t port{0};
-  std::string token;
 };
 
 /** 宿主的固定参数。 */
@@ -47,7 +46,7 @@ class DebugHost final : public contracts::debug::DebugService, public std::enabl
   DebugHost(DebugHostOptions options, Dispatcher dispatch, std::shared_ptr<const nlohmann::json> discovery, std::shared_ptr<platform::EventSink> events, std::shared_ptr<platform::ErrorLog> errors);
   ~DebugHost() override;
 
-  /** 按配置调整：关闭则停止；开启则启动，端口变了就重启，令牌变了就更换令牌。开启失败（如端口被占用）时记录原因，状态里 listening 为 false。 */
+  /** 按配置调整：关闭则停止；开启则启动，端口变了就重启。开启失败（如端口被占用）时记录原因，状态里 listening 为 false。 */
   void apply(const DebugConfig& config);
 
   /** 停止服务（核心停止时调用）。 */

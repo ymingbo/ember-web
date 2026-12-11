@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/video/background-fetch.hpp"
 
 namespace ember::logic::hardware::mapper_chips {
@@ -63,6 +64,27 @@ class BitmapText final : public contracts::hardware::MapperCircuit {
 
   /** 内部状态：bitmap（位图模式是否打开）。 */
   [[nodiscard]] std::vector<contracts::hardware::CircuitStateField> state() const override;
+
+  /** 存档：位图模式是否打开与背景取指的识别进度。 */
+  void saveState(contracts::hardware::StateWriter& out) const override {
+    out.section(contracts::hardware::stateTag("BMTX"));
+    const shared::video::BackgroundFetch::Progress progress = fetch_.progress();
+    out.boolean(bitmapMode_);
+    out.u16(progress.tileAddress);
+    out.u8(progress.pendingPatterns);
+    out.boolean(progress.background);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) override {
+    in.section(contracts::hardware::stateTag("BMTX"));
+    const bool bitmapMode = in.boolean();
+    shared::video::BackgroundFetch::Progress progress{};
+    progress.tileAddress = in.u16();
+    progress.pendingPatterns = in.u8();
+    progress.background = in.boolean();
+    if (!fetch_.restore(progress)) throw contracts::hardware::StateReader::corrupt("背景取指的识别进度超出范围");
+    bitmapMode_ = bitmapMode;
+  }
 
  private:
   /** 位图模式是否打开。 */

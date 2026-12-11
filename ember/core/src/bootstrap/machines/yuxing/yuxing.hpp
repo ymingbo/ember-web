@@ -1,7 +1,7 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：yuxing.hpp
- * 说明：主机型号 yuxing（裕兴学习机，Dendy 制式）的装配：
+ * 说明：主机型号 yuxing（裕兴学习机）的装配：
  *       2A03 的 CPU 与 APU、2C02 的 PPU、精灵 DMA、手柄口 1 与 2、裕兴键盘、
  *       串口鼠标、软驱控制器、语音芯片、磁带机、打印机、MMC3 电路与主板。
  * 作者：sungbin
@@ -9,7 +9,8 @@
  * 日期：2026-11-21
  * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），
  *       PPU 5 分频（每个 CPU 周期 3 个点），每行 341 点、每帧 312 行、
- *       vblank 从第 291 行起（50 Hz）；APU 用 NTSC 的周期表；
+ *       vblank 从第 291 行起、没有奇数帧跳点（50 Hz，Dendy 时序）；
+ *       APU 用 NTSC 周期表；
  *       CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、
  *       $2000-$3FFF PPU、$4000-$4013 与 $4015 APU、$4014 精灵 DMA、
  *       $4016-$4017 手柄 1 与 2、鼠标、磁带与打印机（写 $4017 转给 APU 的帧计数器，
@@ -69,7 +70,7 @@
 
 namespace ember::bootstrap {
 
-/** 裕兴学习机（Dendy 制式）。 */
+/** 裕兴学习机。 */
 class YuxingMachine final : public contracts::hardware::Machine, private contracts::hardware::MachineDebugger {
  public:
   /** 主时钟频率（赫兹）。 */
@@ -107,6 +108,7 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return ppu_.frame(); }
   [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * SCANLINES_PER_FRAME); }
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return contracts::hardware::Region::Dendy; }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -126,6 +128,10 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override { keyboard_.releaseAll(); }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
@@ -192,6 +198,7 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
   void startEventLog(std::uint32_t maxEvents) override { debug_.startEventLog(maxEvents); }
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override {
     const auto table = ppu_.colorTable();
     return {table.begin(), table.end()};

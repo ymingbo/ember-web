@@ -50,6 +50,25 @@ class NametableBand final : public contracts::hardware::MapperCircuit {
   /** 内部状态：banded（分带是否打开）、band（当前带号）。 */
   [[nodiscard]] std::vector<contracts::hardware::CircuitStateField> state() const override;
 
+  /** 存档：分带是否打开、当前带号与带号变化的待取标志。 */
+  void saveState(contracts::hardware::StateWriter& out) const override {
+    out.section(contracts::hardware::stateTag("NTBD"));
+    out.boolean(banded_);
+    out.u8(band_);
+    out.boolean(changed_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) override {
+    in.section(contracts::hardware::stateTag("NTBD"));
+    const bool banded = in.boolean();
+    const std::uint8_t band = in.u8();
+    const bool changed = in.boolean();
+    if (band > 3) throw contracts::hardware::StateReader::corrupt("分带电路的带号超出范围");
+    banded_ = banded;
+    band_ = band;
+    changed_ = changed;
+  }
+
  private:
   /** 分带是否打开。 */
   bool banded_{false};

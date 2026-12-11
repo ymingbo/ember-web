@@ -64,13 +64,13 @@ class PyramidBoard final {
   /** 程序 ROM 的容量（字节）。 */
   static constexpr std::size_t ROM_SIZE = 512 * 1024;
   /** 一个 8K 页的大小。 */
-  static constexpr std::size_t ROM_PAGE_SIZE = 8 * 1024;
+  static constexpr std::size_t WINDOW_PAGE_SIZE = 8 * 1024;
   /** ROM 的 8K 页数。 */
-  static constexpr std::size_t PAGE_COUNT = ROM_SIZE / ROM_PAGE_SIZE;
+  static constexpr std::size_t PAGE_COUNT = ROM_SIZE / WINDOW_PAGE_SIZE;
   /** 程序窗口的页数（$8000-$FFFF）。 */
   static constexpr std::size_t WINDOW_COUNT = 4;
   /** 启动映像的容量（字节）。 */
-  static constexpr std::size_t BOOT_IMAGE_SIZE = ROM_PAGE_SIZE * WINDOW_COUNT;
+  static constexpr std::size_t BOOT_IMAGE_SIZE = WINDOW_PAGE_SIZE * WINDOW_COUNT;
   /** 工作 RAM 的容量（字节），在 $6000-$7FFF。 */
   static constexpr std::size_t WORK_RAM_SIZE = 8 * 1024;
   /** 字符 RAM 的容量（字节）。 */
@@ -131,6 +131,10 @@ class PyramidBoard final {
   [[nodiscard]] CpuLocation locate(std::uint16_t address) const;
   /** PPU 地址（$0000-$3EFF）当前对应的位置：图案区给字符 RAM 的偏移，名称表给显存偏移。 */
   [[nodiscard]] std::size_t locateVideo(std::uint16_t address, bool& isPattern) const;
+
+  /** 存档：工作 RAM、字符 RAM、名称表显存、寄存器、程序窗口与汉字模式电路；ROM 与启动映像不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** 位 3 与位 4 同时为 1 时名称表水平镜像。 */

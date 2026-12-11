@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "infra/output/png-decoder.hpp"
 #include "infra/output/png-screenshot-service.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -36,6 +37,30 @@ std::string DebugTextFileWriter::writeLines(const std::string& fileName, const s
 
 std::string DebugTextFileWriter::writeBytes(const std::string& fileName, std::span<const std::uint8_t> bytes) {
   return writeFile(fileName, [bytes](std::ostream& stream) { stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())); });
+}
+
+std::vector<std::uint8_t> DebugTextFileWriter::encodePng(std::uint32_t width, std::uint32_t height, const std::vector<std::uint8_t>& rgba) { return encodeRgbaToPng(rgba, width, height); }
+
+api::DecodedImage DebugTextFileWriter::decodePng(std::span<const std::uint8_t> png) { return decodePngToRgba(png); }
+
+std::vector<std::uint8_t> DebugTextFileWriter::readBytes(const std::string& fileName, std::size_t maxBytes) {
+  validateName(fileName);
+  try {
+    const fs::path target = outputDirectory_() / fs::path(std::u8string(fileName.begin(), fileName.end()));
+    std::error_code error;
+    if (!fs::is_regular_file(target, error)) throw shared::CoreError(api::ERROR_FILE_NOT_FOUND, "调试输出目录里没有文件 " + fileName);
+    const auto size = fs::file_size(target);
+    if (size > maxBytes) throw shared::CoreError(api::ERROR_FILE_FAILED, "文件 " + fileName + " 有 " + std::to_string(size) + " 字节，超过上限 " + std::to_string(maxBytes) + " 字节");
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    std::ifstream stream(target, std::ios::binary);
+    stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!stream) throw std::runtime_error("无法读取文件");
+    return bytes;
+  } catch (const shared::CoreError&) {
+    throw;
+  } catch (const std::exception& error) {
+    throw shared::CoreError(api::ERROR_FILE_FAILED, std::string("无法读取文件：") + error.what());
+  }
 }
 
 std::string DebugTextFileWriter::writeFile(const std::string& fileName, const std::function<void(std::ostream&)>& fill) {

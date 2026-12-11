@@ -51,6 +51,7 @@
 
 #include "contracts/hardware/floppy-drive.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/disk2/disk2-codec.hpp"
 
 namespace ember::logic::hardware {
@@ -103,6 +104,16 @@ class Disk2 final : public contracts::hardware::EventListener {
 
   // EventListener
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
+
+  /**
+   * 存档：马达与相位、读写状态、每个驱动器的读头与盘片转到的位置。盘片的内容不存（它在软驱里），
+   * 编好的磁道也不存（读档后从镜像重编）。
+   * @throws shared::CoreError hardware.stateUnsupported：正在写盘（写到一半的磁道还没有写回镜像）。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+
+  /** 读档：调度器的时钟已经恢复、残留事件已清空之后调用。 */
+  void loadState(contracts::hardware::StateReader& in);
 
  private:
   /** 访问一个寄存器：先让盘片转到此刻，再改状态，最后按状态给出读到的值。 */

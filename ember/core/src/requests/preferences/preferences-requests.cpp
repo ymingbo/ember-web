@@ -18,8 +18,11 @@
 #include "contracts/preferences/generated/preferences.hpp"
 #include "contracts/preferences/preferences-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::requests::preferences {
+
+using ::ember::i18n::tr;
 
 namespace contract = ::ember::contracts::preferences;
 
@@ -34,7 +37,7 @@ contract::SettingValue fromJson(const nlohmann::json& json) {
   if (json.is_boolean()) return contract::SettingValue{json.get<bool>()};
   if (json.is_number_integer()) return contract::SettingValue{json.get<std::int64_t>()};
   if (json.is_string()) return contract::SettingValue{json.get<std::string>()};
-  throw shared::CoreError(contract::ERROR_INVALID_VALUE, "取值必须是字符串、布尔值或整数");
+  throw shared::CoreError(contract::ERROR_INVALID_VALUE, tr("取值必须是字符串、布尔值或整数"));
 }
 
 const char* kindName(contract::SettingKind kind) {
@@ -56,15 +59,15 @@ contract::PreferenceSetting toSetting(const contract::SettingEntry& entry) {
   contract::PreferenceSetting setting;
   setting.id = definition.id;
   setting.group = definition.group;
-  setting.label = definition.label;
-  setting.description = definition.description;
+  setting.label = tr(definition.label.c_str());
+  setting.description = tr(definition.description.c_str());
   setting.kind = kindName(definition.kind);
   setting.hidden = definition.hidden;
   setting.defaultValue = toJson(definition.defaultValue);
   setting.value = toJson(entry.value);
   if (definition.kind == contract::SettingKind::Choice) {
     std::vector<contract::PreferenceOption> options;
-    for (const auto& option : definition.options) options.push_back({option.value, option.label});
+    for (const auto& option : definition.options) options.push_back({option.value, tr(option.label.c_str())});
     setting.options = std::move(options);
   } else if (definition.kind == contract::SettingKind::Integer) {
     setting.minimum = definition.minimum;
@@ -82,7 +85,7 @@ void addPreferencesRequests(platform::RequestRouter& router, std::shared_ptr<con
   router.add("preferences", contract::PREFERENCES_LIST_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     static_cast<void>(contract::parsePreferencesListParams(params, "params"));
     contract::PreferencesListResult result;
-    for (const auto& group : service->groups()) result.groups.push_back({group.id, group.label});
+    for (const auto& group : service->groups()) result.groups.push_back({group.id, tr(group.label.c_str())});
     for (const auto& entry : service->entries()) result.settings.push_back(toSetting(entry));
     return nlohmann::json(result);
   });

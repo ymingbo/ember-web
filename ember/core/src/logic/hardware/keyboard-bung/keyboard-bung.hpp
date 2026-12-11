@@ -39,7 +39,9 @@
 #include <optional>
 #include <string_view>
 
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -107,6 +109,53 @@ class KeyboardBung final : public contracts::hardware::EventListener {
   [[nodiscard]] bool dataLine() const { return data_; }
 
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
+
+  /**
+   * 存档：线与状态机、两个队列、每个键的状态与等待中的事件；
+   * 中断请求的回调不触发，中断线的电平由中断线自己存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBBU"));
+    out.u8(control_);
+    out.boolean(clock_);
+    out.boolean(data_);
+    out.u8(state_);
+    out.u8(latch_);
+    out.u16(frame_);
+    out.boolean(raise_);
+    out.i64(lastToggle_);
+    out.u32(static_cast<std::uint32_t>(sendQueue_.size()));
+    for (const std::uint8_t value : sendQueue_) out.u8(value);
+    out.u32(static_cast<std::uint32_t>(receiveQueue_.size()));
+    for (const std::uint8_t value : receiveQueue_) out.u8(value);
+    contracts::hardware::saveEvent(out, scheduler_, halfEvent_);
+    for (const bool value : down_) out.boolean(value);
+    for (const bool value : current_) out.boolean(value);
+    for (const bool value : previous_) out.boolean(value);
+    for (const std::uint32_t value : holdTime_) out.u32(value);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBBU"));
+    control_ = in.u8();
+    clock_ = in.boolean();
+    data_ = in.boolean();
+    state_ = in.u8();
+    if (state_ > STATE_SEND_STOP) throw contracts::hardware::StateReader::corrupt("键盘接口的状态超出范围");
+    latch_ = in.u8();
+    frame_ = in.u16();
+    raise_ = in.boolean();
+    lastToggle_ = in.i64();
+    sendQueue_.clear();
+    for (std::uint32_t count = in.count(QUEUE_CAPACITY); count > 0; --count) sendQueue_.push_back(in.u8());
+    receiveQueue_.clear();
+    for (std::uint32_t count = in.count(QUEUE_CAPACITY); count > 0; --count) receiveQueue_.push_back(in.u8());
+    halfEvent_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+    for (bool& value : down_) value = in.boolean();
+    for (bool& value : current_) value = in.boolean();
+    for (bool& value : previous_) value = in.boolean();
+    for (std::uint32_t& value : holdTime_) value = in.u32();
+  }
 
  private:
   /* 状态机的状态：收与发各自按帧的 11 位顺序排列。 */

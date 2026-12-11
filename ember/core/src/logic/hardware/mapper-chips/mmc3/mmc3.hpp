@@ -25,6 +25,7 @@
 
 #include "contracts/hardware/irq-line.hpp"
 #include "contracts/hardware/mapper-circuit.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware::mapper_chips {
 
@@ -87,6 +88,37 @@ class Mmc3 final : public contracts::hardware::MapperCircuit {
   [[nodiscard]] std::uint8_t irqLatch() const { return latch_; }
   [[nodiscard]] std::uint8_t irqCounter() const { return counter_; }
   [[nodiscard]] bool irqEnabled() const { return enabled_; }
+
+  /**
+   * 存档：寄存器、IRQ 计数器、A12 的跟踪；芯片的版本由装配决定，不存，IRQ 线的电平由 IRQ 线自己存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const override {
+    out.section(contracts::hardware::stateTag("MMC3"));
+    out.u8(selector_);
+    out.bytes(registers_);
+    out.boolean(horizontalMirroring_);
+    out.u8(ramProtect_);
+    out.u8(latch_);
+    out.u8(counter_);
+    out.boolean(reload_);
+    out.boolean(enabled_);
+    out.boolean(a12High_);
+    out.u32(lowAccesses_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) override {
+    in.section(contracts::hardware::stateTag("MMC3"));
+    selector_ = in.u8();
+    in.bytes(registers_);
+    horizontalMirroring_ = in.boolean();
+    ramProtect_ = in.u8();
+    latch_ = in.u8();
+    counter_ = in.u8();
+    reload_ = in.boolean();
+    enabled_ = in.boolean();
+    a12High_ = in.boolean();
+    lowAccesses_ = in.u32();
+  }
 
  private:
   /** 一次 A12 上升沿。 */

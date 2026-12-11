@@ -22,10 +22,13 @@
 namespace ember::contracts::hardware {
 
 /**
- * 制式：Ntsc 是经典 FC 的 NTSC，Dendy 是每帧 312 行（可以加到 313 行）、
- * CPU 约 1.7734 MHz 的 50 Hz 制式。
+ * 制式：Ntsc 与 Pal 是任天堂红白机的两种真机标准：Ntsc 主时钟 21.477272 MHz、CPU 12 分频、
+ * 每帧 262 行；Pal 主时钟 26.601712 MHz、CPU 16 分频、每帧 312 行、vblank 从第 241 行起，
+ * 两者的 APU 周期表不同。Dendy 是国产 50 Hz 机型（含学习机）的时序：主时钟 26.601712 MHz、
+ * CPU 15 分频（约 1.7734 MHz），每帧 312 行（可以加到 313 行）、vblank 从第 291 行起，
+ * 没有奇数帧跳点，APU 用 NTSC 周期表。
  */
-enum class Region : std::uint8_t { Ntsc, Dendy };
+enum class Region : std::uint8_t { Ntsc, Pal, Dendy };
 
 /** 设备的选项值。 */
 using OptionValue = std::variant<bool, std::int64_t, std::string>;

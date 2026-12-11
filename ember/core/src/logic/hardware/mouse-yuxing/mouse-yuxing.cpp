@@ -23,6 +23,9 @@ constexpr std::uint8_t WRITE_HOLD = 0x04;
 constexpr std::uint8_t PACKET_BASE = 0x40;
 constexpr std::uint8_t PACKET_LEFT = 0x20;
 constexpr std::uint8_t PACKET_RIGHT = 0x10;
+/** 位移的范围（8 位有符号数）。 */
+constexpr int DELTA_MAX = 127;
+constexpr int DELTA_MIN = -128;
 /** 一个字节里的数据位数。 */
 constexpr unsigned DATA_BITS = 7;
 
@@ -66,6 +69,7 @@ void MouseYuxing::move(int dx, int dy, std::uint8_t buttons) {
 /* 【Web 移植补丁】绝对坐标入口：页面（未捕获的普通鼠标、触摸）只能给坐标，
    这里换算成位移流；已捕获 Pointer Lock 时仍走 move() 的真位移。 */
 void MouseYuxing::setPointer(int absX, int absY, std::uint8_t buttons) {
+  packetMotion_ = true;
   /* 只记录绝对值与按键，位移在 syncFrame() 里按"目标 - 当前"算。
      这样单帧位移再大也不会丢：没追完的下一帧接着追。 */
   targetX_ = std::clamp(absX, 0, 255);
@@ -85,34 +89,21 @@ void MouseYuxing::setPointer(int absX, int absY, std::uint8_t buttons) {
 }
 
 void MouseYuxing::syncFrame() {
-  /* 每帧只做两件事：推进位移累加器、刷新按键。
-     **不碰 pointerOld** —— 那是"上次装包时的位置"，由 loadPacket() 独占更新。
-
-     两条路，区别是位移从哪来：
-
-     A) pointerActive_ 为真（未捕获，走绝对坐标）
-        位移 = 目标 - 当前，每帧最多走 MAX_STEP，没追完的下一帧接着追。
-        目标被 clamp 在 0..255，所以指针到画面边就停 —— 这是对的，
-        因为此时电脑光标也在画面内，两边都到边。
-
-     B) pointerActive_ 为假（已捕获 Pointer Lock，走纯位移）
-        界面只给 dx/dy，没有任何绝对坐标。位移直接累加进 pointerX_，
-        **不 clamp** —— 电脑光标在锁定下无限可动（不会撞边），
-        而 pointerX_ 若被限制在 255，一旦累到边沿就再也走不动，
-        表现就是"指针滑到某处就推不动了"。 */
-  if (pointerActive_) {
-    int dx = targetX_ - pointerX_;
-    int dy = targetY_ - pointerY_;
-    if (dx > MAX_STEP) dx = MAX_STEP; else if (dx < -MAX_STEP) dx = -MAX_STEP;
-    if (dy > MAX_STEP) dy = MAX_STEP; else if (dy < -MAX_STEP) dy = -MAX_STEP;
-    pointerX_ += dx;
-    pointerY_ += dy;
+  if (packetMotion_) {
+    // Web 1.3.3 的位移累计器：没有读包就不能扣除位移。
+    if (pointerActive_) {
+      pointerX_ += std::clamp(targetX_ - pointerX_, -MAX_STEP, MAX_STEP);
+      pointerY_ += std::clamp(targetY_ - pointerY_, -MAX_STEP, MAX_STEP);
+    } else {
+      pointerX_ += pendingX_;
+      pointerY_ += pendingY_;
+      pendingX_ = 0;
+      pendingY_ = 0;
+    }
   } else {
-    /* 捕获模式：把界面送来的位移原样累进累加器，与上游 mouse_.move 同一语义。
-       只在**这条分支**清零 pending：绝对坐标模式下没人消费它，
-       若无条件清掉，将来有人调 move() 位移就被吞了。 */
-    pointerX_ += pendingX_;
-    pointerY_ += pendingY_;
+    // 桌面默认保持上游语义：每帧锁存，相同帧重复取包返回同一位移。
+    frameX_ = std::clamp(pendingX_, DELTA_MIN, DELTA_MAX);
+    frameY_ = std::clamp(pendingY_, DELTA_MIN, DELTA_MAX);
     pendingX_ = 0;
     pendingY_ = 0;
   }
@@ -120,26 +111,12 @@ void MouseYuxing::syncFrame() {
 }
 
 void MouseYuxing::loadPacket() {
-  /* 【Web 移植补丁】装包时结算位移，然后立刻把当前位置记成 old。
-     old 只在这里更新、不在 syncFrame() 更新：ROM 可能隔一帧甚至几帧才读一轮包，
-     如果 old 每帧都被刷新，两次装包之间积累的位移只剩最后一帧那一点 ——
-     指针永远差一段，表现就是"有追的动作但追不到位置"。
-
-     纯位移模式（pointerActive_ 为假）下，位移取 syncFrame 已累好的 pointerX_ 与
-    pointerOld_ 之差，pointerOld_ 同样按包推进 —— 与绝对值模式共用同一套
-    「当前 - 上次装包」结算，两条路的位移都来自 pointerX_，
-    不能只在绝对值模式里算，否则捕获态下 frameX_/frameY_ 永远是 0，
-    ROM 收到的位移一直是零，表现就是「捕获后点击有效但指针不动」。 */
-  {
-    int dx = pointerX_ - pointerOldX_;
-    int dy = pointerY_ - pointerOldY_;
-    /* 7 位编码装不下大位移：每包最多报 MAX_STEP，剩下的留着下一包继续。 */
-    if (dx > MAX_STEP) dx = MAX_STEP; else if (dx < -MAX_STEP) dx = -MAX_STEP;
-    if (dy > MAX_STEP) dy = MAX_STEP; else if (dy < -MAX_STEP) dy = -MAX_STEP;
-    frameX_ = dx;
-    frameY_ = dy;
-    pointerOldX_ += dx;
-    pointerOldY_ += dy;
+  if (packetMotion_) {
+    // 只结算本次实际发送的部分；限幅后的余量留给后续数据包。
+    frameX_ = std::clamp(pointerX_ - pointerOldX_, -MAX_STEP, MAX_STEP);
+    frameY_ = std::clamp(pointerY_ - pointerOldY_, -MAX_STEP, MAX_STEP);
+    pointerOldX_ += frameX_;
+    pointerOldY_ += frameY_;
   }
   std::uint8_t first = PACKET_BASE;
   if ((frameButtons_ & BUTTON_LEFT) != 0) first = static_cast<std::uint8_t>(first | PACKET_LEFT);

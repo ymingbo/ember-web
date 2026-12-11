@@ -134,6 +134,135 @@
         "cycles": { "type": "integer", "minimum": 0, "description": "事件发生时的 CPU 周期数" }
       },
       "required": ["frame", "scanline", "dot", "kind", "address", "value", "pc", "cycles"]
+    },
+    "SearchStatus": {
+      "type": "object",
+      "description": "一次内存搜索的状态。",
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "description": "搜索编号" },
+        "space": { "type": "string", "description": "搜索的内存空间" },
+        "address": { "type": "integer", "minimum": 0, "description": "搜索范围的起始地址" },
+        "length": { "type": "integer", "minimum": 1, "description": "搜索范围的字节数" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "数值的字节宽度：1、2 或 4" },
+        "isSigned": { "type": "boolean", "description": "是否按有符号数比较" },
+        "bigEndian": { "type": "boolean", "description": "多字节数值是否高位在前" },
+        "count": { "type": "integer", "minimum": 0, "description": "现在还符合条件的地址个数" }
+      },
+      "required": ["id", "space", "address", "length", "width", "isSigned", "bigEndian", "count"]
+    },
+    "SearchMatch": {
+      "type": "object",
+      "description": "一个符合条件的地址。",
+      "properties": {
+        "address": { "type": "integer", "minimum": 0, "description": "地址（在搜索的空间里）" },
+        "value": { "type": "integer", "description": "最近一次筛选时读到的值" },
+        "previous": { "type": "integer", "description": "再上一次读到的值（刚开始搜索时与 value 相同）" }
+      },
+      "required": ["address", "value", "previous"]
+    },
+    "AccessLogEntry": {
+      "type": "object",
+      "description": "访问记录里的一项：同一条指令对范围内地址的同一种访问合并成一项。",
+      "properties": {
+        "kind": { "type": "string", "enum": ["read", "write"], "description": "方向" },
+        "pc": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "发起访问的那条指令的地址" },
+        "count": { "type": "integer", "minimum": 1, "description": "访问次数" },
+        "minAddress": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "这条指令访问过的最小地址" },
+        "maxAddress": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "这条指令访问过的最大地址" },
+        "value": { "type": "integer", "minimum": 0, "maximum": 255, "description": "最近一次读到或写入的值" },
+        "cycles": { "type": "integer", "minimum": 0, "description": "最近一次访问时的 CPU 周期数" }
+      },
+      "required": ["kind", "pc", "count", "minAddress", "maxAddress", "value", "cycles"]
+    },
+    "EvaluationItem": {
+      "type": "object",
+      "description": "一个表达式的求值结果。",
+      "properties": {
+        "expression": { "type": "string", "description": "表达式原文" },
+        "value": { "type": "integer", "description": "求得的值；失败时省略" },
+        "error": { "type": "string", "description": "失败的原因；成功时省略" }
+      },
+      "required": ["expression"]
+    },
+    "AudioChannelInfo": {
+      "type": "object",
+      "description": "一个声道现在的状态。",
+      "properties": {
+        "name": { "type": "string", "description": "声道名：pulse1、pulse2（方波）、triangle（三角波）、noise（噪声）、dmc（采样）；静音掩码的位 0 对应第一个声道" },
+        "active": { "type": "boolean", "description": "是否在发声：长度计数器没有归零；dmc 是还有样本要播" },
+        "period": { "type": "integer", "minimum": 0, "description": "定时器周期（寄存器里的值，不含芯片内部的倍率）；dmc 没有，为 0" },
+        "output": { "type": "integer", "minimum": 0, "description": "现在的输出电平：方波、三角波、噪声 0 到 15，dmc 0 到 127" },
+        "muted": { "type": "boolean", "description": "是否被静音" }
+      },
+      "required": ["name", "active", "period", "output", "muted"]
+    },
+    "SymbolItem": {
+      "type": "object",
+      "description": "符号表里的一个符号。",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128, "description": "符号名" },
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "CPU 总线上的地址" }
+      },
+      "required": ["name", "address"]
+    },
+    "SymbolResolved": {
+      "type": "object",
+      "description": "一个地址解析到的符号。",
+      "properties": {
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "被解析的地址" },
+        "name": { "type": "string", "description": "不大于这个地址的最近的符号" },
+        "offset": { "type": "integer", "minimum": 0, "description": "地址比符号多出的偏移，0 表示正好是这个符号" }
+      },
+      "required": ["address", "name", "offset"]
+    },
+    "MemoryMapRange": {
+      "type": "object",
+      "description": "地址映射里的一段：连续的、落在同一块存储区或同一个设备里的地址。",
+      "properties": {
+        "first": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "这一段的第一个地址" },
+        "last": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "这一段的最后一个地址（含）" },
+        "kind": { "type": "string", "enum": ["ram", "rom", "register", "none"], "description": "种类，含义同 AddressInfo" },
+        "region": { "type": "string", "description": "所在存储区的空间标识或寄存器所属的芯片；没有时省略" },
+        "offset": { "type": "integer", "minimum": 0, "description": "first 在存储区里的偏移；没有时省略" },
+        "description": { "type": "string", "description": "说明" }
+      },
+      "required": ["first", "last", "kind", "description"]
+    },
+    "MovieInfo": {
+      "type": "object",
+      "description": "录像的现状。",
+      "properties": {
+        "mode": { "type": "string", "enum": ["idle", "recording", "playing"], "description": "idle 空闲、recording 正在录制、playing 正在回放" },
+        "frame": { "type": "integer", "minimum": 0, "description": "录制或回放已经过的帧数；空闲时为 0" },
+        "events": { "type": "integer", "minimum": 0, "description": "录制时已记的输入记录数；回放时是整段录像的记录数；空闲时是内存里那段录像的记录数（没有时为 0）" },
+        "frames": { "type": "integer", "minimum": 0, "description": "回放时整段录像的帧数；空闲时是内存里那段录像的帧数（没有时为 0）；录制时为 0" },
+        "stored": { "type": "boolean", "description": "内存里有没有可以回放、保存的录像（结束录制或读文件后有）" },
+        "file": { "type": "string", "description": "movieSave 保存的文件的完整路径；其他请求省略" }
+      },
+      "required": ["mode", "frame", "events", "frames", "stored"]
+    },
+    "RomStorage": {
+      "type": "object",
+      "description": "卡带上一块 ROM 存储区（空间 cart.<标识>）的改动情况。",
+      "properties": {
+        "space": { "type": "string", "description": "内存空间标识，如 cart.prg" },
+        "section": { "type": "string", "description": "在 NES 文件里对应的部分：prg、chr；不是文件里的内容时为空串" },
+        "size": { "type": "integer", "minimum": 0, "description": "字节数" },
+        "changed": { "type": "integer", "minimum": 0, "description": "与刚载入时相比被改动的字节数" }
+      },
+      "required": ["space", "section", "size", "changed"]
+    },
+    "RomInfo": {
+      "type": "object",
+      "description": "卡带 ROM 的改动情况。",
+      "properties": {
+        "storages": { "type": "array", "items": { "$ref": "#/types/RomStorage" }, "description": "全部 ROM 存储区" },
+        "changed": { "type": "integer", "minimum": 0, "description": "全部 ROM 被改动的字节总数" },
+        "written": { "type": "integer", "minimum": 0, "description": "这次写进或应用的字节数（romWrite 与 romPatchApply）" },
+        "file": { "type": "string", "description": "保存的文件的完整路径（romSave 与 romPatchCreate）" },
+        "fileSize": { "type": "integer", "minimum": 0, "description": "保存的文件的字节数（romSave 与 romPatchCreate）" }
+      },
+      "required": ["storages", "changed"]
     }
   },
   "requests": {
@@ -568,6 +697,512 @@
       },
       "result": { "type": "object", "properties": { "state": { "$ref": "#/types/ModuleState", "description": "修改之后的状态" } }, "required": ["state"] },
       "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.readOnly", "inspector.invalidState"]
+    },
+    "searchStart": {
+      "description": "开始一次内存搜索（找“生命值、金钱在哪个地址”）：先读一份范围内的快照，每个起始地址都是候选（不要求对齐）；给了 compare 就按给定的值再筛一遍。之后让游戏里的数值变化，用 searchFilter 一次次筛，剩几个地址后用 searchList 查看。快照与候选保存在核心里，不会把大块数据传出来。同时进行的搜索最多 8 个，范围最大 4 MiB。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "内存空间，见 listSpaces；找主板内存常用 cpu（地址 0 到 2047 是 RAM）或 board.ram" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "范围的起始地址，默认 0" },
+          "length": { "type": "integer", "minimum": 1, "maximum": 4194304, "description": "范围的字节数，默认到空间末尾" },
+          "width": { "type": "integer", "minimum": 1, "maximum": 4, "description": "数值的字节宽度：1、2 或 4，默认 1" },
+          "isSigned": { "type": "boolean", "description": "按有符号数比较，默认 false" },
+          "bigEndian": { "type": "boolean", "description": "多字节数值高位在前，默认 false（低位在前）" },
+          "compare": { "type": "string", "enum": ["any", "equal", "notEqual", "greater", "greaterEqual", "less", "lessEqual"], "description": "第一次筛选的方式，只能与给定的值比较；默认 any（不筛）" },
+          "value": { "type": "integer", "description": "compare 要比较的值" }
+        },
+        "required": ["space"]
+      },
+      "result": { "type": "object", "properties": { "search": { "$ref": "#/types/SearchStatus", "description": "搜索的状态" } }, "required": ["search"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.invalidSearch", "inspector.searchLimit"]
+    },
+    "searchFilter": {
+      "description": "重新读一份快照，按 compare 筛掉不符合的地址，再把这份快照当作“上一次”。compare：any 只更新“上一次”不筛；equal、notEqual、greater、greaterEqual、less、lessEqual 与 value 比较（value 必填）；changed、unchanged 与上一次相比变了、没变；increased、decreased 与上一次相比变大、变小，给了 value 时必须正好变这么多。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "description": "searchStart 返回的搜索编号" },
+          "compare": { "type": "string", "enum": ["any", "equal", "notEqual", "greater", "greaterEqual", "less", "lessEqual", "changed", "unchanged", "increased", "decreased"], "description": "比较方式" },
+          "value": { "type": "integer", "description": "要比较的值；equal 等与值比较的方式必填，increased、decreased 可选，其余不要给" }
+        },
+        "required": ["id", "compare"]
+      },
+      "result": { "type": "object", "properties": { "search": { "$ref": "#/types/SearchStatus", "description": "搜索的状态" } }, "required": ["search"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.invalidSearch", "inspector.noSearch"]
+    },
+    "searchList": {
+      "description": "列出还符合条件的地址（按地址升序），不读内存；值是最近一次筛选时读到的。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "description": "searchStart 返回的搜索编号" },
+          "offset": { "type": "integer", "minimum": 0, "description": "从第几个起，默认 0" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "最多列几个，默认 100" }
+        },
+        "required": ["id"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "search": { "$ref": "#/types/SearchStatus", "description": "搜索的状态" },
+          "matches": { "type": "array", "items": { "$ref": "#/types/SearchMatch" }, "description": "符合条件的地址" }
+        },
+        "required": ["search", "matches"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noSearch"]
+    },
+    "searchClose": {
+      "description": "结束一次内存搜索并释放它的快照。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "id": { "type": "integer", "minimum": 1, "description": "searchStart 返回的搜索编号" } }, "required": ["id"] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["inspector.noSearch"]
+    },
+    "findMemory": {
+      "description": "在内存里找字节序列：pattern 里 mask 对应位为 1 的位必须相同（省略 mask 表示全部位）。范围最大 16 MiB。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "内存空间" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "范围的起始地址，默认 0" },
+          "length": { "type": "integer", "minimum": 1, "maximum": 16777216, "description": "范围的字节数，默认到空间末尾" },
+          "pattern": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 1, "maxItems": 256, "description": "要找的字节" },
+          "mask": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 1, "maxItems": 256, "description": "每个字节要比较的位，长度同 pattern；省略表示全部位" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "最多返回几个地址，默认 100；total 仍是全部匹配数" }
+        },
+        "required": ["space", "pattern"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total": { "type": "integer", "minimum": 0, "description": "匹配的总个数" },
+          "addresses": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "匹配的起始地址，按地址升序，最多 limit 个" }
+        },
+        "required": ["total", "addresses"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.invalidSearch", "inspector.searchLimit"]
+    },
+    "dumpMemory": {
+      "description": "把一段内存写成调试输出目录下的文件（原始字节），范围最大 16 MiB。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "内存空间" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "起始地址，默认 0" },
+          "length": { "type": "integer", "minimum": 1, "maximum": 16777216, "description": "字节数，默认到空间末尾" },
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，只能含字母、数字、点、下划线、短横线与空格，不含目录；文件写在调试输出目录" }
+        },
+        "required": ["space", "file"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "保存的文件的完整路径" },
+          "size": { "type": "integer", "minimum": 1, "description": "写入的字节数" }
+        },
+        "required": ["file", "size"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.searchLimit", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "loadMemory": {
+      "description": "把调试输出目录下的文件（原始字节，最大 16 MiB）写进内存，写法与限制同 writeMemory（cpu 与 ppu 空间的写有副作用，ROM 不能写）。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，不含目录，在调试输出目录里" },
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "内存空间" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "写入的起始地址，默认 0" }
+        },
+        "required": ["file", "space"]
+      },
+      "result": { "type": "object", "properties": { "written": { "type": "integer", "minimum": 1, "description": "写入的字节数" } }, "required": ["written"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.readOnly", "inspector.invalidSearch", "inspector.invalidFileName", "inspector.fileNotFound", "inspector.fileFailed"]
+    },
+    "accessStart": {
+      "description": "开始访问记录（找“谁读写了这个变量”）：记下运行与单步里哪条指令读写了范围里的地址，同一条指令的同一种访问合并成一项，不用停机。开始时清空已有的记录，调试访问（单步里的检查、调试写内存）不记；记录属于当前的主机，装入新卡带后作废；同一时间只有一项访问记录。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "范围的第一个地址" },
+          "endAddress": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "范围的最后一个地址（含），省略时只有 address 一个" },
+          "reads": { "type": "boolean", "description": "是否记读，默认 true" },
+          "writes": { "type": "boolean", "description": "是否记写，默认 true" },
+          "maxEntries": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "最多保留的不同（方向、指令地址）条目数，默认 1024；满了以后新的条目不再记，只累计 dropped" }
+        },
+        "required": ["address"]
+      },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported"]
+    },
+    "accessStop": {
+      "description": "停止访问记录，已有的内容保留到下一次 accessStart。没有开始过时返回 inspector.noAccessLog。需要已开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noAccessLog"]
+    },
+    "accessGet": {
+      "description": "读访问记录的内容（进行中与停止后都可以读，不影响记录），按访问次数从大到小排列。需要已开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "active": { "type": "boolean", "description": "记录是否还在进行" },
+          "total": { "type": "integer", "minimum": 0, "description": "记录到的访问总次数（含没能保留条目的）" },
+          "dropped": { "type": "integer", "minimum": 0, "description": "因为条目满了而没有保留的访问次数" },
+          "entries": { "type": "array", "items": { "$ref": "#/types/AccessLogEntry" }, "description": "各项，按访问次数从大到小" }
+        },
+        "required": ["active", "total", "dropped", "entries"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noAccessLog"]
+    },
+    "evaluate": {
+      "description": "现在求一批表达式的值：写法同断点条件（见 addBreakpoint 的 condition，没有读写断点才有的变量 address、value、write），读内存没有副作用。某个表达式写错或除以零不影响其余的，错误写在它自己的结果里。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": { "expressions": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 256 }, "minItems": 1, "maxItems": 64, "description": "要求值的表达式" } },
+        "required": ["expressions"]
+      },
+      "result": { "type": "object", "properties": { "results": { "type": "array", "items": { "$ref": "#/types/EvaluationItem" }, "description": "每个表达式的结果，顺序同 expressions" } }, "required": ["results"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported"]
+    },
+    "audioChannels": {
+      "description": "读各声道现在的状态（经典 FC 的 APU：两个方波、三角波、噪声、dmc）。需要已开机，主机要有可调试的声音芯片。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "channels": { "type": "array", "items": { "$ref": "#/types/AudioChannelInfo" }, "description": "各声道，顺序即静音掩码的位序" } }, "required": ["channels"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported"]
+    },
+    "audioMute": {
+      "description": "设置被静音的声道：静音的声道照常运行，只是不进混音（影响播放与录音）。mask 的位 0 对应 audioChannels 里的第一个声道。不保存，装入新卡带或整机重新开机后恢复。需要已开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "mask": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "被静音的声道掩码，0 表示全部发声" } }, "required": ["mask"] },
+      "result": { "type": "object", "properties": { "mask": { "type": "integer", "minimum": 0, "description": "设置之后的静音掩码（芯片没有的位被去掉）" } }, "required": ["mask"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported"]
+    },
+    "audioRecordStart": {
+      "description": "开始录机器输出的声音（单声道）：从下一帧起，机器运行（含授权运行与单步）时每帧生成的声音都记，不受调速、静音与音量影响，也不需要声音设备。已在录时重新开始；记满 maxSeconds 秒后不再记。属于当前的主机，换主机后作废。需要已开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "maxSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "description": "最长录多少秒，默认 30" } }, "required": [] },
+      "result": { "type": "object", "properties": {}, "required": [] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered"]
+    },
+    "audioRecordStop": {
+      "description": "结束录音，把录到的声音写成调试输出目录下的 16 位单声道 WAV 文件。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，只能含字母、数字、点、下划线、短横线与空格，不含目录" } }, "required": ["file"] },
+      "result": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "保存的文件的完整路径" },
+          "sampleRate": { "type": "integer", "minimum": 1, "description": "采样率（赫兹）" },
+          "samples": { "type": "integer", "minimum": 0, "description": "录下的采样数" },
+          "truncated": { "type": "boolean", "description": "是否因为录满了最长时间而少记了" }
+        },
+        "required": ["file", "sampleRate", "samples", "truncated"]
+      },
+      "errors": ["inspector.noAudioRecording", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "ppuView": {
+      "description": "把 PPU 的内容画成图像（PNG）：patternTables 两个图案表并排（256×128，palette 选用哪个调色板上色）；nameTables 四个名称表 2×2 排列（512×480，按属性表上色）；sprites 64 个精灵排成 8×8 的格子，附每个精灵的位置、图块与属性；palette 32 个调色板项，附颜色号与 RGB。只支持 FC 结构的 PPU（学习机的 6576 显示模式、苹果机型不支持）。数据以二进制帧返回（结果里的 data 是 PNG）。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "view": { "type": "string", "enum": ["patternTables", "nameTables", "sprites", "palette"], "description": "视图" },
+          "palette": { "type": "integer", "minimum": 0, "maximum": 7, "description": "patternTables 用的调色板号：0 到 3 背景，4 到 7 精灵，默认 0" },
+          "scale": { "type": "integer", "minimum": 1, "maximum": 8, "description": "整数放大倍数；默认按视图自动选（patternTables 2、nameTables 1、sprites 4、palette 1）" },
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "给出时把 PNG 也存成调试输出目录下的这个文件（没有 .png 结尾时自动补上）；文件名只能含字母、数字、点、下划线、短横线与空格，不含目录" }
+        },
+        "required": ["view"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "view": { "type": "string", "description": "视图" },
+          "width": { "type": "integer", "minimum": 1, "description": "图像宽度（像素，已放大）" },
+          "height": { "type": "integer", "minimum": 1, "description": "图像高度（像素，已放大）" },
+          "scale": { "type": "integer", "minimum": 1, "description": "实际用的放大倍数" },
+          "text": { "type": "string", "description": "文字说明（sprites 的精灵表、palette 的调色板内容）；没有时省略" },
+          "file": { "type": "string", "description": "保存的文件的完整路径；没有保存时省略" },
+          "data": { "description": "PNG 图像（二进制，以二进制帧送达）" }
+        },
+        "required": ["view", "width", "height", "scale"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.invalidView", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "symbolsLoad": {
+      "description": "换掉或追加符号表里的符号（地址与名字的对照，供研究时把地址显示成名字）。符号表不属于某个主机，装入新卡带后仍然保留，直到 symbolsClear 或下一次换掉；最多 200000 个。不需要开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "symbols": { "type": "array", "items": { "$ref": "#/types/SymbolItem" }, "maxItems": 200000, "description": "符号" },
+          "replace": { "type": "boolean", "description": "为 true（默认）时先清空符号表再放入；为 false 时追加" }
+        },
+        "required": ["symbols"]
+      },
+      "result": { "type": "object", "properties": { "total": { "type": "integer", "minimum": 0, "description": "之后符号表里的符号总数" } }, "required": ["total"] },
+      "errors": ["inspector.symbolLimit"]
+    },
+    "symbolsFind": {
+      "description": "按名字查找符号（不分大小写，名字里含 query；省略 query 时取全部），按地址升序。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "maxLength": 128, "description": "名字里要含的文字；省略表示全部" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "最多返回几个，默认 100；total 仍是全部符合的个数" }
+        },
+        "required": []
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total": { "type": "integer", "minimum": 0, "description": "符合的总个数" },
+          "symbols": { "type": "array", "items": { "$ref": "#/types/SymbolItem" }, "description": "符合的符号，按地址升序，最多 limit 个" }
+        },
+        "required": ["total", "symbols"]
+      },
+      "errors": []
+    },
+    "symbolsResolve": {
+      "description": "解析一批 CPU 地址：每个地址取不大于它的最近的符号，距离不超过 maxOffset；没有符号的地址不在结果里。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "addresses": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 65535 }, "minItems": 1, "maxItems": 4096, "description": "要解析的地址" },
+          "maxOffset": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "允许的最大偏移，默认 0（只认正好是符号的地址）" }
+        },
+        "required": ["addresses"]
+      },
+      "result": { "type": "object", "properties": { "symbols": { "type": "array", "items": { "$ref": "#/types/SymbolResolved" }, "description": "解析到的符号" } }, "required": ["symbols"] },
+      "errors": []
+    },
+    "symbolsClear": {
+      "description": "清空符号表。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "removed": { "type": "integer", "minimum": 0, "description": "清掉的个数" } }, "required": ["removed"] },
+      "errors": []
+    },
+    "memoryMap": {
+      "description": "地址映射：把 cpu 或 ppu 总线上一段地址按每 granularity 个地址采一个点，用 resolve 的规则解析，相邻的、落在同一块存储区里连续的点合成一段，看出哪里是 RAM、ROM、寄存器、镜像与没有设备的空洞，以及卡带的 bank 现在映射到哪里。点数最多 16384。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "space": { "type": "string", "enum": ["cpu", "ppu"], "description": "总线" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "起始地址，默认 0" },
+          "length": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "字节数，默认到总线末尾" },
+          "granularity": { "type": "integer", "minimum": 1, "maximum": 4096, "description": "采样间隔，必须是 2 的幂，默认 256；想看寄存器的细节用 1，范围别太大" }
+        },
+        "required": ["space"]
+      },
+      "result": { "type": "object", "properties": { "ranges": { "type": "array", "items": { "$ref": "#/types/MemoryMapRange" }, "description": "各段，按地址升序" } }, "required": ["ranges"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.invalidSearch"]
+    },
+    "movieRecord": {
+      "description": "开始录输入：从现在起，送入机器的键盘、鼠标、游戏手柄事件与直接设置的手柄按键，都按送入时的帧号记下来（帧号从开始录制时算起）。restart 为 true 时先硬复位再开始，录像从开机后的第 0 帧起，回放时同样 restart 才能得到一样的结果。通电、硬复位、断电、换主机与读存档会结束录制并丢弃已记的内容。需要已开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "restart": { "type": "boolean", "description": "先硬复位再开始，默认 false" } }, "required": [] },
+      "result": { "type": "object", "properties": { "movie": { "$ref": "#/types/MovieInfo" } }, "required": ["movie"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered"]
+    },
+    "movieStop": {
+      "description": "结束录制或回放。结束录制时把录下的输入作为“内存里的录像”保存（替换原有的），可以回放或存成文件；结束回放时内存里的录像不变。没有在录制也没有在回放时返回 inspector.noMovie。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "movie": { "$ref": "#/types/MovieInfo" } }, "required": ["movie"] },
+      "errors": ["inspector.noMovie"]
+    },
+    "moviePlay": {
+      "description": "回放内存里的录像：以现在的帧号为 0，每当一帧完成就把该帧号上记的输入送进机器（同样经手柄绑定，绑定与录制时一致才能得到同样的结果），回放完最后一帧后自动结束。机器要自己运行（run 或继续）才会走帧。restart 为 true 时先硬复位再开始。需要已开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "restart": { "type": "boolean", "description": "先硬复位再开始，默认 false" } }, "required": [] },
+      "result": { "type": "object", "properties": { "movie": { "$ref": "#/types/MovieInfo" } }, "required": ["movie"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.noMovie"]
+    },
+    "movieStatus": {
+      "description": "录像的现状：工作模式、已经过的帧数、记录数，以及内存里有没有录像。不需要开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "movie": { "$ref": "#/types/MovieInfo" } }, "required": ["movie"] },
+      "errors": []
+    },
+    "movieSave": {
+      "description": "把内存里的录像存成调试输出目录下的文件（JSON 文本）；没有录像时返回 inspector.noMovie。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，只能含字母、数字、点、下划线、短横线与空格，不含目录，建议以 .json 结尾" } }, "required": ["file"] },
+      "result": { "type": "object", "properties": { "movie": { "$ref": "#/types/MovieInfo" } }, "required": ["movie"] },
+      "errors": ["inspector.noMovie", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "movieLoad": {
+      "description": "读调试输出目录下的录像文件（movieSave 写的格式），替换内存里的录像。文件不存在时返回 inspector.fileNotFound，内容不合格时返回 inspector.invalidMovie。不需要开机。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录下的文件名" } }, "required": ["file"] },
+      "result": { "type": "object", "properties": { "movie": { "$ref": "#/types/MovieInfo" } }, "required": ["movie"] },
+      "errors": ["inspector.invalidFileName", "inspector.fileNotFound", "inspector.fileFailed", "inspector.invalidMovie"]
+    },
+    "romStatus": {
+      "description": "卡带 ROM 的改动情况：每块来自 NES 文件的 ROM 存储区（空间 cart.<标识>）被改了多少字节。改动只在内存里，换卡带或断电重装后消失，除非用 romSave 存成文件。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": {}, "required": [] },
+      "result": { "type": "object", "properties": { "rom": { "$ref": "#/types/RomInfo" } }, "required": ["rom"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported"]
+    },
+    "romWrite": {
+      "description": "改写卡带的 ROM（writeMemory 不能写 ROM）：在 cart.<标识> 空间里写入 bytes，或写入调试输出目录下文件 file 的全部内容，二者给一个。只改内存里的副本，立即生效，可以用 romRevert 还原，用 romSave 存成文件。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "ROM 空间，如 cart.prg" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "在存储区里的起始偏移，默认 0" },
+          "bytes": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 1, "maxItems": 65536, "description": "要写入的字节" },
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录下的文件名，写入它的全部内容（最大 16 MiB）" }
+        },
+        "required": ["space"]
+      },
+      "result": { "type": "object", "properties": { "rom": { "$ref": "#/types/RomInfo" } }, "required": ["rom"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.readOnly", "inspector.invalidFileName", "inspector.fileNotFound", "inspector.fileFailed"]
+    },
+    "romRevert": {
+      "description": "把被改过的 ROM 还原成刚载入时的样子；给 space 只还原这一块，省略则全部还原。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "ROM 空间，如 cart.prg；省略为全部" } }, "required": [] },
+      "result": { "type": "object", "properties": { "rom": { "$ref": "#/types/RomInfo" } }, "required": ["rom"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace"]
+    },
+    "romSave": {
+      "description": "把当前（含改动的）卡带存成调试输出目录下的 .nes 文件：文件头按卡带信息重新生成（iNES 格式，不含训练器与 NES 2.0 的 RAM 大小项），后面是 PRG 与 CHR。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "文件名，只能含字母、数字、点、下划线、短横线与空格，不含目录，建议以 .nes 结尾" } }, "required": ["file"] },
+      "result": { "type": "object", "properties": { "rom": { "$ref": "#/types/RomInfo" } }, "required": ["rom"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noRomFile", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "romPatchCreate": {
+      "description": "生成补丁文件：把刚载入时的卡带与当前改动后的卡带之间的差别写成 IPS 或 BPS 补丁（文件里的偏移按存出的 .nes 文件算，含 16 字节文件头）。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "补丁文件名，建议以 .ips 或 .bps 结尾" },
+          "format": { "type": "string", "enum": ["ips", "bps"], "description": "格式，默认 ips" }
+        },
+        "required": ["file"]
+      },
+      "result": { "type": "object", "properties": { "rom": { "$ref": "#/types/RomInfo" } }, "required": ["rom"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noRomFile", "inspector.invalidPatch", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "romPatchApply": {
+      "description": "把调试输出目录下的 IPS 或 BPS 补丁文件应用到当前卡带的 ROM（偏移按 .nes 文件算；补丁不能改变文件大小，文件头的改动被忽略）。只改内存里的副本。BPS 补丁会核对卡带内容是否与补丁要求的原文件一致，不一致时返回 inspector.invalidPatch。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": { "type": "object", "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录下的补丁文件名" } }, "required": ["file"] },
+      "result": { "type": "object", "properties": { "rom": { "$ref": "#/types/RomInfo" } }, "required": ["rom"] },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noRomFile", "inspector.invalidPatch", "inspector.invalidFileName", "inspector.fileNotFound", "inspector.fileFailed"]
+    },
+    "romDisassemble": {
+      "description": "把卡带的 PRG 按代码与数据标记（CDL）反汇编成 ca65 语法的汇编源文件，存到调试输出目录：标了代码的字节写成指令，其余写成 .byte；跳转、调用、分支的目标解析成标号；每个 bank 一段。标记来自 cdl 文件（cdlSave 存的），省略 cdl 时用内存里现有的标记（cdlStart 之后）。标记越全，反汇编越完整，先让游戏跑到各个画面再取。需要已开机并插着卡带。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "输出的汇编源文件名，建议以 .s 结尾" },
+          "cdl": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录里的 CDL 标记文件名；省略时用内存里现有的标记" },
+          "org": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "每个 bank 的起始 CPU 地址，默认 32768（$8000）" },
+          "bankSize": { "type": "integer", "minimum": 256, "maximum": 65536, "description": "bank 的字节数；省略时不大于 32 KiB 的 PRG 不分 bank，更大的按 16 KiB 分" },
+          "lastBankOrg": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "最后一个 bank（固定 bank）的起始 CPU 地址；省略时 16 KiB 的 bank 放 $C000，其余同 org" }
+        },
+        "required": ["file"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "保存的文件的完整路径" },
+          "banks": { "type": "integer", "minimum": 1, "description": "bank 个数" },
+          "codeBytes": { "type": "integer", "minimum": 0, "description": "反汇编成指令的字节数" },
+          "dataBytes": { "type": "integer", "minimum": 0, "description": "写成 .byte 的字节数" },
+          "labels": { "type": "integer", "minimum": 0, "description": "生成的标号个数" },
+          "lines": { "type": "integer", "minimum": 1, "description": "源文件的行数" }
+        },
+        "required": ["file", "banks", "codeBytes", "dataBytes", "labels", "lines"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.noRomFile", "inspector.noCdl", "inspector.invalidCdl", "inspector.invalidFileName", "inspector.fileNotFound", "inspector.fileFailed"]
+    },
+    "tilesExport": {
+      "description": "把内存里的图块画成 PNG（看 CHR、字库、字模用）：从 address 起读 length 字节（默认到空间末尾，最多 16 MiB），按 format 的排列切成图块，每行 columns 个图块。图片以二进制帧返回（结果里的 data），file 给出时也存到调试输出目录。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "内存空间，如 cart.chr、ppu、cpu" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "起始地址，默认 0" },
+          "length": { "type": "integer", "minimum": 1, "maximum": 16777216, "description": "字节数，默认到空间末尾" },
+          "format": { "type": "string", "enum": ["1bpp", "2bpp", "gb2bpp"], "description": "图块排列：1bpp 每像素 1 位（字库），2bpp NES 平面（默认），gb2bpp GB 交错" },
+          "tileWidth": { "type": "integer", "minimum": 8, "maximum": 16, "description": "1bpp 的图块宽度，8 或 16，默认 8" },
+          "tileHeight": { "type": "integer", "minimum": 8, "maximum": 16, "description": "1bpp 的图块高度，8 或 16，默认 8" },
+          "lsbFirst": { "type": "boolean", "description": "1bpp 最低位在最左边，默认 false" },
+          "columns": { "type": "integer", "minimum": 1, "maximum": 256, "description": "每行几个图块，默认 16" },
+          "scale": { "type": "integer", "minimum": 1, "maximum": 16, "description": "整数放大倍数，默认 1" },
+          "palette": { "type": "array", "items": { "type": "string", "minLength": 6, "maxLength": 7 }, "minItems": 4, "maxItems": 4, "description": "四种颜色 RRGGBB，默认四级灰度；1bpp 用第 1 与第 4 种" },
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "把 PNG 存到调试输出目录下的这个文件" }
+        },
+        "required": ["space"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "width": { "type": "integer", "minimum": 1, "description": "图片宽度（像素）" },
+          "height": { "type": "integer", "minimum": 1, "description": "图片高度（像素）" },
+          "tiles": { "type": "integer", "minimum": 1, "description": "图块个数" },
+          "length": { "type": "integer", "minimum": 1, "description": "实际读的字节数" },
+          "file": { "type": "string", "description": "保存的文件的完整路径；没有保存时省略" },
+          "data": { "description": "PNG 字节（二进制，以二进制帧送达）" }
+        },
+        "required": ["width", "height", "tiles", "length"]
+      },
+      "errors": ["inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.invalidTiles", "inspector.invalidFileName", "inspector.fileFailed"]
+    },
+    "tilesImport": {
+      "description": "把调试输出目录下的 PNG 转成图块字节写进内存（改好字库、图形后放回去）：图片宽高必须是图块尺寸（含 scale）的整数倍，像素取最接近的调色板颜色，格式与调色板要与导出时一致。空间是卡带 ROM 时改内存里的副本（同 romWrite），其余可写空间同 writeMemory。需要已开机。",
+      "debugOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "maxLength": 100, "description": "调试输出目录下的 PNG 文件名" },
+          "space": { "type": "string", "minLength": 1, "maxLength": 64, "description": "写进的内存空间" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "起始地址，默认 0" },
+          "format": { "type": "string", "enum": ["1bpp", "2bpp", "gb2bpp"], "description": "图块排列，默认 2bpp" },
+          "tileWidth": { "type": "integer", "minimum": 8, "maximum": 16, "description": "1bpp 的图块宽度，8 或 16，默认 8" },
+          "tileHeight": { "type": "integer", "minimum": 8, "maximum": 16, "description": "1bpp 的图块高度，8 或 16，默认 8" },
+          "lsbFirst": { "type": "boolean", "description": "1bpp 最低位在最左边，默认 false" },
+          "scale": { "type": "integer", "minimum": 1, "maximum": 16, "description": "图片的放大倍数，默认 1" },
+          "palette": { "type": "array", "items": { "type": "string", "minLength": 6, "maxLength": 7 }, "minItems": 4, "maxItems": 4, "description": "四种颜色 RRGGBB，默认四级灰度" }
+        },
+        "required": ["file", "space"]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "tiles": { "type": "integer", "minimum": 0, "description": "写入的图块个数" },
+          "written": { "type": "integer", "minimum": 0, "description": "写入的字节数" },
+          "rom": { "type": "boolean", "description": "是否按 ROM 改写写入" }
+        },
+        "required": ["tiles", "written", "rom"]
+      },
+      "errors": ["inspector.noCartridge", "inspector.notPowered", "inspector.unsupported", "inspector.unknownSpace", "inspector.outOfRange", "inspector.readOnly", "inspector.invalidTiles", "inspector.invalidFileName", "inspector.fileNotFound", "inspector.fileFailed"]
     }
   },
   "events": {

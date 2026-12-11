@@ -17,8 +17,13 @@
 #include "contracts/filemanager/filemanager-error.hpp"
 #include "logic/filemanager/disk-text.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
+using ::ember::i18n::trNoop;
 
 namespace api = contracts::filemanager;
 
@@ -41,7 +46,7 @@ constexpr std::uint8_t TYPE_DIRECTORY = 0x0F;
 constexpr std::uint8_t DEFAULT_ACCESS = 0xE3;
 constexpr std::size_t INDEX_ENTRIES = 256;
 constexpr std::size_t MAX_INDEX_BLOCKS = 128;
-constexpr const char* NAME_RULE = "ProDOS 名称是 1 到 15 个字符，以字母开头，只能用字母、数字和点";
+constexpr const char* NAME_RULE = trNoop("ProDOS 名称是 1 到 15 个字符，以字母开头，只能用字母、数字和点");
 
 [[noreturn]] void fail(std::string_view code, const std::string& message) { throw shared::CoreError(code, message); }
 
@@ -94,7 +99,7 @@ std::string normalizeName(const std::string& input) {
   const std::string name = upperAscii(input);
   const bool shapeOk = !name.empty() && name.size() <= MAX_NAME && name.front() >= 'A' && name.front() <= 'Z';
   const bool charsOk = std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.'; });
-  if (!shapeOk || !charsOk) fail(api::ERROR_INVALID_NAME, NAME_RULE);
+  if (!shapeOk || !charsOk) fail(api::ERROR_INVALID_NAME, tr(NAME_RULE));
   return name;
 }
 
@@ -185,7 +190,7 @@ void ProDosFileSystem::format(std::vector<std::uint8_t>& linear, const std::stri
 }
 
 std::uint8_t* ProDosFileSystem::blockAt(std::uint32_t block) {
-  if (block >= totalBlocks_) fail(api::ERROR_CORRUPT, "磁盘的块号超出范围，文件系统已损坏");
+  if (block >= totalBlocks_) fail(api::ERROR_CORRUPT, tr("磁盘的块号超出范围，文件系统已损坏"));
   return linear_.data() + static_cast<std::size_t>(block) * BLOCK_SIZE;
 }
 
@@ -209,9 +214,9 @@ std::uint32_t ProDosFileSystem::resolveDirectory(const api::EntryPath& path) {
   std::uint32_t key = KEY_BLOCK;
   for (const std::string& name : path) {
     const std::optional<EntryRef> ref = findIn(key, name);
-    if (!ref) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到文件夹 " + name);
+    if (!ref) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到文件夹 {name}", {{"name", name}}));
     const std::uint8_t* entry = entryAt(*ref);
-    if ((entry[0] >> 4) != STORAGE_SUBDIRECTORY) fail(api::ERROR_ENTRY_NOT_FOUND, name + " 不是文件夹");
+    if ((entry[0] >> 4) != STORAGE_SUBDIRECTORY) fail(api::ERROR_ENTRY_NOT_FOUND, trf("{name} 不是文件夹", {{"name", name}}));
     key = readLe16(entry + 0x11);
   }
   return key;
@@ -227,10 +232,10 @@ std::optional<ProDosFileSystem::EntryRef> ProDosFileSystem::findIn(std::uint32_t
 }
 
 ProDosFileSystem::EntryRef ProDosFileSystem::resolveEntry(const api::EntryPath& path, std::uint32_t& parentKey) {
-  if (path.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "没有指定条目");
+  if (path.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, tr("没有指定条目"));
   parentKey = resolveDirectory(api::EntryPath(path.begin(), path.end() - 1));
   const std::optional<EntryRef> ref = findIn(parentKey, path.back());
-  if (!ref) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + path.back());
+  if (!ref) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", path.back()}}));
   return *ref;
 }
 
@@ -275,11 +280,11 @@ std::uint32_t ProDosFileSystem::allocateBlock() {
     std::fill_n(blockAt(block), BLOCK_SIZE, static_cast<std::uint8_t>(0));
     return block;
   }
-  fail(api::ERROR_NO_SPACE, "磁盘空间不足");
+  fail(api::ERROR_NO_SPACE, tr("磁盘空间不足"));
 }
 
 void ProDosFileSystem::collectBlocks(const std::uint8_t* entry, std::vector<std::uint32_t>& blocks, int depth) {
-  if (depth > MAX_DEPTH) fail(api::ERROR_CORRUPT, "文件夹层数过多，文件系统可能已损坏");
+  if (depth > MAX_DEPTH) fail(api::ERROR_CORRUPT, tr("文件夹层数过多，文件系统可能已损坏"));
   const std::uint8_t storage = entry[0] >> 4;
   const std::uint32_t key = readLe16(entry + 0x11);
   if (storage == STORAGE_SEEDLING) {
@@ -337,7 +342,7 @@ std::vector<std::uint32_t> ProDosFileSystem::dataBlocks(const std::uint8_t* entr
 }
 
 void ProDosFileSystem::requireWritable() const {
-  if (!writable_) fail(api::ERROR_READ_ONLY, "这个镜像是只读的");
+  if (!writable_) fail(api::ERROR_READ_ONLY, tr("这个镜像是只读的"));
 }
 
 void ProDosFileSystem::commit() { appleFromLinear(image_, linear_, identity_.fileOrder, AppleOrder::ProDos, identity_.tracks, APPLE_SECTORS, identity_.dataOffset); }
@@ -361,7 +366,7 @@ std::vector<api::DiskEntry> ProDosFileSystem::list(const api::EntryPath& directo
     item.name = entryName(entry);
     item.directory = storage == STORAGE_SUBDIRECTORY;
     if (item.directory) {
-      item.type = "文件夹";
+      item.type = tr("文件夹");
     } else {
       item.type = typeText(entry[0x10]);
       item.size = readLe24(entry + 0x15);
@@ -380,7 +385,7 @@ void ProDosFileSystem::rename(const api::EntryPath& entry, const std::string& na
   const EntryRef ref = resolveEntry(entry, parentKey);
   const std::string normalized = normalizeName(name);
   const std::optional<EntryRef> other = findIn(parentKey, normalized);
-  if (other && !(other->block == ref.block && other->index == ref.index)) fail(api::ERROR_EXISTS, "已有同名条目 " + normalized);
+  if (other && !(other->block == ref.block && other->index == ref.index)) fail(api::ERROR_EXISTS, trf("已有同名条目 {normalized}", {{"normalized", normalized}}));
   std::uint8_t* found = entryAt(ref);
   storeName(found, normalized);
   if ((found[0] >> 4) == STORAGE_SUBDIRECTORY) storeName(blockAt(readLe16(found + 0x11)) + FIRST_ENTRY, normalized);
@@ -409,11 +414,11 @@ void ProDosFileSystem::move(const api::EntryPath& entry, const api::EntryPath& t
   if (directory && targetDirectory.size() >= entry.size()) {
     bool inside = true;
     for (std::size_t i = 0; i < entry.size(); ++i) inside = inside && equalsIgnoreCase(entry[i], targetDirectory[i]);
-    if (inside) fail(api::ERROR_MOVE_INTO_SELF, "不能把文件夹移动到它自己里面");
+    if (inside) fail(api::ERROR_MOVE_INTO_SELF, tr("不能把文件夹移动到它自己里面"));
   }
   const std::uint32_t targetKey = resolveDirectory(targetDirectory);
   if (targetKey == parentKey) return;
-  if (findIn(targetKey, entry.back())) fail(api::ERROR_EXISTS, "目标文件夹里已有同名条目 " + entry.back());
+  if (findIn(targetKey, entry.back())) fail(api::ERROR_EXISTS, trf("目标文件夹里已有同名条目 {back}", {{"back", entry.back()}}));
   const EntryRef destination = freeEntry(targetKey);
   std::uint8_t* target = entryAt(destination);
   std::copy_n(source, ENTRY_SIZE, target);
@@ -435,7 +440,7 @@ void ProDosFileSystem::makeDirectory(const api::EntryPath& directory, const std:
   requireWritable();
   const std::uint32_t parentKey = resolveDirectory(directory);
   const std::string normalized = normalizeName(name);
-  if (findIn(parentKey, normalized)) fail(api::ERROR_EXISTS, "已有同名条目 " + normalized);
+  if (findIn(parentKey, normalized)) fail(api::ERROR_EXISTS, trf("已有同名条目 {normalized}", {{"normalized", normalized}}));
   const EntryRef slot = freeEntry(parentKey);
   const std::uint32_t key = allocateBlock();
   const LocalTime now = currentLocalTime();
@@ -469,7 +474,7 @@ api::ExportedFile ProDosFileSystem::readFile(const api::EntryPath& entry) {
   std::uint32_t parentKey = 0;
   const EntryRef ref = resolveEntry(entry, parentKey);
   const std::uint8_t* found = entryAt(ref);
-  if ((found[0] >> 4) == STORAGE_SUBDIRECTORY) fail(api::ERROR_UNSUPPORTED, "文件夹不能当作文件读取");
+  if ((found[0] >> 4) == STORAGE_SUBDIRECTORY) fail(api::ERROR_UNSUPPORTED, tr("文件夹不能当作文件读取"));
   const std::uint32_t length = readLe24(found + 0x15);
   const std::size_t count = (static_cast<std::size_t>(length) + BLOCK_SIZE - 1) / BLOCK_SIZE;
   api::ExportedFile file;
@@ -516,16 +521,16 @@ std::string ProDosFileSystem::writeFile(const api::EntryPath& directory, const s
     baseName = windowsName.substr(0, dot);
   }
   const std::string name = importName(baseName);
-  if (findIn(parentKey, name)) fail(api::ERROR_EXISTS, "已有同名条目 " + name);
+  if (findIn(parentKey, name)) fail(api::ERROR_EXISTS, trf("已有同名条目 {name}", {{"name", name}}));
   const std::size_t count = (content.size() + BLOCK_SIZE - 1) / BLOCK_SIZE;
-  if (count > MAX_INDEX_BLOCKS * INDEX_ENTRIES) fail(api::ERROR_NO_SPACE, "文件太大，ProDOS 的文件最大 16 MB");
+  if (count > MAX_INDEX_BLOCKS * INDEX_ENTRIES) fail(api::ERROR_NO_SPACE, tr("文件太大，ProDOS 的文件最大 16 MB"));
   // 空间不够时一块都不分配，不留下半途分配的块
   const std::size_t needed = count <= 1 ? 1 : (count <= INDEX_ENTRIES ? 1 + count : 1 + (count + INDEX_ENTRIES - 1) / INDEX_ENTRIES + count);
   std::size_t available = 0;
   for (std::uint32_t block = 0; block < totalBlocks_ && available < needed; ++block) {
     if (blockFree(block)) ++available;
   }
-  if (available < needed) fail(api::ERROR_NO_SPACE, "磁盘空间不足");
+  if (available < needed) fail(api::ERROR_NO_SPACE, tr("磁盘空间不足"));
   const EntryRef slot = freeEntry(parentKey);
   const auto store = [&](std::uint32_t block, std::size_t blockIndex) {
     std::uint8_t* page = blockAt(block);

@@ -291,6 +291,9 @@ int ember_has_printer(EmberEmulator* emu);
  */
 uint64_t ember_printer_pages_output(EmberEmulator* emu);
 
+/** 最新位图的更新序号。同一张纸补打也会更新。 */
+uint64_t ember_printer_page_revision(EmberEmulator* emu);
+
 /**
  * 获取最新一页打印输出（位图）。
  * @param out_width 输出：页宽（像素）。

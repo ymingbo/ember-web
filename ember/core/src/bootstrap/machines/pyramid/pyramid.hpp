@@ -2,13 +2,15 @@
  * ------------------------------------------------------------------------
  * 名称：pyramid.hpp
  * 说明：主机型号 pec9588（金字塔 PEC-9588 学习机）
- *       与 pec586（金字塔 PEC-586(686) 学习机，NTSC）的装配：
+ *       与 pec586（金字塔 PEC-586(686) 学习机）的装配：
  *       2K 内部 RAM、2C02 PPU、2A03 APU、精灵 DMA、手柄口、键盘、磁带机、并口打印机、主板，
  *       以及 pec9588 的 5.25 英寸软驱。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-25
- * 备注：时钟与经典 FC 相同（主时钟 21.477272 MHz，CPU 12 分频、PPU 4 分频）；
+ * 备注：时钟：主时钟 26,601,712 Hz，CPU 15 分频（约 1.7734 MHz），PPU 5 分频，每帧 312 行、
+ *       vblank 从第 291 行起、没有奇数帧跳点（50 Hz，Dendy 时序）；
+ *       APU 用 NTSC 周期表；
  *       CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、$2000-$3FFF PPU、$4000-$4013 与 $4015 APU、
  *       $4014 精灵 DMA、$4016-$4017 手柄口与键盘（写 $4017 同时转给 APU 的帧计数器）、
  *       $4020-$FFFF 主板（见 pyramid-board.hpp）；
@@ -59,21 +61,24 @@
 
 namespace ember::bootstrap {
 
-/** 金字塔学习机（NTSC）。 */
+/** 金字塔学习机。 */
 class PyramidMachine final : public contracts::hardware::Machine, private contracts::hardware::MachineDebugger {
  public:
   /** 主时钟频率（赫兹）。 */
-  static constexpr double MASTER_CLOCK_HZ = 21'477'272.0;
+  static constexpr double MASTER_CLOCK_HZ = 26'601'712.0;
   /** 每个 CPU 周期的主时钟周期数。 */
-  static constexpr contracts::hardware::MasterTime CPU_TICKS_PER_CYCLE = 12;
+  static constexpr contracts::hardware::MasterTime CPU_TICKS_PER_CYCLE = 15;
   /** 每个 PPU 点的主时钟周期数。 */
-  static constexpr contracts::hardware::MasterTime PPU_TICKS_PER_DOT = 4;
+  static constexpr contracts::hardware::MasterTime PPU_TICKS_PER_DOT = 5;
   /** 上电后 PPU 第 0 点相对时间 0 的延迟（主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime PPU_PHASE_TICKS = 1;
-  /** 软驱盘片上一个位的时间：4 微秒（主时钟周期数，带小数）。 */
-  static constexpr double DISK_BIT_TICKS = MASTER_CLOCK_HZ * 4e-6;
+  static constexpr contracts::hardware::MasterTime PPU_PHASE_TICKS = 0;
+  /** 每帧的行数与 vblank 起始行。 */
+  static constexpr int SCANLINES_PER_FRAME = 312;
+  static constexpr int VBLANK_LINE = 291;
+  /** 软驱盘片上一个位的时间：8 个 CPU 周期（RWTS 每 64 周期写一个字节，读写节拍都按它定）。 */
+  static constexpr double DISK_BIT_TICKS = 8.0 * CPU_TICKS_PER_CYCLE;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
-  static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 21'477'272;
+  static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 26'601'712;
 
   /**
    * @param model 主板型号。
@@ -101,8 +106,8 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   void run(contracts::hardware::MasterTime ticks) override;
   void runFrame() override;
   [[nodiscard]] contracts::hardware::FrameBuffer frame() const override { return ppu_.frame(); }
-  /** NTSC：每帧 262 行，开启背景的奇数帧少一个点，平均每帧 89341.5 个点。 */
-  [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / (static_cast<double>(PPU_TICKS_PER_DOT) * (341.0 * 262.0 - 0.5)); }
+  [[nodiscard]] double framesPerSecond() const override { return MASTER_CLOCK_HZ / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * SCANLINES_PER_FRAME); }
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return contracts::hardware::Region::Dendy; }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -120,6 +125,10 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   [[nodiscard]] unsigned floppyDriveCount() const override { return hasFloppy_ ? 1 : 0; }
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return hasFloppy_ && index == 0 ? floppy_.get() : nullptr; }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override { keyboard_.releaseAll(); }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
 
   /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
@@ -176,6 +185,7 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   void startEventLog(std::uint32_t maxEvents) override { debug_.startEventLog(maxEvents); }
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override {
     const auto table = ppu_.colorTable();
     return {table.begin(), table.end()};

@@ -7,6 +7,7 @@
  * 日期：2026-11-14
  * 备注：只实现调试服务需要的部分：不支持扩展与压缩，子协议只回显客户端请求里的 ember-debug.v1；
  *       客户端发来的帧必须带掩码，服务端发出的帧不带（解码器按角色检查）；文本消息必须是合法的 UTF-8；单条消息的大小上限由调用方指定。
+ *       同一个端口上的 MCP 端点（普通 HTTP 请求）也用这里的 Host 与 Origin 检查和 HTTP 响应构造。
  * ------------------------------------------------------------------------
  */
 
@@ -21,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ember::platform::websocket {
@@ -83,11 +85,26 @@ inline constexpr std::string_view SUBPROTOCOL = "ember-debug.v1";
  */
 [[nodiscard]] HandshakeCheck checkHandshake(const HttpRequest& request, const HandshakePolicy& policy);
 
+/**
+ * 只检查 Host 与 Origin（规则同 checkHandshake）；
+ * 通过时 ok 为 true，否则 status 与 reason 可用于回错误响应。
+ */
+[[nodiscard]] HandshakeCheck checkLocalOrigin(const HttpRequest& request, std::uint16_t port);
+
 /** 握手成功的响应（含结尾空行）。 */
 [[nodiscard]] std::string buildHandshakeResponse(const HandshakeCheck& check);
 
 /** 握手失败的响应：状态码、原因，连接随后关闭。 */
 [[nodiscard]] std::string buildHttpError(int status, std::string_view reason);
+
+/**
+ * 一般的 HTTP 响应：带 Content-Length，连接随后关闭。
+ * @param status 状态码。
+ * @param contentType 内容类型；没有内容时可以为空。
+ * @param body 内容。
+ * @param headers 另外要加的头字段。
+ */
+[[nodiscard]] std::string buildHttpResponse(int status, std::string_view contentType, std::string_view body, const std::vector<std::pair<std::string, std::string>>& headers = {});
 
 /** 客户端：握手请求（含结尾空行），请求 ember-debug.v1 子协议；key 是 16 个随机字节的 Base64。 */
 [[nodiscard]] std::string buildClientHandshake(std::string_view host, std::uint16_t port, std::string_view key);
@@ -126,10 +143,8 @@ inline constexpr std::uint16_t CLOSE_INVALID_PAYLOAD = 1007;
 inline constexpr std::uint16_t CLOSE_POLICY = 1008;
 inline constexpr std::uint16_t CLOSE_TOO_BIG = 1009;
 inline constexpr std::uint16_t CLOSE_INTERNAL = 1011;
-/** 应用自定义：没有先完成 debug.hello 或令牌不对。 */
+/** 应用自定义：没有先完成 debug.hello。 */
 inline constexpr std::uint16_t CLOSE_UNAUTHORIZED = 4001;
-/** 应用自定义：令牌已更换，连接被服务端关闭。 */
-inline constexpr std::uint16_t CLOSE_TOKEN_CHANGED = 4002;
 
 /** 帧解码器：按字节喂入，取出完整的消息；出错后不再产生消息。 */
 class FrameDecoder {

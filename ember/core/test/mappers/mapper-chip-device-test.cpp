@@ -58,6 +58,8 @@ class FakeDevice final : public hw::CartridgeDevice {
     if (name == "ready") return 1;
     throw std::out_of_range("没有这项状态");
   }
+  void saveState(hw::StateWriter& /*out*/) const override {}
+  void loadState(hw::StateReader& /*in*/) override {}
   void setEventListener(std::function<void(std::string_view)> value) override { listener = std::move(value); }
 
   std::vector<std::pair<std::string, bool>> reads;

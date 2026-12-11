@@ -158,6 +158,60 @@ void YuxingBoard::reset(bool power) {
   updateTextMode();
 }
 
+/* ---------------------------------------------------------------- 存档 */
+
+void YuxingBoard::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("YXBD"));
+  out.block(programRam_);
+  out.block(mmc3WorkRam_);
+  out.block(staticRam_);
+  out.block(characterRam_);
+  out.bytes(nametable_);
+  for (const Window& window : windows_) {
+    out.u8(static_cast<std::uint8_t>(window.kind));
+    out.u64(window.base);
+  }
+  out.u8(reg4800_);
+  out.u8(reg5500_);
+  out.u8(reg5501_);
+  out.u8(pageRegister_);
+  out.boolean(mmc3Mode_);
+  out.boolean(horizontalMirroring_);
+  text_.saveState(out);
+}
+
+void YuxingBoard::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("YXBD"));
+  in.fillBlock(programRam_);
+  in.fillBlock(mmc3WorkRam_);
+  in.fillBlock(staticRam_);
+  in.fillBlock(characterRam_);
+  in.bytes(nametable_);
+  for (Window& window : windows_) {
+    const std::uint8_t kind = in.u8();
+    if (kind > static_cast<std::uint8_t>(CpuLocation::Kind::StaticRam)) throw hw::StateReader::corrupt("窗口接的存储种类超出范围");
+    window.kind = static_cast<CpuLocation::Kind>(kind);
+    window.base = static_cast<std::size_t>(in.u64());
+    std::size_t size = 0;
+    switch (window.kind) {
+      case CpuLocation::Kind::Rom: size = rom_.size(); break;
+      case CpuLocation::Kind::ProgramRam: size = programRam_.size(); break;
+      case CpuLocation::Kind::Mmc3WorkRam: size = mmc3WorkRam_.size(); break;
+      case CpuLocation::Kind::StaticRam: size = staticRam_.size(); break;
+      case CpuLocation::Kind::None:
+      case CpuLocation::Kind::Register: break;
+    }
+    if (size != 0 && window.base > size - WINDOW_SIZE) throw hw::StateReader::corrupt("窗口指向的页超出范围");
+  }
+  reg4800_ = in.u8();
+  reg5500_ = in.u8();
+  reg5501_ = in.u8();
+  pageRegister_ = in.u8();
+  mmc3Mode_ = in.boolean();
+  horizontalMirroring_ = in.boolean();
+  text_.loadState(in);
+}
+
 /* ---------------------------------------------------------------- 窗口 */
 
 void YuxingBoard::setProgramRamWindows(std::size_t firstWindow, std::size_t first8kPage, std::size_t count) {

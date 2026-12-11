@@ -4,7 +4,7 @@
  * 说明：Disk II 软驱控制器的测试：非 .woz 盘的半字节索引读写（整半字节顺序读、紧读部分移位、
  *       久隔按整半字节跳过、整周期数不受行末拉长周期影响、写到读头下的半字节并写回镜像）、
  *       马达停转时锁存保持、检写保护把锁存器饱和、位级模型的移位态自由逐位写与写回镜像、
- *       .woz 盘的弱位。
+ *       .woz 盘的弱位、盘片数据前有文件头时的读写偏移与头里的锁定标志、苹果镜像的格式识别。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-30
@@ -16,6 +16,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -192,6 +194,137 @@ TEST(Disk2Nibble, SectorImageWriteGoesBackToTheSector) {
   }
 }
 
+/** 苹果 DOS 顺序、35 道的格式，盘片数据前面有 64 字节的文件头（2IMG 头的大小）。 */
+std::optional<d2::Format> chooseAppleDosWithHeader(std::span<const std::uint8_t> /*image*/) {
+  d2::Format format = d2::appleDosFormat(35);
+  format.dataOffset = 64;
+  return format;
+}
+
+/** 同上，文件头的锁定标志把盘片锁成写保护。 */
+std::optional<d2::Format> chooseAppleDosLocked(std::span<const std::uint8_t> /*image*/) {
+  d2::Format format = chooseAppleDosWithHeader({}).value();
+  format.locked = true;
+  return format;
+}
+
+/** 在第 0 道的逻辑扇区 3 写满递增值，经半字节逐个写进盘片（每个 32 个周期），写完离开写模式。 */
+void writeSector3(Rig& rig, const d2::Format& format) {
+  std::vector<std::uint8_t> sectors(format.trackBytes(), 0);
+  for (std::size_t index = 0; index < d2::SECTOR_SIZE; ++index) sectors[3 * d2::SECTOR_SIZE + index] = static_cast<std::uint8_t>(index);
+  const std::vector<std::uint8_t> nibbles = d2::bitsToNibbles(d2::encodeTrack(format, 0, sectors));
+  rig.disk.read(Q7_HIGH);
+  for (const std::uint8_t nibble : nibbles) {
+    rig.disk.write(Q6_HIGH, nibble);
+    rig.scheduler.advance(8);
+    rig.disk.read(Q6_LOW);
+  }
+  rig.disk.read(Q7_LOW);
+}
+
+TEST(Disk2Nibble, SectorImageWithAFileHeaderWritesBackPastTheHeader) {
+  const d2::Format format = d2::appleDosFormat(35);
+  std::vector<std::uint8_t> file(64, 0xEE);
+  file.resize(64 + format.imageSize(), 0);
+  Rig rig(std::move(file), chooseAppleDosWithHeader);
+  writeSector3(rig, format);
+  const std::vector<std::uint8_t>& image = rig.drive.image();
+  for (std::size_t index = 0; index < 64; ++index) ASSERT_EQ(image[index], 0xEE) << "文件头不动，偏移 " << index;
+  for (std::size_t index = 0; index < d2::SECTOR_SIZE; ++index) {
+    ASSERT_EQ(image[64 + 3 * d2::SECTOR_SIZE + index], static_cast<std::uint8_t>(index)) << "偏移 " << index;
+  }
+}
+
+TEST(Disk2Nibble, DiskLockedByTheFileHeaderKeepsItsSectors) {
+  const d2::Format format = d2::appleDosFormat(35);
+  Rig rig(std::vector<std::uint8_t>(64 + format.imageSize(), 0), chooseAppleDosLocked);
+  writeSector3(rig, format);
+  const std::vector<std::uint8_t>& image = rig.drive.image();
+  EXPECT_TRUE(std::all_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte == 0; })) << "锁定的盘片不能被写";
+}
+
+TEST(Disk2Nibble, DecodeTakesBytesZeroAndOneFromTheirLastCopyInTheAuxiliaryPart) {
+  // 第 0、1 个字节的低两位在数据场的辅助部分里写了两遍，真实磁盘上两遍可以不同，以最后一遍为准：
+  // 取低两位为 3 的一圈，把存放第一遍的半字节换成低两位为 0 的一圈里的同位置半字节。
+  const d2::Format format = d2::appleDosFormat(35);
+  const auto nibblesWithFirstBytes = [&format](std::uint8_t value) {
+    std::vector<std::uint8_t> sectors(format.trackBytes(), 0);
+    sectors[0] = value;
+    sectors[1] = value;
+    return d2::bitsToNibbles(d2::encodeTrack(format, 0, sectors));
+  };
+  std::vector<std::uint8_t> mixed = nibblesWithFirstBytes(3);
+  const std::vector<std::uint8_t> zeroed = nibblesWithFirstBytes(0);
+  std::size_t data = 0;
+  while (!(mixed[data] == 0xD5 && mixed[data + 1] == 0xAA && mixed[data + 2] == 0xAD)) ++data;
+  // 数据场的第 84、85 个半字节是第一遍所在的辅助值，第 86 个是接着异或的主体首字节
+  for (const std::size_t position : {84U, 85U, 86U}) mixed[data + 3 + position] = zeroed[data + 3 + position];
+  const std::vector<d2::DecodedSector> sectors = d2::decodeTrack(format, d2::nibblesToBits(mixed));
+  const auto first = std::find_if(sectors.begin(), sectors.end(), [](const d2::DecodedSector& sector) { return sector.logical == 0; });
+  ASSERT_NE(first, sectors.end());
+  EXPECT_EQ(first->data[0], 3);
+  EXPECT_EQ(first->data[1], 3);
+}
+
+// ---------------------------------------------------------------- 苹果镜像的格式识别
+
+/** 35 道的苹果镜像文件，第 17 道的 DOS 目录扇区 15 到 1 依次链接，扇区按 order 排列。 */
+std::vector<std::uint8_t> chainedDos33Image(const std::array<std::uint8_t, 16>& inverseOrder) {
+  std::vector<std::uint8_t> image(35 * 4096, 0);
+  for (unsigned sector = 1; sector < 16; ++sector) {
+    image[(17 * 16 + inverseOrder[ember::shared::APPLE_DOS_ORDER[sector]]) * 256 + 2] = static_cast<std::uint8_t>(sector - 1);
+  }
+  image[17 * 4096 + 1] = 17;
+  image[17 * 4096 + 0x27] = 122;
+  image[17 * 4096 + 0x34] = 35;
+  image[17 * 4096 + 0x35] = 16;
+  return image;
+}
+
+TEST(Disk2AppleFormat, Dos33DiskInProDosOrderIsNotTakenForDosOrderByItsVolumeTable) {
+  const auto format = d2::appleFormatOf(chainedDos33Image(ember::shared::APPLE_PRODOS_INVERSE));
+  ASSERT_TRUE(format.has_value());
+  EXPECT_EQ(format->logicalToPhysical, ember::shared::APPLE_PRODOS_ORDER);
+  const auto dos = d2::appleFormatOf(chainedDos33Image(ember::shared::APPLE_DOS_INVERSE));
+  ASSERT_TRUE(dos.has_value());
+  EXPECT_EQ(dos->logicalToPhysical, ember::shared::APPLE_DOS_ORDER);
+}
+
+TEST(Disk2AppleFormat, ImageWithoutADirectoryFallsBackToDosOrder) {
+  const auto format = d2::appleFormatOf(std::vector<std::uint8_t>(35 * 4096, 0));
+  ASSERT_TRUE(format.has_value());
+  EXPECT_EQ(format->logicalToPhysical, ember::shared::APPLE_DOS_ORDER);
+}
+
+TEST(Disk2AppleFormat, VariantSizesGiveTheirTrackCount) {
+  EXPECT_EQ(d2::appleFormatOf(std::vector<std::uint8_t>(143403, 0))->trackCount, 35U);
+  EXPECT_EQ(d2::appleFormatOf(std::vector<std::uint8_t>(143105, 0))->trackCount, 34U) << "残缺的镜像缺的磁道读作空白";
+  EXPECT_EQ(d2::appleFormatOf(std::vector<std::uint8_t>(38 * 4096, 0))->trackCount, 38U);
+  EXPECT_FALSE(d2::appleFormatOf(std::vector<std::uint8_t>(143365, 0)).has_value());
+}
+
+TEST(Disk2AppleFormat, Img2HeaderGivesTheDataOffsetOrderVolumeAndLock) {
+  std::vector<std::uint8_t> file(64, 0);
+  file[0] = '2';
+  file[1] = 'I';
+  file[2] = 'M';
+  file[3] = 'G';
+  file[8] = 64;
+  file[12] = 1;  // ProDOS 顺序
+  file[19] = 0x80;  // 锁定
+  file[24] = 64;
+  const std::size_t length = 35 * 4096;
+  file[28] = static_cast<std::uint8_t>(length);
+  file[29] = static_cast<std::uint8_t>(length >> 8);
+  file[30] = static_cast<std::uint8_t>(length >> 16);
+  file.resize(64 + length, 0);
+  const auto format = d2::appleFormatOf(file);
+  ASSERT_TRUE(format.has_value());
+  EXPECT_EQ(format->dataOffset, 64U);
+  EXPECT_EQ(format->logicalToPhysical, ember::shared::APPLE_PRODOS_ORDER) << "头里声明的顺序优先于内容";
+  EXPECT_TRUE(format->locked);
+}
+
 TEST(Disk2Lss, MotorOffHoldsTheLatchAndWriteProtectCheck) {
   Rig rig;
   rig.disk.read(MOTOR_OFF);  // 马达关：延迟停转
@@ -286,6 +419,90 @@ TEST(Disk2Lss, WozWeakBitsRandomizeAfterFourZeroBits) {
     if (disk.read(Q6_LOW).value() != 0xF0) leftF0 = true;
   }
   EXPECT_TRUE(leftF0) << "弱位区应读出随机的位，不是恒定的值";
+}
+
+// ---------------------------------------------------------------- 两个驱动器
+
+constexpr unsigned DRIVE_1 = 10;
+constexpr unsigned DRIVE_2 = 11;
+
+/** 接了两个驱动器：驱动器 1 的盘片开头是 D5 AA，驱动器 2 的盘片开头是 11 22；构造时选中驱动器 1，马达已开。 */
+struct TwoDriveRig {
+  TwoDriveRig() : disk(scheduler, 1.0, 1'000'000, chooseTest) {
+    std::vector<std::uint8_t> first = zeroImage();
+    first[0] = 0xD5;
+    first[1] = 0xAA;
+    std::vector<std::uint8_t> second = zeroImage();
+    second[0] = 0x11;
+    second[1] = 0x22;
+    driveA.insertImage(std::move(first), false, "a.nib");
+    driveB.insertImage(std::move(second), false, "b.nib");
+    disk.attachDrive(&driveA, 0);
+    disk.attachDrive(&driveB, 1);
+    disk.reset(true);
+    disk.read(MOTOR_ON);
+  }
+
+  std::uint8_t latch() { return disk.read(Q6_LOW).value(); }
+
+  MasterScheduler scheduler;
+  StandardFloppyDrive driveA;
+  StandardFloppyDrive driveB;
+  Disk2 disk;
+};
+
+TEST(Disk2TwoDrives, TheSelectedDriveGivesItsOwnDisk) {
+  TwoDriveRig rig;
+  rig.scheduler.advance(8);
+  EXPECT_EQ(rig.latch(), 0xD5);
+  rig.disk.read(DRIVE_2);
+  rig.scheduler.advance(8);
+  EXPECT_EQ(rig.latch(), 0x11) << "选了驱动器 2，读到的是它盘片的第一个半字节";
+  rig.scheduler.advance(8);
+  EXPECT_EQ(rig.latch(), 0x22);
+}
+
+TEST(Disk2TwoDrives, WritingGoesToTheSelectedDriveOnly) {
+  TwoDriveRig rig;
+  rig.disk.read(DRIVE_2);
+  rig.scheduler.advance(8);
+  ASSERT_EQ(rig.latch(), 0x11);  // 读头在下标 1
+  rig.disk.read(Q7_HIGH);
+  rig.disk.write(Q6_HIGH, 0x99);
+  rig.scheduler.advance(8);
+  rig.disk.read(Q6_LOW);
+  rig.disk.read(Q7_LOW);
+  EXPECT_EQ(rig.driveB.image()[1], 0x99);
+  EXPECT_EQ(rig.driveA.image()[1], 0xAA) << "驱动器 1 的盘片不受影响";
+}
+
+TEST(Disk2TwoDrives, EachDriveKeepsItsOwnHeadPosition) {
+  TwoDriveRig rig;
+  rig.disk.read(DRIVE_2);
+  // 相位 1 开关、相位 2 开关：读头走一个整磁道
+  rig.disk.read(3);
+  rig.disk.read(2);
+  rig.disk.read(5);
+  rig.disk.read(4);
+  EXPECT_EQ(rig.disk.halfTrack(), 2U);
+  EXPECT_EQ(rig.driveB.cylinder(), 1U);
+  EXPECT_EQ(rig.driveA.cylinder(), 0U) << "步进只动选中的驱动器";
+  rig.disk.read(DRIVE_1);
+  EXPECT_EQ(rig.disk.halfTrack(), 0U);
+  rig.disk.read(DRIVE_2);
+  EXPECT_EQ(rig.disk.halfTrack(), 2U) << "切回来读头还在原处";
+}
+
+TEST(Disk2TwoDrives, OnlyTheSelectedDriveSpins) {
+  TwoDriveRig rig;
+  EXPECT_TRUE(rig.driveA.motorRunning());
+  EXPECT_FALSE(rig.driveB.motorRunning());
+  rig.disk.read(DRIVE_2);
+  EXPECT_FALSE(rig.driveA.motorRunning());
+  EXPECT_TRUE(rig.driveB.motorRunning());
+  rig.disk.read(DRIVE_1);
+  EXPECT_TRUE(rig.driveA.motorRunning());
+  EXPECT_FALSE(rig.driveB.motorRunning());
 }
 
 }  // namespace

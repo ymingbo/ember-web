@@ -19,8 +19,12 @@
 #include "contracts/cartridges/cartridge-error.hpp"
 #include "shared/errors/core-error.hpp"
 #include "shared/hash/crc32.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::cartridges {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace {
 
@@ -61,9 +65,9 @@ std::optional<std::uint64_t> nes2Size(unsigned low, unsigned highNibble, std::ui
 }  // namespace
 
 CartridgeImage parseInes(std::span<const std::uint8_t> file) {
-  if (startsWith(file, {'U', 'N', 'I', 'F'})) throw shared::CoreError(cart_error::ERROR_UNSUPPORTED_FORMAT, "这是 UNIF 格式的文件，暂不支持，请先转换为 iNES 格式");
-  if (startsWith(file, {'F', 'D', 'S', 0x1A})) throw shared::CoreError(cart_error::ERROR_UNSUPPORTED_FORMAT, "这是 FDS 磁盘镜像，不是卡带文件，暂不支持");
-  if (file.size() < HEADER_SIZE || !startsWith(file, {'N', 'E', 'S', 0x1A})) throw shared::CoreError(cart_error::ERROR_NOT_INES, "不是 NES 文件：文件开头应为 \"NES\" 加 1A，请确认选择的是 .nes 卡带文件");
+  if (startsWith(file, {'U', 'N', 'I', 'F'})) throw shared::CoreError(cart_error::ERROR_UNSUPPORTED_FORMAT, tr("这是 UNIF 格式的文件，暂不支持，请先转换为 iNES 格式"));
+  if (startsWith(file, {'F', 'D', 'S', 0x1A})) throw shared::CoreError(cart_error::ERROR_UNSUPPORTED_FORMAT, tr("这是 FDS 磁盘镜像，不是卡带文件，暂不支持"));
+  if (file.size() < HEADER_SIZE || !startsWith(file, {'N', 'E', 'S', 0x1A})) throw shared::CoreError(cart_error::ERROR_NOT_INES, tr("不是 NES 文件：文件开头应为 \"NES\" 加 1A，请确认选择的是 .nes 卡带文件"));
 
   const std::uint8_t flags6 = file[6];
   const std::uint8_t flags7 = file[7];
@@ -83,9 +87,9 @@ CartridgeImage parseInes(std::span<const std::uint8_t> file) {
 
   const std::uint64_t required = HEADER_SIZE + trainerSize + sizes.prg + sizes.chr;
   if (file.size() < required) {
-    throw shared::CoreError(cart_error::ERROR_TRUNCATED, "文件被截断：文件头声明的内容共 " + std::to_string(required) + " 字节，文件只有 " + std::to_string(file.size()) + " 字节");
+    throw shared::CoreError(cart_error::ERROR_TRUNCATED, trf("文件被截断：文件头声明的内容共 {required} 字节，文件只有 {file} 字节", {{"required", required}, {"file", file.size()}}));
   }
-  if (sizes.prg == 0) throw shared::CoreError(cart_error::ERROR_INVALID_HEADER, "文件头不合法：PRG 大小为 0");
+  if (sizes.prg == 0) throw shared::CoreError(cart_error::ERROR_INVALID_HEADER, tr("文件头不合法：PRG 大小为 0"));
 
   CartridgeImage image;
   auto& description = image.description;
@@ -101,6 +105,14 @@ CartridgeImage parseInes(std::span<const std::uint8_t> file) {
   description.battery = (flags6 & 0x02U) != 0;
   description.trainer = trainerSize != 0;
   description.nes20 = nes2;
+  if (nes2) {
+    const unsigned timing = file[12] & 3U;
+    if (timing == 1) description.region = contracts::hardware::Region::Pal;
+    else if (timing == 3) description.region = contracts::hardware::Region::Dendy;
+  } else if ((file[9] & 1U) != 0 && std::all_of(file.begin() + 11, file.begin() + 16, [](std::uint8_t byte) { return byte == 0; })) {
+    // 旧头的后几个字节常被写进别的内容（如 DiskDude!），不全是 0 时不信第 9 字节。
+    description.region = contracts::hardware::Region::Pal;
+  }
   if (nes2) {
     // 字节 10、11 的每个半字节是 64 << n 字节，0 表示没有。
     const auto ramSize = [](unsigned nibble) { return nibble == 0 ? 0U : 64U << nibble; };

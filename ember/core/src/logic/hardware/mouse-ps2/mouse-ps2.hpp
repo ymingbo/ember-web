@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <initializer_list>
 
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/motion/motion-accumulator.hpp"
 
 namespace ember::logic::hardware {
@@ -67,8 +68,84 @@ class MousePs2 final {
   /** 读 $4017 的位 0：true 表示被选的那根线为低。 */
   [[nodiscard]] bool read(std::uint64_t now);
 
+  /** 存档：总线状态、收发的时刻与位、还没取走的位移与按键；包里的位移顺序由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSP2"));
+    out.u8(static_cast<std::uint8_t>(state_));
+    out.u8(out_);
+    out.u64(requestAt_);
+    out.boolean(requestPending_);
+    out.u64(receiveStart_);
+    out.u32(receiveNext_);
+    out.u16(receiveBits_);
+    out.u64(transmitStart_);
+    out.u32(transmitLength_);
+    out.bytes(transmitData_);
+    out.i32(accumulated_.x());
+    out.i32(accumulated_.y());
+    out.i32(windowX_);
+    out.i32(windowY_);
+    out.i32(releasedX_);
+    out.i32(releasedY_);
+    out.u64(windowStart_);
+    out.i32(replyX_);
+    out.i32(replyY_);
+    out.u8(buttons_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSP2"));
+    const std::uint8_t state = in.u8();
+    const std::uint8_t out = in.u8();
+    const std::uint64_t requestAt = in.u64();
+    const bool requestPending = in.boolean();
+    const std::uint64_t receiveStart = in.u64();
+    const std::uint32_t receiveNext = in.u32();
+    const std::uint16_t receiveBits = in.u16();
+    const std::uint64_t transmitStart = in.u64();
+    const std::uint32_t transmitLength = in.u32();
+    std::array<std::uint8_t, 4> transmitData{};
+    in.bytes(transmitData);
+    const int accumulatedX = in.i32();
+    const int accumulatedY = in.i32();
+    const int windowX = in.i32();
+    const int windowY = in.i32();
+    const int releasedX = in.i32();
+    const int releasedY = in.i32();
+    const std::uint64_t windowStart = in.u64();
+    const int replyX = in.i32();
+    const int replyY = in.i32();
+    const std::uint8_t buttons = in.u8();
+    if (state > static_cast<std::uint8_t>(State::Transmit) || transmitLength > transmitData.size() || receiveNext > MAX_RECEIVE_PULSE) {
+      throw contracts::hardware::StateReader::corrupt("PS/2 鼠标的收发进度超出范围");
+    }
+    state_ = static_cast<State>(state);
+    out_ = out;
+    requestAt_ = requestAt;
+    requestPending_ = requestPending;
+    receiveStart_ = receiveStart;
+    receiveNext_ = receiveNext;
+    receiveBits_ = receiveBits;
+    transmitStart_ = transmitStart;
+    transmitLength_ = transmitLength;
+    transmitData_ = transmitData;
+    accumulated_.clear();
+    accumulated_.add(accumulatedX, accumulatedY);
+    windowX_ = windowX;
+    windowY_ = windowY;
+    releasedX_ = releasedX;
+    releasedY_ = releasedY;
+    windowStart_ = windowStart;
+    replyX_ = replyX;
+    replyY_ = replyY;
+    buttons_ = buttons;
+  }
+
  private:
   enum class State : std::uint8_t { Idle, Receive, Transmit };
+
+  /** 读档时收命令的下一个脉冲序号的上限（一帧 12 个脉冲）。 */
+  static constexpr unsigned MAX_RECEIVE_PULSE = 16;
 
   void releaseMovement(std::uint64_t now);
   void addMovement(int dx, int dy, std::uint64_t now);

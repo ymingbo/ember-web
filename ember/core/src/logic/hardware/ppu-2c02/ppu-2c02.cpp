@@ -420,6 +420,9 @@ std::uint8_t Ppu2c02::readVram(std::uint16_t address) { return bus_.read(static_
 
 void Ppu2c02::saveState(hw::StateWriter& out) const {
   out.section(hw::stateTag("PPU_"));
+  out.i32(options_.scanlinesPerFrame);
+  out.i32(options_.vblankLine);
+  out.boolean(options_.oddFrameSkip);
   out.i32(preRenderLine_);
   out.i32(vblankStartIndex_);
   out.boolean(pendingTiming_.has_value());
@@ -486,6 +489,13 @@ void Ppu2c02::saveState(hw::StateWriter& out) const {
 
 void Ppu2c02::loadState(hw::StateReader& in) {
   in.section(hw::stateTag("PPU_"));
+  const int scanlinesPerFrame = in.i32();
+  const int vblankLine = in.i32();
+  const bool oddFrameSkip = in.boolean();
+  if (vblankLine < 241 || scanlinesPerFrame <= vblankLine) throw hw::StateReader::corrupt("PPU 的每帧行数或 vblank 起始行超出合理范围");
+  options_.scanlinesPerFrame = scanlinesPerFrame;
+  options_.vblankLine = vblankLine;
+  options_.oddFrameSkip = oddFrameSkip;
   preRenderLine_ = in.i32();
   vblankStartIndex_ = in.i32();
   pendingTiming_.reset();

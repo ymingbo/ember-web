@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "contracts/hardware/audio-debug.hpp"
 #include "contracts/hardware/clock.hpp"
 #include "contracts/hardware/cpu-bus.hpp"
 #include "contracts/hardware/device.hpp"
@@ -36,7 +37,7 @@
 namespace ember::logic::hardware {
 
 /** 经典 FC 的 APU。 */
-class Apu2a03 final : public contracts::hardware::Device {
+class Apu2a03 final : public contracts::hardware::Device, public contracts::hardware::AudioDebugPort {
  public:
   /** 输出的采样率（赫兹）。 */
   static constexpr unsigned SAMPLE_RATE = 48000;
@@ -88,6 +89,15 @@ class Apu2a03 final : public contracts::hardware::Device {
   /** 当前混音电平（0 到约 1，未经带限与直流阻断）。 */
   [[nodiscard]] double mixLevel() const { return level_; }
 
+  // AudioDebugPort
+  [[nodiscard]] std::vector<contracts::hardware::AudioChannelState> channelStates() const override;
+  /**
+   * 被静音的声道：位 0 方波 1、位 1 方波 2、位 2 三角波、
+   * 位 3 噪声、位 4 DMC；静音的声道照常运行，只是不进混音。
+   */
+  void setMuteMask(std::uint32_t mask) override;
+  [[nodiscard]] std::uint32_t muteMask() const override { return muteMask_; }
+
   /**
    * 存档：各通道、帧计数器、混音与采样器的状态和等待中的事件；
    * 还没有被取走的声音采样不存，读档后从空缓冲重新开始。
@@ -110,6 +120,8 @@ class Apu2a03 final : public contracts::hardware::Device {
   void startDmcDma();
   void updateOutput();
   [[nodiscard]] double computeLevel(unsigned& key) const;
+  /** 现在进混音的各声道输出（被静音的为 0）合成的整数键。 */
+  [[nodiscard]] unsigned mixKey() const;
   void syncIrq();
   void scheduleWake();
   void trimPending();
@@ -149,6 +161,8 @@ class Apu2a03 final : public contracts::hardware::Device {
   double level_{0};
   unsigned lastKey_{0};
   std::array<double, 31> pulseTable_{};
+  /** 被调试静音的声道，见 setMuteMask；不属于存档。 */
+  std::uint32_t muteMask_{0};
 
   contracts::hardware::EventId wakeEvent_{contracts::hardware::NO_EVENT};
   contracts::hardware::EventId dmaReadEvent_{contracts::hardware::NO_EVENT};

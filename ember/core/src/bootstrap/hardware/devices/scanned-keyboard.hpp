@@ -75,6 +75,10 @@ class ScannedKeyboardDevice final : public contracts::hardware::PortDevice {
 
   void releaseAll() override { keyboard_.releaseAll(); }
 
+  void saveState(contracts::hardware::StateWriter& out) const override { keyboard_.saveState(out); }
+
+  void loadState(contracts::hardware::StateReader& in) override { keyboard_.loadState(in); }
+
  private:
   /** 键盘。 */
   Keyboard keyboard_;

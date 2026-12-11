@@ -19,6 +19,7 @@
 
 #include <cstdint>
 
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/motion/motion-accumulator.hpp"
 
 namespace ember::logic::hardware {
@@ -57,6 +58,31 @@ class MouseSubor24 final {
 
   /** 包是否还有没有读走的位。 */
   [[nodiscard]] bool shifting() const { return bitPosition_ < PACKET_BITS; }
+
+  /** 存档：正在移出的包与位置、还没放进包里的位移与按键。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("MSS4"));
+    out.u32(packet_);
+    out.u32(bitPosition_);
+    out.i32(motion_.x());
+    out.i32(motion_.y());
+    out.u8(buttons_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("MSS4"));
+    const std::uint32_t packet = in.u32();
+    const std::uint32_t bitPosition = in.u32();
+    const int x = in.i32();
+    const int y = in.i32();
+    const std::uint8_t buttons = in.u8();
+    if (bitPosition > PACKET_BITS) throw contracts::hardware::StateReader::corrupt("串口鼠标的位置超出范围");
+    packet_ = packet;
+    bitPosition_ = bitPosition;
+    motion_.clear();
+    motion_.add(x, y);
+    buttons_ = buttons;
+  }
 
  private:
   /** 是否把包里两个位移的大小取反送出。 */

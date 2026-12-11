@@ -22,6 +22,8 @@
 
 namespace ember::contracts::hardware {
 
+class MediaRestorer;
+
 /** 镜像里尚未写回文件的字节区间：[begin, end)，begin 不小于 end 时为空。 */
 struct FloppyDirtyRange {
   std::size_t begin{0};
@@ -158,6 +160,12 @@ class FloppyDrive {
 
   /** 盘片是否被 suspendMedia 暂时取出（镜像还在）。 */
   [[nodiscard]] virtual bool mediaSuspended() const = 0;
+
+  /** 读档时用的介质还原；没有挂上时为空。 */
+  [[nodiscard]] virtual MediaRestorer* restorer() const { return nullptr; }
+
+  /** 挂上介质还原（组装阶段，由介质服务设置）；传空取消。 */
+  virtual void setRestorer(MediaRestorer* restorer) { static_cast<void>(restorer); }
 };
 
 /** 独立于主机的全部软驱驱动器，按编号排列（0 是软驱 A，1 是软驱 B）；作为服务提供给介质与文件管理。 */

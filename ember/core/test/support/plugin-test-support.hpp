@@ -148,6 +148,8 @@ class RecordingDevice final : public contracts::hardware::CartridgeDevice {
     const auto found = states.find(name);
     return found == states.end() ? 0 : found->second;
   }
+  void saveState(contracts::hardware::StateWriter& /*out*/) const override {}
+  void loadState(contracts::hardware::StateReader& /*in*/) override {}
   void setEventListener(std::function<void(std::string_view)> value) override { listener = std::move(value); }
 
   /** 测试用：设备发出事件 name。 */

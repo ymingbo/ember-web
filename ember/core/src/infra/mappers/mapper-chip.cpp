@@ -375,7 +375,8 @@ void MapperChip::applyDeclaredReset() {
   if (manifest.tape->timer && manifest.tape->timer->irq) mixer_.set(scriptIrq_, false);
   if (tape_ != nullptr && manifest.tape->comparator) {
     const TapeComparatorDecl& comparator = *manifest.tape->comparator;
-    tape_->setComparator(hw::TapeComparator{static_cast<std::int16_t>(comparator.low), static_cast<std::int16_t>(comparator.high), comparator.invert, static_cast<std::uint16_t>(comparator.adaptiveMs)});
+    tapeComparator_ = hw::TapeComparator{static_cast<std::int16_t>(comparator.low), static_cast<std::int16_t>(comparator.high), comparator.invert, static_cast<std::uint16_t>(comparator.adaptiveMs)};
+    tape_->setComparator(tapeComparator_);
   }
 }
 
@@ -396,7 +397,9 @@ std::vector<contracts::mappers::StorageSummary> MapperChip::storageList() const 
   const auto& decls = plugin_->manifest.storage;
   for (std::size_t index = 0; index < decls.size(); ++index) {
     const StorageBlock& block = *storages_[index];
-    list.push_back({decls[index].id, block.kind(), block.size(), block.battery()});
+    std::string section;
+    if (block.kind() == hw::StorageKind::Rom && !decls[index].ram) section = decls[index].from == StorageSource::FilePrg ? "prg" : "chr";
+    list.push_back({decls[index].id, block.kind(), block.size(), block.battery(), section});
   }
   return list;
 }
@@ -415,6 +418,16 @@ bool MapperChip::pokeStorage(std::string_view id, std::size_t offset, std::uint8
   return offset < block.size() && block.write(offset, value);
 }
 
+bool MapperChip::patchStorage(std::string_view id, std::size_t offset, std::uint8_t value) {
+  const auto& decls = plugin_->manifest.storage;
+  const auto found = std::find_if(decls.begin(), decls.end(), [&](const StorageDecl& item) { return item.id == id; });
+  if (found == decls.end()) return false;
+  StorageBlock& block = *storages_[static_cast<std::size_t>(found - decls.begin())];
+  if (offset >= block.size()) return false;
+  block.patchAt(offset, value);
+  return true;
+}
+
 std::vector<std::string> MapperChip::stateNames() const {
   std::vector<std::string> names;
   for (const StateDecl& decl : plugin_->manifest.state) names.push_back(decl.name);
@@ -431,9 +444,6 @@ std::optional<std::uint32_t> MapperChip::state(std::string_view name) const {
 /* ---------------------------------------------------------------- 存档与读档 */
 
 void MapperChip::saveState(hw::StateWriter& out) const {
-  if (!circuits_.empty() || !declaredDevices_.empty() || tapeListening_) {
-    throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "插件 " + plugin_->manifest.id + " 用到了电路、设备或磁带，暂不支持存档");
-  }
   const auto storageIndex = [&](const StorageBlock* block) -> std::uint32_t {
     for (std::size_t index = 0; index < storages_.size(); ++index) {
       if (storages_[index].get() == block) return static_cast<std::uint32_t>(index);
@@ -480,12 +490,21 @@ void MapperChip::saveState(hw::StateWriter& out) const {
     if (scheduler_ != nullptr) hw::saveEvent(out, *scheduler_, slot.event);
     else out.boolean(false);
   }
+  out.u32(static_cast<std::uint32_t>(circuits_.size()));
+  for (const CircuitSlot& slot : circuits_) {
+    out.text(slot.id);
+    slot.circuit->saveState(out);
+  }
+  out.boolean(tape_ != nullptr);
+  if (tape_ != nullptr) {
+    out.i32(tapeComparator_.low);
+    out.i32(tapeComparator_.high);
+    out.boolean(tapeComparator_.invert);
+    out.u16(tapeComparator_.adaptiveMs);
+  }
 }
 
 void MapperChip::loadState(hw::StateReader& in) {
-  if (!circuits_.empty() || !declaredDevices_.empty() || tapeListening_) {
-    throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "插件 " + plugin_->manifest.id + " 用到了电路、设备或磁带，暂不支持读档");
-  }
   const auto storageAt = [&](std::uint32_t index) -> StorageBlock* {
     if (index == NO_STORAGE) return nullptr;
     if (index >= storages_.size()) throw hw::StateReader::corrupt("存储区的编号超出范围");
@@ -542,6 +561,21 @@ void MapperChip::loadState(hw::StateReader& in) {
       throw hw::StateReader::corrupt("存档里有计时事件，但这台主机没有调度器");
     }
     timers_.push_back(std::move(slot));
+  }
+  if (in.u32() != circuits_.size()) throw hw::StateReader::corrupt("卡带的电路数量与存档不同");
+  for (CircuitSlot& slot : circuits_) {
+    if (in.text() != slot.id) throw hw::StateReader::corrupt("卡带的电路与存档不同");
+    slot.circuit->loadState(in);
+  }
+  if (in.boolean() != (tape_ != nullptr)) throw hw::StateReader::corrupt("主机是否接着磁带机与存档不同");
+  if (tape_ != nullptr) {
+    const std::int32_t low = in.i32();
+    const std::int32_t high = in.i32();
+    const bool invert = in.boolean();
+    const std::uint16_t adaptiveMs = in.u16();
+    if (low < INT16_MIN || low > INT16_MAX || high < INT16_MIN || high > INT16_MAX) throw hw::StateReader::corrupt("磁带比较器的门限超出范围");
+    tapeComparator_ = hw::TapeComparator{static_cast<std::int16_t>(low), static_cast<std::int16_t>(high), invert, adaptiveMs};
+    tape_->setComparator(tapeComparator_);
   }
   failure_.reset();
 }
@@ -988,7 +1022,8 @@ bool MapperChip::tapeLevel() {
 
 void MapperChip::tapeSetComparator(std::int16_t low, std::int16_t high, bool invert) {
   if (tape_ == nullptr) throw ScriptArgumentError("当前主机没有磁带机");
-  tape_->setComparator(hw::TapeComparator{low, high, invert});
+  tapeComparator_ = hw::TapeComparator{low, high, invert};
+  tape_->setComparator(tapeComparator_);
 }
 
 /** 脚本的 ctx.device(id).read/peek：设备没有这个寄存器时换成脚本参数错误。 */

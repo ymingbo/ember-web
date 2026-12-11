@@ -15,8 +15,11 @@
 
 #include "contracts/output/output-settings.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::output {
+
+using ::ember::i18n::tr;
 
 namespace {
 
@@ -52,7 +55,7 @@ LocalOutputService::LocalOutputService(std::shared_ptr<platform::AudioOutput> au
 }
 
 contracts::output::OutputSetVolumeResult LocalOutputService::setVolume(std::optional<std::int64_t> volume, std::optional<bool> muted) {
-  if (volume.has_value() && (*volume < 0 || *volume > MAX_VOLUME)) throw shared::SchemaError("音量必须在 0 到 100 之间");
+  if (volume.has_value() && (*volume < 0 || *volume > MAX_VOLUME)) throw shared::SchemaError(tr("音量必须在 0 到 100 之间"));
   contracts::output::OutputSetVolumeResult result;
   bool volumeChanged = false;
   {

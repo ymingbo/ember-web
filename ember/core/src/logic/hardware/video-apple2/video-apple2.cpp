@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/video-apple2/apple2-font.hpp"
 
 namespace ember::logic::hardware {
@@ -77,6 +78,40 @@ VideoApple2::VideoApple2(hw::Scheduler& scheduler, const Apple2VideoSource& sour
       cycleTicks_((lineTicks - stretchTicks) / CYCLES_PER_LINE),
       lastCycleTicks_(cycleTicks_ + stretchTicks),
       pixels_(static_cast<std::size_t>(FRAME_WIDTH) * FRAME_HEIGHT, BLACK) {}
+
+void VideoApple2::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("VA2V"));
+  hw::saveEvent(out, scheduler_, event_);
+  out.i64(frameStart_);
+  out.i32(line_);
+  out.i32(cycleInLine_);
+  out.boolean(colorEnabled_);
+  out.u64(frameCount_);
+  out.u32(static_cast<std::uint32_t>(pixels_.size()));
+  out.bytes({reinterpret_cast<const std::uint8_t*>(pixels_.data()), pixels_.size() * sizeof(std::uint32_t)});
+  out.bytes(hiresSignal_);
+  out.i32(hiresScanPos_);
+  out.u32(hiresPrevColor_);
+  out.i32(hiresPrevEnd_);
+  out.u8(hiresPrevLast_);
+}
+
+void VideoApple2::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("VA2V"));
+  event_ = hw::loadEvent(in, scheduler_, *this);
+  frameStart_ = in.i64();
+  line_ = in.i32();
+  cycleInLine_ = in.i32();
+  colorEnabled_ = in.boolean();
+  frameCount_ = in.u64();
+  pixels_.resize(in.count(1U << 24U));
+  in.bytes({reinterpret_cast<std::uint8_t*>(pixels_.data()), pixels_.size() * sizeof(std::uint32_t)});
+  in.bytes(hiresSignal_);
+  hiresScanPos_ = in.i32();
+  hiresPrevColor_ = in.u32();
+  hiresPrevEnd_ = in.i32();
+  hiresPrevLast_ = in.u8();
+}
 
 void VideoApple2::reset(bool power) {
   if (event_ != hw::NO_EVENT) scheduler_.cancel(event_);

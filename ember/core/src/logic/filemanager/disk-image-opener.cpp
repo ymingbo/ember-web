@@ -26,8 +26,13 @@
 #include "logic/filemanager/pyramid-file-system.hpp"
 #include "shared/disk/apple-image-container.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
+using ::ember::i18n::trNoop;
 
 namespace api = contracts::filemanager;
 
@@ -74,10 +79,10 @@ std::unique_ptr<api::DiskFileSystem> openApple(std::vector<std::uint8_t>& image,
 void describeUnopenable(const std::vector<std::uint8_t>& image, IdentifiedImage& result) {
   if (!image.empty() && std::all_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte == 0; })) {
     result.formatId = "blank";
-    result.formatName = "空白（未格式化）";
+    result.formatName = tr("空白（未格式化）");
   } else {
     result.formatId = "unknown";
-    result.formatName = shared::appleSectorTrackCount(shared::parseAppleContainer(image).dataSize) != 0 ? "无文件系统的数据盘" : "未识别";
+    result.formatName = shared::appleSectorTrackCount(shared::parseAppleContainer(image).dataSize) != 0 ? tr("无文件系统的数据盘") : tr("未识别");
   }
 }
 
@@ -94,11 +99,11 @@ struct FatBlankParameters {
   std::uint16_t heads;
 };
 
-constexpr FatBlankParameters FAT_BLANKS[] = {{"fat1440", "3.5 英寸 1.44 MB（FAT12）", 2880, 1, 224, 0xF0, 9, 18, 2},
-                                             {"fat720", "3.5 英寸 720 KB（FAT12）", 1440, 2, 112, 0xF9, 3, 9, 2},
-                                             {"fat2880", "3.5 英寸 2.88 MB（FAT12）", 5760, 2, 240, 0xF0, 9, 36, 2},
-                                             {"fat1200", "5.25 英寸 1.2 MB（FAT12）", 2400, 1, 224, 0xF9, 7, 15, 2},
-                                             {"fat360", "5.25 英寸 360 KB（FAT12）", 720, 2, 112, 0xFD, 2, 9, 2}};
+constexpr FatBlankParameters FAT_BLANKS[] = {{"fat1440", trNoop("3.5 英寸 1.44 MB（FAT12）"), 2880, 1, 224, 0xF0, 9, 18, 2},
+                                             {"fat720", trNoop("3.5 英寸 720 KB（FAT12）"), 1440, 2, 112, 0xF9, 3, 9, 2},
+                                             {"fat2880", trNoop("3.5 英寸 2.88 MB（FAT12）"), 5760, 2, 240, 0xF0, 9, 36, 2},
+                                             {"fat1200", trNoop("5.25 英寸 1.2 MB（FAT12）"), 2400, 1, 224, 0xF9, 7, 15, 2},
+                                             {"fat360", trNoop("5.25 英寸 360 KB（FAT12）"), 720, 2, 112, 0xFD, 2, 9, 2}};
 
 std::vector<std::uint8_t> createFatBlank(const FatBlankParameters& parameters) {
   std::vector<std::uint8_t> image(static_cast<std::size_t>(parameters.sectors) * FAT_SECTOR_SIZE, 0);
@@ -164,7 +169,7 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
           }
         }
         result.formatId = "pyramid";
-        result.formatName = "金字塔 DOS（认不出目录）";
+        result.formatName = tr("金字塔 DOS（认不出目录）");
         return result;
       }
       if (std::optional<std::vector<std::uint8_t>> decoded = codec->decode(bitstream, bitExtension)) {
@@ -204,12 +209,12 @@ IdentifiedImage identifyImage(std::vector<std::uint8_t>& image, std::string_view
 const std::vector<BlankImageKind>& blankImageKinds() {
   static const std::vector<BlankImageKind> kinds = [] {
     std::vector<BlankImageKind> result;
-    for (const FatBlankParameters& parameters : FAT_BLANKS) result.push_back(BlankImageKind{parameters.id, parameters.title, "img"});
-    result.push_back(BlankImageKind{"appledos33", "5.25 英寸 140 KB（Apple DOS 3.3）", "dsk"});
-    result.push_back(BlankImageKind{"appledos33_160", "5.25 英寸 160 KB（Apple DOS 3.3）", "dsk"});
-    result.push_back(BlankImageKind{"prodos", "5.25 英寸 140 KB（ProDOS）", "po"});
-    result.push_back(BlankImageKind{"prodos_160", "5.25 英寸 160 KB（ProDOS）", "po"});
-    result.push_back(BlankImageKind{"pyramid", "5.25 英寸 140 KB（金字塔 PEC-9588）", "dsk"});
+    for (const FatBlankParameters& parameters : FAT_BLANKS) result.push_back(BlankImageKind{parameters.id, tr(parameters.title), "img"});
+    result.push_back(BlankImageKind{"appledos33", tr("5.25 英寸 140 KB（Apple DOS 3.3）"), "dsk"});
+    result.push_back(BlankImageKind{"appledos33_160", tr("5.25 英寸 160 KB（Apple DOS 3.3）"), "dsk"});
+    result.push_back(BlankImageKind{"prodos", tr("5.25 英寸 140 KB（ProDOS）"), "po"});
+    result.push_back(BlankImageKind{"prodos_160", tr("5.25 英寸 160 KB（ProDOS）"), "po"});
+    result.push_back(BlankImageKind{"pyramid", tr("5.25 英寸 140 KB（金字塔 PEC-9588）"), "dsk"});
     return result;
   }();
   return kinds;
@@ -241,7 +246,7 @@ std::vector<std::uint8_t> createBlankImage(const std::string& kindId) {
     }
     return image;
   }
-  throw shared::CoreError(api::ERROR_UNSUPPORTED, "没有这种空白镜像：" + kindId);
+  throw shared::CoreError(api::ERROR_UNSUPPORTED, trf("没有这种空白镜像：{kindId}", {{"kindId", kindId}}));
 }
 
 }  // namespace ember::logic::filemanager

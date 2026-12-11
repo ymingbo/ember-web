@@ -62,6 +62,8 @@ class StandardFloppyDrive final : public contracts::hardware::FloppyDrive {
   bool suspendMedia() override;
   bool restoreMedia() override;
   [[nodiscard]] bool mediaSuspended() const override { return suspended_; }
+  [[nodiscard]] contracts::hardware::MediaRestorer* restorer() const override { return restorer_; }
+  void setRestorer(contracts::hardware::MediaRestorer* restorer) override { restorer_ = restorer; }
 
   /** 马达开关变化时调用（参数是马达是否在转）；由接入的主机设置。 */
   std::function<void(bool)> onMotorChanged;
@@ -99,6 +101,7 @@ class StandardFloppyDrive final : public contracts::hardware::FloppyDrive {
   contracts::hardware::FloppyFaults faults_;
   std::vector<std::uint8_t> image_;
   std::string source_;
+  contracts::hardware::MediaRestorer* restorer_{nullptr};
 };
 
 }  // namespace ember::logic::hardware

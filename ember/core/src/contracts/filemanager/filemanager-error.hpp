@@ -55,5 +55,11 @@ inline constexpr std::string_view ERROR_DROPPED_NOT_FOUND = "filemanager.dropped
 inline constexpr std::string_view ERROR_REVEAL_UNAVAILABLE = "filemanager.revealUnavailable";
 /** 镜像正插在软驱里（或所在的文件夹里有镜像插在软驱里），不能改名、移动或删除。 */
 inline constexpr std::string_view ERROR_IN_USE = "filemanager.inUse";
+/** 调试输出目录里的文件名不合格。 */
+inline constexpr std::string_view ERROR_INVALID_FILE_NAME = "filemanager.invalidFileName";
+/** 调试输出目录里没有这个文件。 */
+inline constexpr std::string_view ERROR_OUTPUT_FILE_NOT_FOUND = "filemanager.outputFileNotFound";
+/** 读写调试输出目录里的文件失败。 */
+inline constexpr std::string_view ERROR_OUTPUT_FILE_FAILED = "filemanager.outputFileFailed";
 
 }  // namespace ember::contracts::filemanager

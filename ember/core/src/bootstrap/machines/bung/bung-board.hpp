@@ -229,6 +229,15 @@ class BungBoard final : public contracts::hardware::EventListener {
   };
   [[nodiscard]] VideoLocation locateVideo(std::uint16_t address) const;
 
+  /**
+   * 存档：各块存储、整机寄存器与映射、软盘游戏的状态、
+   * 两个计数器、光盘机、语音录放器与等待中的事件；
+   * ROM 与并口上打印机进行中的页不存，三个 mapper 芯片、键盘与鼠标由主机存。
+   */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  /** 读档：调度器已经按存档恢复了时钟，这里把帧时钟等事件按原编号登记回来；不通知制式回调。 */
+  void loadState(contracts::hardware::StateReader& in);
+
  private:
   /** 程序窗口里一个 8K 页的来源。 */
   struct ProgramBank {

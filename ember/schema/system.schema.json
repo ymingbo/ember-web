@@ -12,7 +12,8 @@
           "description": "unsupported 当前运行方式不支持升级（开发版、免安装目录、非 Windows），idle 还没有检查过，checking 正在检查，downloading 发现新版本、正在下载，ready 新版本已下载、重启后生效，upToDate 已是最新版本，error 检查或下载失败"
         },
         "version": { "type": "string", "minLength": 1, "description": "新版本的版本号，只在 ready 时有，升级服务器没有给出版本号时没有这一项" },
-        "message": { "type": "string", "minLength": 1, "description": "失败的原因，只在 error 时有" }
+        "message": { "type": "string", "minLength": 1, "description": "失败的原因，只在 error 时有" },
+        "progress": { "type": "number", "minimum": 0, "maximum": 1, "description": "下载进度（从 0 到 1），只在 downloading 且已经有进度时有" }
       },
       "required": ["state"]
     }

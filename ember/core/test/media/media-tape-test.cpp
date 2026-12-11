@@ -30,6 +30,7 @@
 #include "../support/runtime-test-support.hpp"
 #include "bootstrap/hardware/hardware-catalog.hpp"
 #include "bootstrap/machines/machine-catalog.hpp"
+#include "contracts/devices/device-service.hpp"
 #include "contracts/media/media-error.hpp"
 #include "contracts/media/tape-store.hpp"
 #include "infra/media/disk-tape-store.hpp"
@@ -97,6 +98,18 @@ class FakeTapeStore final : public api::TapeStore {
     return std::make_unique<Sink>(this, path);
   }
 
+  [[nodiscard]] std::unique_ptr<hw::TapeCaptureSink> createCapture(const std::string& path) const override {
+    if (path.find("readonly") != std::string::npos) throw ember::shared::CoreError(api::ERROR_SAVE_FAILED, "无法创建录音文件：" + path);
+    struct Sink final : hw::TapeCaptureSink {
+      Sink(const FakeTapeStore* owner, std::string target) : store(owner), path(std::move(target)) { store->captureFinished[path] = false; }
+      void write(const std::int16_t* data, std::size_t frames) override { store->captures[path].insert(store->captures[path].end(), data, data + frames * 2); }
+      void finish() override { store->captureFinished[path] = true; }
+      const FakeTapeStore* store;
+      std::string path;
+    };
+    return std::make_unique<Sink>(this, path);
+  }
+
   [[nodiscard]] std::unique_ptr<hw::TapeSink> overwrite(const std::string& path, double startSeconds) const override {
     if (path.size() < 4 || path.substr(path.size() - 4) != ".wav") throw ember::shared::CoreError(api::ERROR_TAPE_NOT_WRITABLE, "不是 WAV：" + path);
     const auto found = tapes.find(path);
@@ -124,14 +137,57 @@ class FakeTapeStore final : public api::TapeStore {
   mutable std::map<std::string, std::vector<std::pair<std::int16_t, std::int16_t>>> tapes;
   /** 每次 overwrite 的录音开始位置（秒）。 */
   mutable std::vector<double> overwriteStarts;
+  /** 实时输入录音文件：每个路径收到的采样（左右交错）与是否已经写完。 */
+  mutable std::map<std::string, std::vector<std::int16_t>> captures;
+  mutable std::map<std::string, bool> captureFinished;
   /** 从第几次打开起都失败；0 表示不失败。 */
   int failOpenFrom{0};
   mutable int opens{0};
 };
 
+/** 设备接入服务的替身：测试决定磁带机是否接入了物理设备。 */
+class FakeDevices final : public ember::contracts::devices::DeviceService {
+ public:
+  ember::contracts::devices::DevicesGetAttachmentsResult getAttachments() override {
+    ember::contracts::devices::DevicesGetAttachmentsResult result;
+    result.tape.source = physical ? "physical" : "virtual";
+    if (physical) {
+      result.tape.input = ember::contracts::devices::AudioEndpoint{"in-1", "线路输入 (USB 声卡)"};
+      result.tape.inputConnected = true;
+      result.tape.outputConnected = false;
+    }
+    return result;
+  }
+  ember::contracts::devices::DevicesSetAttachmentResult setAttachment(const ember::contracts::devices::DevicesSetAttachmentParams&) override { return {}; }
+  ember::contracts::devices::DevicesListResult list(const ember::contracts::devices::DevicesListParams&) override { return {}; }
+  bool tapePhysical() override { return physical; }
+  ember::contracts::devices::TapeCaptureState tapeCapture() override {
+    auto state = capture;
+    state.seconds = recordedFrames / 96000.0;
+    return state;
+  }
+  bool startTapeCapture(std::unique_ptr<hw::TapeCaptureSink> next) override {
+    if (!capture.inputOpen || capture.recording) return false;
+    sink = std::move(next);
+    capture.recording = true;
+    return true;
+  }
+  void stopTapeCapture() override {
+    if (sink == nullptr) return;
+    sink->finish();
+    sink.reset();
+    capture.recording = false;
+  }
+  bool physical{false};
+  /** 声音输入录成文件的状态由测试决定；inputOpen 默认为真。 */
+  ember::contracts::devices::TapeCaptureState capture{true, false, 0};
+  std::unique_ptr<hw::TapeCaptureSink> sink;
+  std::uint64_t recordedFrames{0};
+};
+
 /** 真实的介质服务加运行服务。 */
 struct TapeRig {
-  explicit TapeRig(std::shared_ptr<api::TapeStore> tapeStore = std::make_shared<FakeTapeStore>()) : store(std::move(tapeStore)) {
+  explicit TapeRig(std::shared_ptr<api::TapeStore> tapeStore = std::make_shared<FakeTapeStore>(), std::shared_ptr<ember::contracts::devices::DeviceService> devices = nullptr) : store(std::move(tapeStore)) {
     registry = std::make_shared<ember::infra::mappers::PluginRegistry>(ember::test::fcRegistryOptions());
     registry->installPackage(ember::test::officialPluginPackage("nrom"));
     ember::logic::runtime::SimulationRuntimeOptions options;
@@ -144,7 +200,8 @@ struct TapeRig {
     options.errors = errors;
     options.framesPerSecond = 0;
     runtime = std::make_shared<ember::logic::runtime::SimulationRuntime>(std::move(options));
-    manager = std::make_unique<ember::logic::media::MediaManager>(nullptr, store, runtime, events, nullptr, deck, std::vector<std::shared_ptr<hw::FloppyDrive>>{});
+    manager = std::make_unique<ember::logic::media::MediaManager>(nullptr, store, runtime, events, nullptr, deck, std::vector<std::shared_ptr<hw::FloppyDrive>>{}, nullptr, nullptr, true,
+                                                                  std::chrono::seconds(5), std::move(devices));
   }
 
   /** 装一台断电的 fc（空转卡带）。 */
@@ -316,6 +373,56 @@ TEST(MediaTape, LoadingAMissingFileOrPlayingAnEmptyDeckFails) {
   EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeLoad(loadParams("nope.wav")); }), "media.fileNotFound");
   EXPECT_EQ(errorCodeOf([&] { rig.manager->tapePlay(); }), "media.noTape");
   EXPECT_FALSE(rig.manager->tapeStatus().status.loaded);
+}
+
+TEST(MediaTape, LoadingAStateBringsBackTheSavedTapeAtItsPositionAndKeepsItPlaying) {
+  TapeRig rig;
+  auto& store = dynamic_cast<FakeTapeStore&>(*rig.store);
+  store.tapes["a.wav"] = silence(96000 * 5);
+  store.tapes["b.wav"] = silence(96000);
+  rig.bootSb2000();
+  rig.powerOn();
+  rig.manager->tapeLoad(loadParams("a.wav"));
+  rig.manager->tapeSeek(api::MediaTapeSeekParams{2.0});
+  rig.manager->tapePlay();
+  rig.runtime->saveState("s");
+
+  rig.manager->tapeStop();
+  rig.manager->tapeLoad(loadParams("b.wav"));
+  const auto serial = rig.manager->tapeStatus().status.serial;
+  rig.runtime->loadState("s");
+  auto status = rig.manager->tapeStatus().status;
+  ASSERT_TRUE(status.fileName.has_value());
+  EXPECT_EQ(*status.fileName, "a.wav") << "读档自动换回存档时的磁带";
+  EXPECT_EQ(status.mode, "playing");
+  EXPECT_NEAR(status.position, 2.0, 0.01);
+  EXPECT_GT(status.serial, serial) << "换磁带要让时间轴重新分析";
+}
+
+TEST(MediaTape, LoadingAStateEjectsATapeThatWasNotThereAndRefusesWhenTheFileIsGone) {
+  TapeRig rig;
+  auto& store = dynamic_cast<FakeTapeStore&>(*rig.store);
+  store.tapes["a.wav"] = silence(96000);
+  rig.bootSb2000();
+  rig.powerOn();
+  rig.runtime->saveState("empty");
+  rig.manager->tapeLoad(loadParams("a.wav"));
+  rig.runtime->loadState("empty");
+  EXPECT_FALSE(rig.manager->tapeStatus().status.loaded);
+
+  rig.manager->tapeLoad(loadParams("a.wav"));
+  rig.runtime->saveState("withTape");
+  rig.manager->tapeEject();
+  store.tapes.erase("a.wav");
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->loadState("withTape"); }), "runtime.stateIncompatible");
+}
+
+TEST(MediaTape, SavingWhileTheTapeIsRecordingIsRefused) {
+  TapeRig rig;
+  rig.bootSb2000();
+  rig.powerOn();
+  rig.manager->tapeRecord(recordParams("D:/tapes/out.wav"));
+  EXPECT_EQ(errorCodeOf([&] { rig.runtime->saveState("s"); }), "runtime.stateUnsupported");
 }
 
 TEST(MediaTape, StoppingARecordingMakesTheRecordedFileTheTape) {
@@ -544,6 +651,95 @@ TEST(MediaTape, AFileThatCannotBeReadAgainMakesTheTimelineFail) {
   EXPECT_EQ(timeline.state, "failed");
   EXPECT_TRUE(timeline.peaks.empty());
   EXPECT_TRUE(failing.manager->tapeStatus().status.loaded) << "分析失败不影响磁带本身";
+}
+
+/* ---------------------------------------------------------------- 物理设备接入 */
+
+TEST(MediaTape, WhileAPhysicalDeviceIsAttachedEveryVirtualOnlyRequestIsRejected) {
+  auto devices = std::make_shared<FakeDevices>();
+  TapeRig rig(std::make_shared<FakeTapeStore>(), devices);
+  dynamic_cast<FakeTapeStore&>(*rig.store).tapes["a.wav"] = silence(96000);
+  rig.insertFc();
+  rig.powerOn();
+  devices->physical = true;
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeLoad(loadParams("a.wav")); }), "media.physicalAttached");
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeEject(); }), "media.physicalAttached");
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapePlay(); }), "media.physicalAttached");
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeRecord(recordOverParams()); }), "media.physicalAttached") << "物理接入时录音必须给文件";
+  EXPECT_NO_THROW(rig.manager->tapeStop()) << "物理接入时停止没在录时没有效果";
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeSeek(api::MediaTapeSeekParams{}); }), "media.physicalAttached");
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeTimeline(); }), "media.physicalAttached");
+}
+
+TEST(MediaTape, WhileAPhysicalDeviceIsAttachedRecordingSavesTheSoundInputAndStopFinishesTheFile) {
+  auto devices = std::make_shared<FakeDevices>();
+  TapeRig rig(std::make_shared<FakeTapeStore>(), devices);
+  auto& store = dynamic_cast<FakeTapeStore&>(*rig.store);
+  rig.insertFc();
+  rig.powerOn();
+  devices->physical = true;
+
+  auto result = rig.manager->tapeRecord(recordParams("capture.wav"));
+  EXPECT_TRUE(result.status.physical.recording);
+  EXPECT_FALSE(store.captureFinished.at("capture.wav"));
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeRecord(recordParams("again.wav")); }), "media.tapeBusy") << "已经在录时不能再开始";
+  EXPECT_EQ(store.captureFinished.count("again.wav"), 0u) << "拒绝时不创建文件";
+
+  devices->recordedFrames = 96000 * 3 / 2;
+  EXPECT_DOUBLE_EQ(rig.manager->tapeStatus().status.physical.recordedSeconds, 1.5);
+  EXPECT_TRUE(rig.manager->tapeStatus().status.physical.recording);
+
+  const auto stopped = rig.manager->tapeStop();
+  EXPECT_FALSE(stopped.status.physical.recording);
+  EXPECT_TRUE(store.captureFinished.at("capture.wav")) << "停止后文件写完";
+  EXPECT_FALSE(stopped.status.loaded) << "录好的文件不自动载入磁带机";
+}
+
+TEST(MediaTape, RecordingTheSoundInputNeedsAnOpenInputAndAFileItCanCreate) {
+  auto devices = std::make_shared<FakeDevices>();
+  TapeRig rig(std::make_shared<FakeTapeStore>(), devices);
+  auto& store = dynamic_cast<FakeTapeStore&>(*rig.store);
+  rig.insertFc();
+  rig.powerOn();
+  devices->physical = true;
+  devices->capture.inputOpen = false;
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeRecord(recordParams("capture.wav")); }), "media.tapeNotConnected") << "机器没开机或声音输入没连接";
+  EXPECT_EQ(store.captureFinished.count("capture.wav"), 0u);
+  devices->capture.inputOpen = true;
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeRecord(recordParams("readonly.wav")); }), "media.saveFailed");
+  EXPECT_FALSE(rig.manager->tapeStatus().status.physical.recording);
+}
+
+TEST(MediaTape, TheStatusReportsThePhysicalDeviceAndStaysReadable) {
+  auto devices = std::make_shared<FakeDevices>();
+  TapeRig rig(std::make_shared<FakeTapeStore>(), devices);
+  rig.insertFc();
+  rig.powerOn();
+  auto status = rig.manager->tapeStatus().status;
+  EXPECT_FALSE(status.physical.attached);
+  EXPECT_FALSE(status.physical.inputName.has_value());
+  devices->physical = true;
+  status = rig.manager->tapeStatus().status;
+  EXPECT_TRUE(status.physical.attached);
+  ASSERT_TRUE(status.physical.inputName.has_value());
+  EXPECT_EQ(*status.physical.inputName, "线路输入 (USB 声卡)");
+  EXPECT_FALSE(status.physical.outputName.has_value());
+  EXPECT_TRUE(status.physical.inputConnected);
+  EXPECT_FALSE(status.physical.outputConnected);
+}
+
+TEST(MediaTape, SwitchingBackToTheVirtualDeckMakesTheRequestsWorkAgain) {
+  auto devices = std::make_shared<FakeDevices>();
+  TapeRig rig(std::make_shared<FakeTapeStore>(), devices);
+  dynamic_cast<FakeTapeStore&>(*rig.store).tapes["a.wav"] = silence(96000);
+  rig.insertFc();
+  rig.powerOn();
+  EXPECT_TRUE(rig.manager->tapeLoad(loadParams("a.wav")).status.loaded);
+  devices->physical = true;
+  EXPECT_EQ(errorCodeOf([&] { rig.manager->tapeEject(); }), "media.physicalAttached");
+  devices->physical = false;
+  EXPECT_TRUE(rig.manager->tapeStatus().status.loaded) << "虚拟磁带机里的磁带原样保留";
+  EXPECT_EQ(rig.manager->tapePlay().status.mode, "playing");
 }
 
 /* ---------------------------------------------------------------- 真实的 FFmpeg 库端到端 */

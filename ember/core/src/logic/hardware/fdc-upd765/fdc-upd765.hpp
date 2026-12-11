@@ -25,6 +25,7 @@
 #include "contracts/hardware/floppy-drive.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -76,6 +77,11 @@ class FdcUpd765 final : public contracts::hardware::EventListener {
   void setTerminalCount();
   /** 控制器复位引脚；出现上升沿时复位控制器。 */
   void setResetPin(bool high);
+
+  /** 存档：寄存器、状态机所在的阶段与命令字节、结果队列、轮询进度与等待中的事件；驱动器不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const;
+  /** 读档：调度器已经按存档恢复了时钟，这里把事件按原编号登记回来。 */
+  void loadState(contracts::hardware::StateReader& in);
 
   /** 中断标志（状态寄存器 A 位 7）。 */
   [[nodiscard]] bool irqRaised() const { return (sra_ & SRA_IRQ) != 0; }

@@ -78,8 +78,11 @@ async function loadWasmModule(): Promise<EmberWasmModule> {
     }
 
     return mod.default({
-      locateFile: (path: string) =>
-        path.endsWith('.wasm') || path.endsWith('.data') ? `${wasmDir}${path}${cacheBust}` : path,
+      locateFile: (path: string) => {
+        if (path.endsWith('.wasm')) return `${wasmDir}${path}?v=${__EMBER_WASM_HASH__}`;
+        if (path.endsWith('.data')) return `${wasmDir}${path}${cacheBust}`;
+        return path;
+      },
     });
   })();
   return wasmModulePromise;
@@ -162,9 +165,14 @@ export function useEmulator() {
    */
   const floppyMotorRef = useRef<boolean[]>([]);
 
-  // 打印机页数缓存（用于检测新页）
-  const lastPrinterPagesRef = useRef<number>(0);
-  const [printerPages, setPrinterPages] = useState<number>(0);
+  const lastPrinterRevisionRef = useRef(0);
+  const [{ pages: printerPages, revision: printerPageRevision }, setPrinterOutput] = useState({ pages: 0, revision: 0 });
+  const refreshPrinterOutput = useCallback((instance: EmberWasmInstance) => {
+    const revision = instance.printerPageRevision();
+    if (revision === lastPrinterRevisionRef.current) return;
+    lastPrinterRevisionRef.current = revision;
+    setPrinterOutput({ pages: instance.printerPagesOutput(), revision });
+  }, []);
 
   // 磁带状态
   const [tapeLoaded, setTapeLoaded] = useState(false);
@@ -308,6 +316,12 @@ export function useEmulator() {
 
        目标帧率由 frameRateRef 决定：'native' 模式 = 机型场频（PAL 50Hz），
        '60' 模式 = 强制 60Hz（PAL ROM 会快 20%，见 applyFrameRateMode）。 */
+    // 邦谷在软盘游戏启动后会切换主机制式，原生模式须跟随核心场频。
+    const nativeFps = instance.getFps();
+    if (nativeFps > 1 && nativeFps !== nativeFpsRef.current) {
+      nativeFpsRef.current = nativeFps;
+      if (frameRateModeRef.current === 'native') frameRateRef.current = nativeFps;
+    }
     const targetFps = frameRateRef.current > 1 ? frameRateRef.current : 60;
     const frameMs = 1000 / targetFps;
     const nowTick = performance.now();
@@ -392,12 +406,7 @@ export function useEmulator() {
         setFloppyStates(newStates);
       }
 
-      // 检查打印机新页
-      const pages = instance.printerPagesOutput();
-      if (pages !== lastPrinterPagesRef.current) {
-        lastPrinterPagesRef.current = pages;
-        setPrinterPages(Number(pages));
-      }
+      refreshPrinterOutput(instance);
       /* 当前页状态也每帧同步：「退纸」按钮的可用态、撕纸位置提示都跟着它，
          只在换 ROM 时读一次会让界面停在旧状态。变化时才写 state，避免每帧重渲染。 */
       if (instance.hasPrinter()) {
@@ -420,7 +429,7 @@ export function useEmulator() {
     }
 
     animationFrameRef.current = requestAnimationFrame(runLoop);
-  }, []);
+  }, [refreshPrinterOutput]);
 
   // ------------------------------------------------------------------
   // 加载 ROM
@@ -480,8 +489,8 @@ export function useEmulator() {
       // 重置磁带状态
       setTapeLoaded(false);
       setTapePlaying(false);
-      lastPrinterPagesRef.current = 0;
-      setPrinterPages(0);
+      lastPrinterRevisionRef.current = 0;
+      setPrinterOutput({ pages: 0, revision: 0 });
 
       setState((s) => ({
         ...s,
@@ -833,11 +842,9 @@ export function useEmulator() {
     const instance = instanceRef.current;
     if (!instance || !instance.hasPrinter()) return;
     instance.printerFlushPage();
-    const pages = Number(instance.printerPagesOutput());
-    lastPrinterPagesRef.current = pages;
-    setPrinterPages(pages);
+    refreshPrinterOutput(instance);
     setState((s) => ({ ...s, printerPageHasContent: false, printerPageSaved: false }));
-  }, []);
+  }, [refreshPrinterOutput]);
 
   /* 打印机型号：0 不接、1 九针、2 二十四针。
      选「不接」时核心的 attached() 变 false，ROM 会读到没纸 —— 这是真实行为，不是 bug。 */
@@ -1067,6 +1074,7 @@ export function useEmulator() {
     loadState,
     // 打印机
     printerPages,
+    printerPageRevision,
     getPrinterLastPage,
     printerFlushPage,
     printerSetModel,

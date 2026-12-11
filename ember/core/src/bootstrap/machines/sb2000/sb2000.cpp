@@ -29,7 +29,9 @@
 #include <utility>
 
 #include "bootstrap/hardware/peripheral-timing.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -330,6 +332,135 @@ void Sb2000Machine::applyMouse(const hw::MouseInput& mouse) {
   if (step->left) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseSb2000::BUTTON_LEFT);
   if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseSb2000::BUTTON_RIGHT);
   mouseDevice_.move(step->dx, step->dy, buttons);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view SB2000_STATE_MACHINE = "sb2000";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的型号、模式、时钟与盘片身份，
+ * 再是软驱的机械状态、信号线、总线、各块存储与所有芯片（两种模式的芯片都存），最后是 CPU；
+ * 盘片与磁带的内容不在存档里，存的是它们的身份（盘片的大小与来源、
+ * 磁带的文件与位置），读档时不是同一份就从原来的文件放回去；
+ * 打印机进行中的页也不存。
+ */
+std::vector<std::uint8_t> Sb2000Machine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("SB2M"));
+  out.text(std::string(SB2000_STATE_MACHINE));
+  out.boolean(fcMode_);
+  out.boolean(fcSwitchPending_);
+  out.u64(frameOffset_);
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  saveFloppyIdentity(out, *floppy_);
+  saveTapeIdentity(out, *tapeDeck_);
+  saveFloppyMechanics(out, *floppy_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  videoBus_.saveState(out);
+  fcVideoBus_.saveState(out);
+  ram_.saveState(out);
+  externalRam_.saveState(out);
+  program_.saveState(out);
+  video_.saveState(out);
+  sysinit_.saveState(out);
+  irqController_.saveState(out);
+  timer_.saveState(out);
+  rtc_.saveState(out);
+  paging_.saveState(out);
+  expio_.saveState(out);
+  dac_.saveState(out);
+  dma_.saveState(out);
+  fdc_.controller().saveState(out);
+  speech_.saveState(out);
+  keyboardDevice_.saveState(out);
+  mouseDevice_.saveState(out);
+  keyboardPort_.saveState(out);
+  mousePort_.saveState(out);
+  printerPort_.saveState(out);
+  for (const logic::hardware::Joypad& joypad : joypads_) joypad.saveState(out);
+  psg_.saveState(out);
+  ppu_.saveState(out);
+  fcApu_.saveState(out);
+  fcPpu_.saveState(out);
+  mmc3Chip_.saveState(out);
+  mmc3_.saveState(out);
+  cpu_.saveState(out);
+  return out.take();
+}
+
+void Sb2000Machine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("SB2M"));
+  if (in.text() != SB2000_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是小霸王 SB2000 的存档");
+  const bool fcMode = in.boolean();
+  const bool fcSwitchPending = in.boolean();
+  const std::uint64_t frameOffset = in.u64();
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 盘片身份的检查在改动任何状态之前。 */
+  checkFloppyIdentity(in, *floppy_, "软驱");
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  parallel_.reset();
+  /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
+  tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
+  scheduler_.restoreClock(now, nextEventId);
+  fcMode_ = fcMode;
+  fcSwitchPending_ = fcSwitchPending;
+  frameOffset_ = frameOffset;
+  loadFloppyMechanics(in, *floppy_);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  videoBus_.loadState(in);
+  fcVideoBus_.loadState(in);
+  ram_.loadState(in);
+  externalRam_.loadState(in);
+  program_.loadState(in);
+  video_.loadState(in);
+  sysinit_.loadState(in);
+  irqController_.loadState(in);
+  timer_.loadState(in);
+  rtc_.loadState(in);
+  paging_.loadState(in);
+  expio_.loadState(in);
+  dac_.loadState(in);
+  dma_.loadState(in);
+  fdc_.controller().loadState(in);
+  speech_.loadState(in);
+  keyboardDevice_.loadState(in);
+  mouseDevice_.loadState(in);
+  keyboardPort_.loadState(in);
+  mousePort_.loadState(in);
+  printerPort_.loadState(in);
+  for (logic::hardware::Joypad& joypad : joypads_) joypad.loadState(in);
+  psg_.loadState(in);
+  ppu_.loadState(in);
+  fcApu_.loadState(in);
+  fcPpu_.loadState(in);
+  mmc3Chip_.loadState(in);
+  mmc3_.loadState(in);
+  cpu_.loadState(in);
+  in.finish();
+  mouseMotion_.reset();
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 /* ---------------------------------------------------------------- 通用 DMA 的存储 */

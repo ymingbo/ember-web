@@ -1,12 +1,14 @@
 /*
  * ------------------------------------------------------------------------
  * 名称：debug-server.hpp
- * 说明：调试服务器：只监听 127.0.0.1 的 WebSocket 服务，每条连接一个读线程与一个写线程，握手、令牌与 JSON-RPC 请求交给会话逻辑（DebugSession）；事件按订阅推送，事件队列有上限，慢客户端只丢自己的事件，不拖慢核心。
+ * 说明：调试服务器：只监听 127.0.0.1 的 WebSocket 服务，每条连接一个读线程与一个写线程，握手与 JSON-RPC 请求交给会话逻辑（DebugSession）；事件按订阅推送，事件队列有上限，慢客户端只丢自己的事件，不拖慢核心。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-14
- * 备注：启动成功后把地址与令牌写进端点文件（用户数据目录的 run/debug-endpoint.json），方便命令行与 Copilot 的工具自动连接，停止时删除；
- *       令牌更换时已建立的连接被关闭（关闭码 4002）；停止时取消正在处理的请求并等待全部线程退出。
+ * 备注：启动成功后把地址写进端点文件（用户数据目录的 run/debug-endpoint.json），方便命令行与 Copilot 的工具自动连接，停止时删除；
+ *       停止时取消正在处理的请求并等待全部线程退出。
+ *       同一个端口上路径为 /mcp 的普通 HTTP 请求交给 MCP 端点（McpEndpoint），
+ *       每个连接只处理一个请求。
  * ------------------------------------------------------------------------
  */
 
@@ -28,6 +30,7 @@
 
 #include "contracts/debug/generated/debug.hpp"
 #include "infra/debug/debug-session.hpp"
+#include "infra/debug/mcp/mcp-endpoint.hpp"
 #include "platform/network/tcp-socket.hpp"
 
 namespace ember::infra::debug {
@@ -36,8 +39,6 @@ namespace ember::infra::debug {
 struct DebugServerOptions {
   /** 监听的端口；0 表示由系统选一个空闲端口（测试用）。 */
   std::uint16_t port{0};
-  /** 令牌，必须非空。 */
-  std::string token;
   /** 端点文件；为空时不写。 */
   std::filesystem::path endpointFile;
   std::string coreVersion;
@@ -78,9 +79,6 @@ class DebugServer {
   /** 实际监听的端口，没有监听时为 0。 */
   [[nodiscard]] std::uint16_t port() const noexcept { return port_.load(); }
 
-  /** 更换令牌：已建立的连接全部关闭（关闭码 4002），之后的握手按新令牌检查，端点文件同步更新。 */
-  void setToken(std::string token);
-
   /** 把核心的事件推给订阅了的连接；可在任意线程调用，不阻塞。 */
   void publishEvent(const std::string& name, const nlohmann::json& data);
 
@@ -102,6 +100,8 @@ class DebugServer {
 
     DebugSession session;
     platform::TcpSocket socket;
+    /** 服务停止时取消正在处理的 MCP 请求。 */
+    platform::CancellationToken cancel;
     std::string connectedAt;
     std::thread reader;
     std::atomic<bool> finished{false};
@@ -116,18 +116,25 @@ class DebugServer {
 
   void acceptLoop();
   void serve(const std::shared_ptr<Connection>& connection);
-  /** 握手；成功返回 true，leftover 是握手之后已收到的字节。 */
+  /**
+   * 握手；成功返回 true，leftover 是握手之后已收到的字节。
+   * 路径是 /mcp 时在这里处理完整个 HTTP 请求并返回 false。
+   */
   bool handshake(Connection& connection, std::vector<std::uint8_t>& leftover);
+  /**
+   * 处理 MCP 端点上的一个 HTTP 请求：检查 Host 与 Origin，读完内容，交给 McpEndpoint，写回响应。
+   */
+  void serveMcp(Connection& connection, const platform::websocket::HandshakeParse& parsed, const std::string& received);
   void writerLoop(Connection& connection);
   void enqueue(Connection& connection, Outgoing outgoing, bool isEvent);
   void requestClose(Connection& connection, std::uint16_t code, const std::string& reason);
   void reap();
   void writeEndpointFile() const;
   void notifyObserver() const;
-  [[nodiscard]] std::string currentToken() const;
 
   DebugServerOptions options_;
   std::shared_ptr<SessionContext> context_;
+  std::unique_ptr<McpEndpoint> mcp_;
   std::unique_ptr<platform::TcpListener> listener_;
   std::thread acceptThread_;
   std::atomic<bool> stopping_{false};
@@ -137,7 +144,6 @@ class DebugServer {
 
   mutable std::mutex mutex_;
   std::vector<std::shared_ptr<Connection>> connections_;
-  std::string token_;
   std::function<void()> observer_;
 };
 

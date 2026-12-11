@@ -17,8 +17,12 @@
 
 #include "contracts/filemanager/filemanager-error.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::infra::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::filemanager;
 namespace fs = std::filesystem;
@@ -57,7 +61,7 @@ std::optional<api::FileKind> kindOf(const fs::path& path) {
 
 /** 相对路径的写法：不能是空的、绝对的、带盘符或反斜杠，每一级不能是空、“.”、“..”，也不能含 Windows 文件名里不允许的字符与控制字符。 */
 void requireSafeRelative(const std::string& relative) {
-  const std::string message = "路径不合格：" + relative;
+  const std::string message = trf("路径不合格：{relative}", {{"relative", relative}});
   if (relative.empty() || relative.front() == '/' || relative.find('\\') != std::string::npos || relative.find(':') != std::string::npos) fail(api::ERROR_INVALID_PATH, message);
   std::size_t start = 0;
   while (true) {
@@ -87,7 +91,7 @@ fs::path resolveImage(const std::string& root, const std::string& relative) {
   requireSafeRelative(relative);
   const fs::path rootPath = toPath(root);
   const fs::path full = rootPath / toPath(relative);
-  if (kindOf(full) != api::FileKind::Floppy || !isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, "不是目录里的镜像文件：" + relative);
+  if (kindOf(full) != api::FileKind::Floppy || !isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, trf("不是目录里的镜像文件：{relative}", {{"relative", relative}}));
   return full;
 }
 
@@ -95,7 +99,7 @@ fs::path resolveImage(const std::string& root, const std::string& relative) {
 fs::path resolveExistingImage(const std::string& root, const std::string& relative) {
   const fs::path full = resolveImage(root, relative);
   std::error_code error;
-  if (!fs::is_regular_file(full, error) || error) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到镜像文件：" + relative);
+  if (!fs::is_regular_file(full, error) || error) fail(api::ERROR_IMAGE_NOT_FOUND, trf("找不到镜像文件：{relative}", {{"relative", relative}}));
   return full;
 }
 
@@ -104,9 +108,9 @@ fs::path resolveExistingFileOrFolder(const std::string& root, const std::string&
   requireSafeRelative(relative);
   const fs::path rootPath = toPath(root);
   const fs::path full = rootPath / toPath(relative);
-  if (!isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, "不是目录里的文件或文件夹：" + relative);
+  if (!isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, trf("不是目录里的文件或文件夹：{relative}", {{"relative", relative}}));
   std::error_code error;
-  if (!fs::is_regular_file(full, error) && !fs::is_directory(full, error)) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到文件或文件夹：" + relative);
+  if (!fs::is_regular_file(full, error) && !fs::is_directory(full, error)) fail(api::ERROR_IMAGE_NOT_FOUND, trf("找不到文件或文件夹：{relative}", {{"relative", relative}}));
   return full;
 }
 
@@ -118,16 +122,16 @@ struct HostBudget {
 
 api::HostItem readHost(const fs::path& path, int depth, HostBudget& budget) {
   const std::string name = toUtf8(path.filename());
-  if (depth > MAX_HOST_DEPTH || ++budget.items > MAX_HOST_ITEMS) fail(api::ERROR_INVALID_PATH, "拖入的内容太多（最多 5000 个文件、16 层文件夹）：" + name);
+  if (depth > MAX_HOST_DEPTH || ++budget.items > MAX_HOST_ITEMS) fail(api::ERROR_INVALID_PATH, trf("拖入的内容太多（最多 5000 个文件、16 层文件夹）：{name}", {{"name", name}}));
   std::error_code error;
   api::HostItem item;
   item.name = name;
   if (fs::is_directory(path, error)) {
     item.directory = true;
     fs::directory_iterator iterator(path, error);
-    if (error) fail(api::ERROR_INVALID_PATH, "无法读取文件夹：" + name);
+    if (error) fail(api::ERROR_INVALID_PATH, trf("无法读取文件夹：{name}", {{"name", name}}));
     for (; iterator != fs::directory_iterator(); iterator.increment(error)) {
-      if (error) fail(api::ERROR_INVALID_PATH, "无法读取文件夹：" + name);
+      if (error) fail(api::ERROR_INVALID_PATH, trf("无法读取文件夹：{name}", {{"name", name}}));
       std::error_code statusError;
       if (iterator->is_symlink(statusError) || statusError) continue;
       item.children.push_back(readHost(iterator->path(), depth + 1, budget));
@@ -138,14 +142,14 @@ api::HostItem readHost(const fs::path& path, int depth, HostBudget& budget) {
     });
     return item;
   }
-  if (!fs::is_regular_file(path, error)) fail(api::ERROR_INVALID_PATH, "找不到拖入的文件，或它不是普通文件：" + name);
+  if (!fs::is_regular_file(path, error)) fail(api::ERROR_INVALID_PATH, trf("找不到拖入的文件，或它不是普通文件：{name}", {{"name", name}}));
   const std::uintmax_t size = fs::file_size(path, error);
-  if (error) fail(api::ERROR_INVALID_PATH, "无法读取文件：" + name);
-  if (size + budget.bytes > MAX_HOST_BYTES) fail(api::ERROR_INVALID_PATH, "拖入的内容超过 64 MB：" + name);
+  if (error) fail(api::ERROR_INVALID_PATH, trf("无法读取文件：{name}", {{"name", name}}));
+  if (size + budget.bytes > MAX_HOST_BYTES) fail(api::ERROR_INVALID_PATH, trf("拖入的内容超过 64 MB：{name}", {{"name", name}}));
   std::ifstream stream(path, std::ios::binary);
   item.data.resize(static_cast<std::size_t>(size));
   stream.read(reinterpret_cast<char*>(item.data.data()), static_cast<std::streamsize>(item.data.size()));
-  if (!stream || stream.gcount() != static_cast<std::streamsize>(item.data.size())) fail(api::ERROR_INVALID_PATH, "无法读取文件：" + name);
+  if (!stream || stream.gcount() != static_cast<std::streamsize>(item.data.size())) fail(api::ERROR_INVALID_PATH, trf("无法读取文件：{name}", {{"name", name}}));
   budget.bytes += item.data.size();
   return item;
 }
@@ -164,11 +168,11 @@ bool isReservedName(const std::string& name) {
 
 /** 文件或文件夹的名称：不能为空、太长、含不允许的字符、以空格或点结尾、是设备名。 */
 void requireValidName(const std::string& name) {
-  if (name.empty() || name.size() > 255) fail(api::ERROR_INVALID_NAME, "名称不能为空，也不能超过 255 个字节");
+  if (name.empty() || name.size() > 255) fail(api::ERROR_INVALID_NAME, tr("名称不能为空，也不能超过 255 个字节"));
   if (name.find_first_of(kForbiddenNameChars) != std::string::npos || std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; })) {
-    fail(api::ERROR_INVALID_NAME, "名称不能包含下面任何字符：\\ / : * ? \" < > |");
+    fail(api::ERROR_INVALID_NAME, tr("名称不能包含下面任何字符：\\ / : * ? \" < > |"));
   }
-  if (name.back() == ' ' || name.back() == '.' || name == "." || name == ".." || isReservedName(name)) fail(api::ERROR_INVALID_NAME, "这个名称不能用：" + name);
+  if (name.back() == ' ' || name.back() == '.' || name == "." || name == ".." || isReservedName(name)) fail(api::ERROR_INVALID_NAME, trf("这个名称不能用：{name}", {{"name", name}}));
 }
 
 /** 目录里的一个文件或文件夹：路径合格、在目录里、不是符号链接、存在，文件不分扩展名。 */
@@ -176,13 +180,13 @@ fs::path resolveExistingItem(const std::string& root, const std::string& relativ
   requireSafeRelative(relative);
   const fs::path rootPath = toPath(root);
   const fs::path full = rootPath / toPath(relative);
-  if (!isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, "不是目录里的文件或文件夹：" + relative);
+  if (!isInside(rootPath, full, false)) fail(api::ERROR_INVALID_PATH, trf("不是目录里的文件或文件夹：{relative}", {{"relative", relative}}));
   std::error_code error;
   const fs::file_status status = fs::symlink_status(full, error);
-  if (error || !fs::exists(status)) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到：" + relative);
-  if (fs::is_symlink(status)) fail(api::ERROR_INVALID_PATH, "不支持符号链接：" + relative);
+  if (error || !fs::exists(status)) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到：{relative}", {{"relative", relative}}));
+  if (fs::is_symlink(status)) fail(api::ERROR_INVALID_PATH, trf("不支持符号链接：{relative}", {{"relative", relative}}));
   directory = fs::is_directory(status);
-  if (!directory && !fs::is_regular_file(status)) fail(api::ERROR_INVALID_PATH, "不是普通文件：" + relative);
+  if (!directory && !fs::is_regular_file(status)) fail(api::ERROR_INVALID_PATH, trf("不是普通文件：{relative}", {{"relative", relative}}));
   return full;
 }
 
@@ -193,7 +197,7 @@ fs::path resolveDirectory(const std::string& root, const std::string& relative) 
   requireSafeRelative(relative);
   const fs::path full = rootPath / toPath(relative);
   std::error_code error;
-  if (!isInside(rootPath, full, true) || !fs::is_directory(full, error) || error) fail(api::ERROR_INVALID_PATH, "不是目录里的文件夹：" + relative);
+  if (!isInside(rootPath, full, true) || !fs::is_directory(full, error) || error) fail(api::ERROR_INVALID_PATH, trf("不是目录里的文件夹：{relative}", {{"relative", relative}}));
   return full;
 }
 
@@ -212,23 +216,23 @@ std::string uniqueCopyName(const fs::path& directory, const std::string& name, b
   const std::string extension = file ? toUtf8(original.extension()) : std::string();
   std::error_code error;
   for (int number = 1; number <= kMaxCopySuffix; ++number) {
-    const std::string candidate = stem + " - 副本" + (number == 1 ? std::string() : " (" + std::to_string(number) + ")") + extension;
+    const std::string candidate = trf("{stem} - 副本{number}{extension}", {{"stem", stem}, {"number", (number == 1 ? std::string() : " (" + std::to_string(number) + ")")}, {"extension", extension}});
     if (!fs::exists(directory / toPath(candidate), error)) return candidate;
   }
-  fail(api::ERROR_SAVE_FAILED, "同名的副本太多：" + name);
+  fail(api::ERROR_SAVE_FAILED, trf("同名的副本太多：{name}", {{"name", name}}));
 }
 
 /** 把 source（文件或文件夹，连同里面的内容）复制进 target，重名时名称后加“ - 副本”；返回复制出来的名称。 */
 std::string copyEntry(const fs::path& source, bool directory, const fs::path& target) {
   std::error_code error;
   const std::string name = toUtf8(source.filename());
-  if (name.empty()) fail(api::ERROR_INVALID_PATH, "不能复制整个磁盘：" + toUtf8(source));
-  if (directory && isInside(source, target, true)) fail(api::ERROR_MOVE_INTO_SELF, "不能把文件夹复制到它自己里面：" + name);
+  if (name.empty()) fail(api::ERROR_INVALID_PATH, trf("不能复制整个磁盘：{source}", {{"source", toUtf8(source)}}));
+  if (directory && isInside(source, target, true)) fail(api::ERROR_MOVE_INTO_SELF, trf("不能把文件夹复制到它自己里面：{name}", {{"name", name}}));
   const std::string copyName = fs::exists(target / toPath(name), error) ? uniqueCopyName(target, name, !directory) : name;
   const fs::path destination = target / toPath(copyName);
   if (directory) fs::copy(source, destination, fs::copy_options::recursive | fs::copy_options::skip_symlinks, error);
   else fs::copy_file(source, destination, fs::copy_options::none, error);
-  if (error) fail(api::ERROR_SAVE_FAILED, "无法复制：" + name);
+  if (error) fail(api::ERROR_SAVE_FAILED, trf("无法复制：{name}", {{"name", name}}));
   return copyName;
 }
 
@@ -289,14 +293,14 @@ std::vector<std::uint8_t> FileManagerStorageOnDisk::read(const std::string& root
   const fs::path path = resolveExistingImage(root, relative);
   std::error_code error;
   const std::uintmax_t size = fs::file_size(path, error);
-  if (error) fail(api::ERROR_IMAGE_UNREADABLE, "无法读取镜像文件：" + relative);
-  if (size == 0) fail(api::ERROR_IMAGE_UNREADABLE, "镜像文件是空的：" + relative);
-  if (size > api::MAX_IMAGE_SIZE) fail(api::ERROR_IMAGE_UNREADABLE, "镜像文件超过 16 MB，不是软盘镜像：" + relative);
+  if (error) fail(api::ERROR_IMAGE_UNREADABLE, trf("无法读取镜像文件：{relative}", {{"relative", relative}}));
+  if (size == 0) fail(api::ERROR_IMAGE_UNREADABLE, trf("镜像文件是空的：{relative}", {{"relative", relative}}));
+  if (size > api::MAX_IMAGE_SIZE) fail(api::ERROR_IMAGE_UNREADABLE, trf("镜像文件超过 16 MB，不是软盘镜像：{relative}", {{"relative", relative}}));
   std::ifstream stream(path, std::ios::binary);
-  if (!stream) fail(api::ERROR_IMAGE_UNREADABLE, "无法打开镜像文件：" + relative);
+  if (!stream) fail(api::ERROR_IMAGE_UNREADABLE, trf("无法打开镜像文件：{relative}", {{"relative", relative}}));
   std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
   stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  if (stream.gcount() != static_cast<std::streamsize>(bytes.size())) fail(api::ERROR_IMAGE_UNREADABLE, "读取镜像文件时中断：" + relative);
+  if (stream.gcount() != static_cast<std::streamsize>(bytes.size())) fail(api::ERROR_IMAGE_UNREADABLE, trf("读取镜像文件时中断：{relative}", {{"relative", relative}}));
   return bytes;
 }
 
@@ -305,12 +309,12 @@ void FileManagerStorageOnDisk::writeAt(const std::string& root, const std::strin
   std::error_code error;
   const std::uintmax_t size = fs::file_size(path, error);
   // 文件被别的程序改短或换掉时不在这里重建，直接报错让用户知道
-  if (error || size < offset + bytes.size()) fail(api::ERROR_SAVE_FAILED, "镜像文件被改动过，无法写入：" + relative);
+  if (error || size < offset + bytes.size()) fail(api::ERROR_SAVE_FAILED, trf("镜像文件被改动过，无法写入：{relative}", {{"relative", relative}}));
   std::fstream stream(path, std::ios::binary | std::ios::in | std::ios::out);
   stream.seekp(static_cast<std::streamoff>(offset));
   stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   stream.flush();
-  if (!stream) fail(api::ERROR_SAVE_FAILED, "无法写入镜像文件：" + relative);
+  if (!stream) fail(api::ERROR_SAVE_FAILED, trf("无法写入镜像文件：{relative}", {{"relative", relative}}));
 }
 
 std::string FileManagerStorageOnDisk::create(const std::string& root, const std::string& relativeDirectory, const std::string& baseName, const std::string& extension, const std::vector<std::uint8_t>& bytes) {
@@ -321,14 +325,14 @@ std::string FileManagerStorageOnDisk::create(const std::string& root, const std:
     directory = rootPath / toPath(relativeDirectory);
   }
   std::error_code error;
-  if (!isInside(rootPath, directory, true) || !fs::is_directory(directory, error) || error) fail(api::ERROR_INVALID_PATH, "不是目录里的文件夹：" + relativeDirectory);
+  if (!isInside(rootPath, directory, true) || !fs::is_directory(directory, error) || error) fail(api::ERROR_INVALID_PATH, trf("不是目录里的文件夹：{relativeDirectory}", {{"relativeDirectory", relativeDirectory}}));
   std::string fileName;
   fs::path target;
   for (int number = 1; number <= MAX_NAME_SUFFIX; ++number) {
     fileName = baseName + (number == 1 ? std::string() : " (" + std::to_string(number) + ")") + "." + extension;
     target = directory / toPath(fileName);
     if (!fs::exists(target, error)) break;
-    if (number == MAX_NAME_SUFFIX) fail(api::ERROR_SAVE_FAILED, "同名的镜像文件太多");
+    if (number == MAX_NAME_SUFFIX) fail(api::ERROR_SAVE_FAILED, tr("同名的镜像文件太多"));
   }
   fs::path temporary = target;
   temporary += ".tmp";
@@ -339,13 +343,13 @@ std::string FileManagerStorageOnDisk::create(const std::string& root, const std:
     if (!stream) {
       stream.close();
       fs::remove(temporary, error);
-      fail(api::ERROR_SAVE_FAILED, "无法创建镜像文件：" + fileName);
+      fail(api::ERROR_SAVE_FAILED, trf("无法创建镜像文件：{fileName}", {{"fileName", fileName}}));
     }
   }
   fs::rename(temporary, target, error);
   if (error) {
     fs::remove(temporary, error);
-    fail(api::ERROR_SAVE_FAILED, "无法创建镜像文件：" + fileName);
+    fail(api::ERROR_SAVE_FAILED, trf("无法创建镜像文件：{fileName}", {{"fileName", fileName}}));
   }
   return relativeDirectory.empty() ? fileName : relativeDirectory + "/" + fileName;
 }
@@ -353,7 +357,7 @@ std::string FileManagerStorageOnDisk::create(const std::string& root, const std:
 std::string FileManagerStorageOnDisk::absolutePath(const std::string& root, const std::string& relative) const {
   std::error_code error;
   const fs::path absolute = fs::absolute(resolveExistingFileOrFolder(root, relative), error);
-  if (error) fail(api::ERROR_IMAGE_NOT_FOUND, "找不到文件或文件夹：" + relative);
+  if (error) fail(api::ERROR_IMAGE_NOT_FOUND, trf("找不到文件或文件夹：{relative}", {{"relative", relative}}));
   return toUtf8(absolute);
 }
 
@@ -391,9 +395,9 @@ std::string FileManagerStorageOnDisk::renameItem(const std::string& root, const 
   const fs::path target = source.parent_path() / toPath(newName);
   std::error_code error;
   // 只改大小写时目标“已存在”的就是它自己
-  if (fs::exists(target, error) && !fs::equivalent(source, target, error)) fail(api::ERROR_EXISTS, "已经有同名的文件或文件夹：" + newName);
+  if (fs::exists(target, error) && !fs::equivalent(source, target, error)) fail(api::ERROR_EXISTS, trf("已经有同名的文件或文件夹：{newName}", {{"newName", newName}}));
   fs::rename(source, target, error);
-  if (error) fail(api::ERROR_SAVE_FAILED, "无法重命名：" + current);
+  if (error) fail(api::ERROR_SAVE_FAILED, trf("无法重命名：{current}", {{"current", current}}));
   return joinRelative(parent, newName);
 }
 
@@ -408,13 +412,13 @@ std::vector<std::string> FileManagerStorageOnDisk::moveItems(const std::string& 
     const std::string name = toUtf8(source.filename());
     results.push_back(joinRelative(targetDirectory, name));
     if (parentOf(relative) == targetDirectory) continue;
-    if (directory && isInside(source, target, true)) fail(api::ERROR_MOVE_INTO_SELF, "不能把文件夹移到它自己里面：" + name);
-    if (fs::exists(target / toPath(name), error)) fail(api::ERROR_EXISTS, "目标文件夹里已经有同名的文件或文件夹：" + name);
+    if (directory && isInside(source, target, true)) fail(api::ERROR_MOVE_INTO_SELF, trf("不能把文件夹移到它自己里面：{name}", {{"name", name}}));
+    if (fs::exists(target / toPath(name), error)) fail(api::ERROR_EXISTS, trf("目标文件夹里已经有同名的文件或文件夹：{name}", {{"name", name}}));
     plan.emplace_back(source, name);
   }
   for (const auto& [source, name] : plan) {
     fs::rename(source, target / toPath(name), error);
-    if (error) fail(api::ERROR_SAVE_FAILED, "无法移动：" + name);
+    if (error) fail(api::ERROR_SAVE_FAILED, trf("无法移动：{name}", {{"name", name}}));
   }
   return results;
 }
@@ -436,10 +440,10 @@ std::string FileManagerStorageOnDisk::copyIn(const std::string& root, const std:
   const std::string name = toUtf8(from.filename());
   std::error_code error;
   const fs::file_status status = fs::symlink_status(from, error);
-  if (error || !fs::exists(status)) fail(api::ERROR_INVALID_PATH, "找不到拖入的文件或文件夹：" + name);
-  if (fs::is_symlink(status)) fail(api::ERROR_INVALID_PATH, "不支持符号链接：" + name);
+  if (error || !fs::exists(status)) fail(api::ERROR_INVALID_PATH, trf("找不到拖入的文件或文件夹：{name}", {{"name", name}}));
+  if (fs::is_symlink(status)) fail(api::ERROR_INVALID_PATH, trf("不支持符号链接：{name}", {{"name", name}}));
   const bool directory = fs::is_directory(status);
-  if (!directory && !fs::is_regular_file(status)) fail(api::ERROR_INVALID_PATH, "不是普通文件：" + name);
+  if (!directory && !fs::is_regular_file(status)) fail(api::ERROR_INVALID_PATH, trf("不是普通文件：{name}", {{"name", name}}));
   return joinRelative(targetDirectory, copyEntry(from, directory, target));
 }
 
@@ -450,13 +454,13 @@ void FileManagerStorageOnDisk::removeItems(const std::string& root, const std::v
     paths.push_back(toUtf8(resolveExistingItem(root, relative, directory)));
   }
   if (trash_ != nullptr) {
-    if (!trash_->moveToTrash(paths)) fail(api::ERROR_SAVE_FAILED, "无法移进回收站");
+    if (!trash_->moveToTrash(paths)) fail(api::ERROR_SAVE_FAILED, tr("无法移进回收站"));
     return;
   }
   std::error_code error;
   for (const std::string& path : paths) {
     fs::remove_all(toPath(path), error);
-    if (error) fail(api::ERROR_SAVE_FAILED, "无法删除：" + path);
+    if (error) fail(api::ERROR_SAVE_FAILED, trf("无法删除：{path}", {{"path", path}}));
   }
 }
 
@@ -468,10 +472,10 @@ std::string FileManagerStorageOnDisk::makeFolder(const std::string& root, const 
     const std::string name = baseName + (number == 1 ? std::string() : " (" + std::to_string(number) + ")");
     const fs::path path = directory / toPath(name);
     if (fs::exists(path, error)) continue;
-    if (!fs::create_directory(path, error) || error) fail(api::ERROR_SAVE_FAILED, "无法新建文件夹：" + name);
+    if (!fs::create_directory(path, error) || error) fail(api::ERROR_SAVE_FAILED, trf("无法新建文件夹：{name}", {{"name", name}}));
     return joinRelative(relativeDirectory, name);
   }
-  fail(api::ERROR_SAVE_FAILED, "同名的文件夹太多：" + baseName);
+  fail(api::ERROR_SAVE_FAILED, trf("同名的文件夹太多：{baseName}", {{"baseName", baseName}}));
 }
 
 }  // namespace ember::infra::filemanager

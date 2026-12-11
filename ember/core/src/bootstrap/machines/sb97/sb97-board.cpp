@@ -90,6 +90,28 @@ void Sb97Board::updateBackgroundTables() {
 
 void Sb97Board::refreshFdcInterrupt() { irq_.set(irqSource_, floppy_.irqRaised()); }
 
+void Sb97Board::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("S97B"));
+  out.block(programRam_);
+  out.block(workRam_);
+  out.block(characterRam_);
+  out.bytes(nametable_);
+  out.u8(programPage_);
+  out.u8(control_);
+  backgroundTables_.saveState(out);
+}
+
+void Sb97Board::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("S97B"));
+  in.fillBlock(programRam_);
+  in.fillBlock(workRam_);
+  in.fillBlock(characterRam_);
+  in.bytes(nametable_);
+  programPage_ = in.u8();
+  control_ = in.u8();
+  backgroundTables_.loadState(in);
+}
+
 bool Sb97Board::backgroundUsesTableOne(unsigned nametable) const {
   if (nametable == 2) return true;
   return nametable != 0 && tableSwitch();

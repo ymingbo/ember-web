@@ -94,6 +94,9 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   void record(std::unique_ptr<contracts::hardware::TapeSink> sink, std::string name, double startSeconds = 0.0) override;
   void stop() override;
   void eject() override;
+  [[nodiscard]] bool liveSource() const override { return live_; }
+  [[nodiscard]] contracts::hardware::MediaRestorer* restorer() const override { return restorer_; }
+  void setRestorer(contracts::hardware::MediaRestorer* restorer) override { restorer_ = restorer; }
 
   // TapeLine
   [[nodiscard]] bool level() override;
@@ -205,6 +208,7 @@ class TapeDeck final : public contracts::hardware::TapeControl, public contracts
   std::unique_ptr<contracts::hardware::TapeSource> source_;
   std::unique_ptr<contracts::hardware::TapeSink> sink_;
   std::string name_;
+  contracts::hardware::MediaRestorer* restorer_{nullptr};
   contracts::hardware::TapeMode mode_{contracts::hardware::TapeMode::Stopped};
 
   // 播放

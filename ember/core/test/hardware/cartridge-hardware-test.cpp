@@ -30,8 +30,11 @@
 #include "contracts/hardware/cartridge-hardware.hpp"
 #include "contracts/hardware/hardware-catalog.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/media-restorer.hpp"
 #include "contracts/hardware/parallel-port.hpp"
 #include "contracts/hardware/printer-output.hpp"
+#include "contracts/hardware/state-stream.hpp"
+#include "contracts/hardware/tape-deck.hpp"
 #include "logic/hardware/floppy-drive/standard-floppy-drive.hpp"
 #include "logic/hardware/scheduler/master-scheduler.hpp"
 #include "shared/errors/core-error.hpp"
@@ -83,6 +86,7 @@ TEST(HardwareCatalog, KnowsTheRegisteredTypesPerRole) {
   EXPECT_TRUE(catalog.knows(hw::DeviceRole::Port, "keyboard-xt"));
   EXPECT_TRUE(catalog.knows(hw::DeviceRole::Port, "mouse-subor24"));
   EXPECT_TRUE(catalog.knows(hw::DeviceRole::Port, "mouse-ps2"));
+  EXPECT_TRUE(catalog.knows(hw::DeviceRole::Port, "mouse-yuxing"));
   EXPECT_TRUE(catalog.knows(hw::DeviceRole::Port, "printer-status-line"));
   EXPECT_FALSE(catalog.knows(hw::DeviceRole::Port, "keyboard-bbg")) << "步步高键盘是 keyboard-subor 的一种键表";
   EXPECT_FALSE(catalog.knows(hw::DeviceRole::Port, "keyboard-zecheng")) << "泽诚键盘是 keyboard-pyramid 的一种协议";
@@ -103,7 +107,7 @@ TEST(HardwareCatalog, EveryTypePassesTheCheckWithoutOptionsAndCanBeCreated) {
   Floppy floppy;
   const hw::DeviceEnvironment environment{scheduler, FLOPPY_CLOCK_HZ, FRAMES_PER_SECOND, hw::ClockDomain{12}, &floppy.bay, noPrinter};
   for (const char* type : {"keyboard-subor", "keyboard-fc", "keyboard-pyramid", "keyboard-xt", "mouse-subor24", "mouse-ps2",
-                           "printer-status-line"}) {
+                           "mouse-yuxing", "printer-status-line"}) {
     EXPECT_EQ(catalog.check(hw::DeviceRole::Port, deviceSpec("device", type)), "") << type;
     EXPECT_NE(catalog.createPort(deviceSpec("device", type), environment), nullptr) << type;
   }
@@ -146,7 +150,11 @@ TEST(HardwareCatalog, EveryOptionAcceptsItsValuesAndRejectsOthers) {
       {Role::Port, "mouse-subor24", "port", std::int64_t{3}, false},
       {Role::Port, "mouse-ps2", "xFirst", true, true},
       {Role::Port, "mouse-ps2", "xFirst", std::string("yes"), false},
-      {Role::Port, "printer-status-line", "bit", std::int64_t{7}, true},
+      {Role::Port, "mouse-ps2", "speedPercent", std::int64_t{180}, true},
+      {Role::Port, "mouse-ps2", "speedPercent", std::int64_t{5}, false},
+      {Role::Port, "mouse-ps2", "speedPercent", true, false},
+      {Role::Port, "mouse-yuxing", "port", std::int64_t{2}, true},
+      {Role::Port, "mouse-yuxing", "port", std::int64_t{3}, false},      {Role::Port, "printer-status-line", "bit", std::int64_t{7}, true},
       {Role::Port, "printer-status-line", "bit", std::int64_t{8}, false},
       {Role::Port, "printer-status-line", "signal", std::string("ack"), true},
       {Role::Port, "printer-status-line", "signal", std::string("mars"), false},
@@ -211,7 +219,7 @@ TEST(HardwareCatalog, ReportsTheTraitsOfEachType) {
   EXPECT_TRUE(catalog.traits(hw::DeviceRole::Port, "keyboard-xt").keyboard);
   EXPECT_TRUE(catalog.traits(hw::DeviceRole::Port, "mouse-ps2").mouse);
   EXPECT_FALSE(catalog.traits(hw::DeviceRole::Port, "mouse-ps2").keyboard);
-  EXPECT_TRUE(catalog.traits(hw::DeviceRole::Port, "printer-status-line").printer);
+  EXPECT_TRUE(catalog.traits(hw::DeviceRole::Port, "mouse-yuxing").mouse);  EXPECT_TRUE(catalog.traits(hw::DeviceRole::Port, "printer-status-line").printer);
   EXPECT_TRUE(catalog.traits(hw::DeviceRole::Bus, "printer-parallel").printer);
   EXPECT_TRUE(catalog.traits(hw::DeviceRole::Bus, "keyboard-bung").keyboard);
   EXPECT_TRUE(catalog.traits(hw::DeviceRole::Bus, "mouse-bung").mouse);
@@ -280,7 +288,7 @@ TEST(HardwareCatalog, AMouseInThePadSocketIsConnectedFromItsFirstEventUntilItLea
   const StandardHardwareCatalog catalog;
   MasterScheduler scheduler;
   const hw::DeviceEnvironment environment{scheduler, FLOPPY_CLOCK_HZ, FRAMES_PER_SECOND, hw::ClockDomain{12}, nullptr, noPrinter};
-  for (const char* type : {"mouse-subor24", "mouse-ps2"}) {
+  for (const char* type : {"mouse-subor24", "mouse-ps2", "mouse-yuxing"}) {
     const std::unique_ptr<hw::PortDevice> mouse = catalog.createPort(deviceSpec("mouse", type), environment);
     EXPECT_FALSE(mouse->padSocket()->connected) << type << "：界面没有捕获鼠标时不占用插座";
     hw::MouseInput input{};
@@ -292,6 +300,36 @@ TEST(HardwareCatalog, AMouseInThePadSocketIsConnectedFromItsFirstEventUntilItLea
     mouse->mouse(input);
     EXPECT_FALSE(mouse->padSocket()->connected) << type << "：放开鼠标后让出插座";
   }
+}
+
+TEST(HardwareCatalog, TheYuxingMouseShiftsOutItsPacketOneBitPerRisingEdgeAndDrivesBitZeroInverted) {
+  const StandardHardwareCatalog catalog;
+  MasterScheduler scheduler;
+  const hw::DeviceEnvironment environment{scheduler, FLOPPY_CLOCK_HZ, FRAMES_PER_SECOND, hw::ClockDomain{12}, nullptr, noPrinter};
+  const std::unique_ptr<hw::PortDevice> mouse = catalog.createPort(deviceSpec("mouse", "mouse-yuxing"), environment);
+  hw::MouseInput input{};
+  input.kind = hw::MouseKind::Move;
+  input.dx = 5;
+  input.dy = 2;
+  mouse->mouse(input);
+  EXPECT_EQ(mouse->read(0x4017).drivenMask, 0) << "默认接在 $4016，$4017 不被驱动";
+  /* 每一位：写 0 再写 1 造一个上升沿，再读；读出的位是取反的，第一个上升沿只装包。 */
+  const auto readBit = [&] {
+    mouse->write(0x4016, 0x00);
+    mouse->write(0x4016, 0x01);
+    const hw::BusRead bit = mouse->read(0x4016);
+    return (bit.drivenMask & bit.value & 0x01) == 0 ? 1 : 0;
+  };
+  const auto readByte = [&] {
+    EXPECT_EQ(readBit(), 0) << "起始位";
+    unsigned value = 0;
+    for (unsigned bit = 0; bit < 7; ++bit) value = (value << 1) | static_cast<unsigned>(readBit());
+    EXPECT_EQ(readBit(), 1) << "停止位";
+    return value;
+  };
+  EXPECT_EQ(readByte(), 0x40U) << "第 1 个字节：固定位 $40，没有按键，位移的高位为 0";
+  EXPECT_EQ(readByte(), 2U) << "第 2 个字节：纵向位移的低 6 位";
+  EXPECT_EQ(readByte(), 5U) << "第 3 个字节：横向位移的低 6 位";
 }
 
 TEST(HardwareCatalog, TheBungKeyboardReportsAKeyOnTheNextFrameAsAnIrqEvent) {
@@ -468,20 +506,48 @@ TEST(HardwareCatalog, PeekingAKeyboardRegisterDoesNotMoveItsScan) {
   EXPECT_EQ(keyboard->readRegister("data", false), 0) << "真正的读推进到列 1";
 }
 
-TEST(FcMachineHardware, ADendyDeclarationChangesTheFrameRate) {
+TEST(FcMachineHardware, ADendyDeclarationWithFrameLinesLengthensTheFrame) {
   FcMachine ntsc;
   EXPECT_NEAR(ntsc.framesPerSecond(), 60.0988, 0.001);
+  EXPECT_EQ(ntsc.cartridgeCpuClock().ticksPerCycle, 12);
 
-  FcMachine dendy;
+  FcMachine dendy(nullptr, nullptr, nullptr, nullptr, nullptr, hw::Region::Dendy);
   hw::CartridgeHardware hardware;
   hardware.region = hw::Region::Dendy;
   dendy.applyCartridgeHardware(hardware);
-  EXPECT_NEAR(dendy.framesPerSecond(), 50.006, 0.01);
+  EXPECT_NEAR(dendy.framesPerSecond(), 50.007, 0.01);
 
-  FcMachine longFrame;
+  FcMachine longFrame(nullptr, nullptr, nullptr, nullptr, nullptr, hw::Region::Dendy);
   hardware.frameLines = 313;
   longFrame.applyCartridgeHardware(hardware);
-  EXPECT_NEAR(longFrame.framesPerSecond(), 49.847, 0.01) << "每帧 313 行";
+  EXPECT_NEAR(longFrame.framesPerSecond(), 49.845, 0.01) << "每帧 313 行";
+}
+
+TEST(FcMachineHardware, ADendyMachineRunsAtFiftyHertzWithAFifteenDividedCpu) {
+  FcMachine dendy(nullptr, nullptr, nullptr, nullptr, nullptr, hw::Region::Dendy);
+  EXPECT_NEAR(dendy.framesPerSecond(), 50.007, 0.01);
+  EXPECT_EQ(dendy.cartridgeCpuClock().ticksPerCycle, 15) << "CPU 约 1.7734 MHz";
+}
+
+TEST(FcMachineHardware, APalMachineRunsAtFiftyHertzWithASixteenDividedCpu) {
+  FcMachine pal(nullptr, nullptr, nullptr, nullptr, nullptr, hw::Region::Pal);
+  EXPECT_NEAR(pal.framesPerSecond(), 50.007, 0.01);
+  EXPECT_EQ(pal.cartridgeCpuClock().ticksPerCycle, 16) << "任天堂 PAL 红白机的 CPU 约 1.6626 MHz";
+}
+
+TEST(FcMachineHardware, ARegionDeclarationNeedsAMachineBuiltForTheSameRegion) {
+  hw::CartridgeHardware dendyDeclared;
+  dendyDeclared.region = hw::Region::Dendy;
+  FcMachine pal(nullptr, nullptr, nullptr, nullptr, nullptr, hw::Region::Pal);
+  EXPECT_THROW(pal.applyCartridgeHardware(dendyDeclared), ember::shared::CoreError);
+  FcMachine dendy(nullptr, nullptr, nullptr, nullptr, nullptr, hw::Region::Dendy);
+  EXPECT_NO_THROW(dendy.applyCartridgeHardware(dendyDeclared));
+
+  hw::CartridgeHardware palDeclared;
+  palDeclared.region = hw::Region::Pal;
+  FcMachine ntsc;
+  EXPECT_THROW(ntsc.applyCartridgeHardware(palDeclared), ember::shared::CoreError);
+  EXPECT_NO_THROW(pal.applyCartridgeHardware(palDeclared));
 }
 
 TEST(FcMachineHardware, DeclaredDevicesAreFoundById) {
@@ -538,6 +604,8 @@ class SpyDevice final : public hw::CartridgeDevice {
   std::uint8_t readRegister(std::string_view /*name*/, bool /*sideEffects*/) override { return 0; }
   void writeRegister(std::string_view /*name*/, std::uint8_t /*value*/) override {}
   [[nodiscard]] std::uint32_t state(std::string_view /*name*/) const override { return 0; }
+  void saveState(hw::StateWriter& /*out*/) const override {}
+  void loadState(hw::StateReader& /*in*/) override {}
   void mixAudio(std::vector<float>& samples) override {
     for (float& sample : samples) sample += LEVEL;
   }
@@ -683,6 +751,114 @@ TEST(FcMachineHardware, PowerOnAndResetResetTheDevicesAndReleaseTheirKeys) {
   machine.softReset();
   EXPECT_EQ(device.resets, (std::vector<bool>{true, false}));
   EXPECT_EQ(device.releases, 2);
+}
+
+/**
+ * 声明目录里所有真实设备的硬件：输入口上的键盘、鼠标与打印机状态线，
+ * 卡带地址范围内的语音、软驱、键盘、鼠标与打印机。
+ */
+hw::CartridgeHardware allDevicesHardware() {
+  hw::CartridgeHardware hardware;
+  for (const char* type : {"keyboard-subor", "keyboard-fc", "keyboard-pyramid", "keyboard-xt", "mouse-subor24", "mouse-ps2", "mouse-yuxing", "printer-status-line"}) {
+    hardware.ports.push_back(deviceSpec(type, type));
+  }
+  for (const char* type : {"speech-lpc", "fdc-upd765", "disk2", "printer-parallel", "keyboard-bung", "mouse-bung"}) {
+    hardware.bus.push_back(busSpec(type, type, {}));
+  }
+  return hardware;
+}
+
+/** 装好盘片的软驱与带全部设备的主机。 */
+struct DeviceRig {
+  DeviceRig() : drive(std::make_shared<StandardFloppyDrive>()), machine(nullptr, std::make_shared<const StandardHardwareCatalog>(), drive, nullptr, &output) {
+    drive->insertImage(std::vector<std::uint8_t>(143360, 0), false, "disks/a.dsk");
+    machine.applyCartridgeHardware(allDevicesHardware());
+    machine.powerOn();
+  }
+
+  PageCollector output;
+  std::shared_ptr<StandardFloppyDrive> drive;
+  FcMachine machine;
+};
+
+/** 介质还原的替身：把软驱换成指定来源的盘片。 */
+class DiskRestorer final : public hw::MediaRestorer {
+ public:
+  void restoreFloppy(hw::FloppyDrive& drive, const std::string& source) override {
+    ++calls;
+    if (source.empty()) {
+      drive.ejectImage();
+    } else {
+      drive.insertImage(std::vector<std::uint8_t>(143360, 0), false, source);
+    }
+  }
+  void restoreTape(hw::TapeControl& /*deck*/, const std::string& /*path*/) override {}
+  int calls{0};
+};
+
+TEST(FcMachineHardware, TheStateOfEveryDeviceComesBackWithASaveAndALoad) {
+  DeviceRig rig;
+  rig.machine.runFrame();
+  rig.machine.input(hw::KeyInput{"KeyA", true});
+  hw::MouseInput move{};
+  move.kind = hw::MouseKind::Move;
+  move.dx = 5;
+  move.dy = -3;
+  rig.machine.input(move);
+  rig.machine.runFrame();
+  rig.machine.runFrame();
+  const std::vector<std::uint8_t> saved = rig.machine.saveState();
+
+  for (int frame = 0; frame < 3; ++frame) rig.machine.runFrame();
+  rig.machine.input(hw::KeyInput{"KeyA", false});
+  rig.machine.runFrame();
+  const std::vector<std::uint8_t> expectedState = rig.machine.saveState();
+  ASSERT_NE(expectedState, saved) << "\u53c8\u8fd0\u884c\u4e86\u51e0\u5e27\uff0c\u72b6\u6001\u5e94\u5f53\u53d8\u4e86";
+
+  rig.machine.loadState(saved);
+  EXPECT_EQ(rig.machine.saveState(), saved) << "\u8bfb\u6863\u540e\u7acb\u5373\u518d\u5b58\uff0c\u5b57\u8282\u5e94\u5f53\u76f8\u540c";
+  for (int frame = 0; frame < 3; ++frame) rig.machine.runFrame();
+  rig.machine.input(hw::KeyInput{"KeyA", false});
+  rig.machine.runFrame();
+  EXPECT_EQ(rig.machine.saveState(), expectedState);
+}
+
+TEST(FcMachineHardware, ASaveWithDevicesIsRefusedByAMachineWithADifferentSetOfDevices) {
+  DeviceRig rig;
+  rig.machine.runFrame();
+  const std::vector<std::uint8_t> saved = rig.machine.saveState();
+
+  FcMachine plain(nullptr, std::make_shared<const StandardHardwareCatalog>());
+  plain.powerOn();
+  try {
+    plain.loadState(saved);
+    FAIL() << "\u8bbe\u5907\u4e0d\u540c\u4e0d\u5e94\u8be5\u8bfb\u5f97\u8fdb\u53bb";
+  } catch (const ember::shared::CoreError& error) {
+    EXPECT_EQ(error.code(), std::string(hw::ERROR_STATE_CORRUPT));
+  }
+}
+
+TEST(FcMachineHardware, AFloppyDeviceRestoresTheSavedDiskThroughTheRestorerOrRefusesWithoutOne) {
+  DeviceRig rig;
+  rig.machine.runFrame();
+  const std::vector<std::uint8_t> saved = rig.machine.saveState();
+
+  rig.drive->insertImage(std::vector<std::uint8_t>(143360, 0), false, "disks/b.dsk");
+  try {
+    rig.machine.loadState(saved);
+    FAIL() << "\u76d8\u7247\u4e0d\u540c\u4e14\u6ca1\u6709\u4ecb\u8d28\u8fd8\u539f\u65f6\u4e0d\u5e94\u8be5\u8bfb\u5f97\u8fdb\u53bb";
+  } catch (const ember::shared::CoreError& error) {
+    EXPECT_EQ(error.code(), std::string(hw::ERROR_STATE_CORRUPT));
+  }
+
+  DiskRestorer restorer;
+  rig.drive->setRestorer(&restorer);
+  rig.machine.powerOn();
+  rig.drive->insertImage(std::vector<std::uint8_t>(143360, 0), false, "disks/b.dsk");
+  rig.machine.loadState(saved);
+  EXPECT_EQ(rig.drive->source(), "disks/a.dsk");
+  EXPECT_GE(restorer.calls, 1);
+  rig.drive->setRestorer(nullptr);
 }
 
 }  /* namespace */

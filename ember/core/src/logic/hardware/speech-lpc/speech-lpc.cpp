@@ -14,6 +14,7 @@
 #include <cmath>
 
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 #include "logic/hardware/speech-lpc/speech-lpc-tables.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -522,6 +523,102 @@ void SpeechLpc::synthesizeSample() {
   }
   output_ = static_cast<std::int16_t>(excitation * EXCITATION_GAIN);
   runFilter();
+}
+
+// ---------------------------------------------------------------- 存档
+
+namespace {
+
+void saveSpeechFrame(hw::StateWriter& out, std::int16_t energy, std::int16_t pitch, const std::array<std::int16_t, SpeechLpc::ORDER>& k) {
+  out.u16(static_cast<std::uint16_t>(energy));
+  out.u16(static_cast<std::uint16_t>(pitch));
+  for (const std::int16_t value : k) out.u16(static_cast<std::uint16_t>(value));
+}
+
+void loadSpeechFrame(hw::StateReader& in, std::int16_t& energy, std::int16_t& pitch, std::array<std::int16_t, SpeechLpc::ORDER>& k) {
+  energy = static_cast<std::int16_t>(in.u16());
+  pitch = static_cast<std::int16_t>(in.u16());
+  for (std::int16_t& value : k) value = static_cast<std::int16_t>(in.u16());
+}
+
+}  // namespace
+
+void SpeechLpc::saveState(hw::StateWriter& out) const {
+  out.section(hw::stateTag("LPC_"));
+  out.u8(static_cast<std::uint8_t>(variant_));
+  out.f64(nextTickAt_);
+  hw::saveEvent(out, scheduler_, eventId_);
+  out.bytes(fifo_);
+  out.u64(head_);
+  out.u64(count_);
+  out.u8(static_cast<std::uint8_t>(state_));
+  out.boolean(ended_);
+  out.boolean(useD6Tables_);
+  out.u32(bitCache_);
+  out.u32(bitsLeft_);
+  out.u32(preloaded_);
+  out.boolean(waitingNextFrame_);
+  out.boolean(nibblePending_);
+  out.u8(pendingNibble_);
+  out.boolean(scrambleReceiving_);
+  out.u32(scrambleNibbles_);
+  out.u8(scrambleByte_);
+  out.boolean(starting_);
+  hw::saveEvent(out, scheduler_, startupEvent_);
+  out.boolean(seekSync_);
+  tms_.saveState(out);
+  saveSpeechFrame(out, previous_.energy, previous_.pitch, previous_.k);
+  saveSpeechFrame(out, current_.energy, current_.pitch, current_.k);
+  saveSpeechFrame(out, next_.energy, next_.pitch, next_.k);
+  out.boolean(needInterpolation_);
+  out.u16(static_cast<std::uint16_t>(randomSeed_));
+  out.u16(static_cast<std::uint16_t>(currentPitch_));
+  out.u32(sampleIndex_);
+  for (const std::int16_t value : filterState_) out.u16(static_cast<std::uint16_t>(value));
+  out.u16(static_cast<std::uint16_t>(output_));
+  out.f64(lastLevel_);
+  out.u64(framesSynthesized_);
+}
+
+void SpeechLpc::loadState(hw::StateReader& in) {
+  in.section(hw::stateTag("LPC_"));
+  if (in.u8() != static_cast<std::uint8_t>(variant_)) throw hw::StateReader::corrupt("语音芯片的接线变体与存档不同");
+  nextTickAt_ = in.f64();
+  eventId_ = hw::loadEvent(in, scheduler_, *this);
+  in.bytes(fifo_);
+  head_ = static_cast<std::size_t>(in.u64());
+  count_ = static_cast<std::size_t>(in.u64());
+  if (head_ >= fifo_.size() || count_ > FIFO_CAPACITY) throw hw::StateReader::corrupt("语音芯片的接收缓冲超出范围");
+  const std::uint8_t state = in.u8();
+  if (state > static_cast<std::uint8_t>(State::Finished)) throw hw::StateReader::corrupt("语音芯片的状态超出范围");
+  state_ = static_cast<State>(state);
+  ended_ = in.boolean();
+  useD6Tables_ = in.boolean();
+  bitCache_ = in.u32();
+  bitsLeft_ = in.u32();
+  if (bitsLeft_ > 32) throw hw::StateReader::corrupt("语音芯片的位缓存超出范围");
+  preloaded_ = in.u32();
+  waitingNextFrame_ = in.boolean();
+  nibblePending_ = in.boolean();
+  pendingNibble_ = in.u8();
+  scrambleReceiving_ = in.boolean();
+  scrambleNibbles_ = in.u32();
+  scrambleByte_ = in.u8();
+  starting_ = in.boolean();
+  startupEvent_ = hw::loadEvent(in, scheduler_, *this);
+  seekSync_ = in.boolean();
+  tms_.loadState(in);
+  loadSpeechFrame(in, previous_.energy, previous_.pitch, previous_.k);
+  loadSpeechFrame(in, current_.energy, current_.pitch, current_.k);
+  loadSpeechFrame(in, next_.energy, next_.pitch, next_.k);
+  needInterpolation_ = in.boolean();
+  randomSeed_ = static_cast<std::int16_t>(in.u16());
+  currentPitch_ = static_cast<std::int16_t>(in.u16());
+  sampleIndex_ = in.u32();
+  for (std::int16_t& value : filterState_) value = static_cast<std::int16_t>(in.u16());
+  output_ = static_cast<std::int16_t>(in.u16());
+  lastLevel_ = in.f64();
+  framesSynthesized_ = in.u64();
 }
 
 }  /* namespace ember::logic::hardware */

@@ -40,6 +40,15 @@ constexpr int READ_SLICE_MS = 200;
 /** 应用自定义关闭码之外的：不接受的数据类型。 */
 constexpr std::uint16_t CLOSE_UNSUPPORTED_DATA = 1003;
 constexpr std::uint16_t CLOSE_GOING_AWAY = 1001;
+/** MCP 端点的路径。 */
+constexpr std::string_view MCP_TARGET = "/mcp";
+
+/** 解析 Content-Length：只接受不超过 10 位的数字。 */
+bool parseContentLength(const std::string& text, std::size_t& length) {
+  if (text.empty() || text.size() > 10 || !std::ranges::all_of(text, [](char ch) { return ch >= '0' && ch <= '9'; })) return false;
+  length = static_cast<std::size_t>(std::stoull(text));
+  return true;
+}
 
 std::string isoNow() {
   const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -67,29 +76,25 @@ bool elapsed(Clock::time_point since, int ms) { return Clock::now() - since > st
 }  // namespace
 
 DebugServer::DebugServer(DebugServerOptions options, Dispatcher dispatch, std::shared_ptr<const nlohmann::json> discovery, std::shared_ptr<platform::ErrorLog> errors)
-    : options_(std::move(options)), context_(std::make_shared<SessionContext>()), token_(options_.token) {
+    : options_(std::move(options)), context_(std::make_shared<SessionContext>()) {
+  McpOptions mcpOptions;
+  mcpOptions.serverTitle = "Ember 模拟器";
+  mcpOptions.serverVersion = options_.appVersion;
+  mcpOptions.instructions = "Ember 是 FC 与学习机模拟器的调试入口。只有固定的专用工具（emu_status、emu_load、emu_run、emu_step、emu_break、emu_inspect、emu_screen、emu_input、emu_record、emu_profile、emu_events、emu_speed、emu_power、emu_state、emu_movie、emu_floppy、emu_tape、emu_disk、emu_rom、emu_text、emu_tiles、emu_disasm、emu_banks、emu_compare、emu_search、emu_cheat、emu_memory、emu_access、emu_eval、emu_watch、emu_ppu、emu_audio、emu_symbols、emu_map）。装入程序、上电、写内存等操作会立即改变机器状态。";
+  mcpOptions.errors = errors;
+  mcp_ = std::make_unique<McpEndpoint>(std::move(mcpOptions), buildMcpTools(dispatch));
   context_->dispatch = std::move(dispatch);
   context_->discovery = std::move(discovery);
   context_->errors = std::move(errors);
   context_->coreVersion = options_.coreVersion;
   context_->appVersion = options_.appVersion;
-  context_->token = [this] { return currentToken(); };
   context_->status = [this] { return status(); };
 }
 
 DebugServer::~DebugServer() { stop(); }
 
-std::string DebugServer::currentToken() const {
-  std::lock_guard lock(mutex_);
-  return token_;
-}
-
 bool DebugServer::start(std::string& error) {
   if (listener_ != nullptr) return true;
-  if (options_.token.empty()) {
-    error = "调试服务的令牌不能为空";
-    return false;
-  }
   listener_ = platform::TcpListener::listenLoopback(options_.port, error);
   if (listener_ == nullptr) return false;
   stopping_ = false;
@@ -111,7 +116,10 @@ void DebugServer::stop() {
     std::lock_guard lock(mutex_);
     connections = connections_;
   }
-  for (const auto& connection : connections) connection->session.cancel();
+  for (const auto& connection : connections) {
+    connection->session.cancel();
+    connection->cancel.cancel();
+  }
   // 读线程在进行中的请求被取消、回完响应后会发出关闭帧（1001）并退出；写不出去（客户端不读）的连接再强行关闭套接字。
   for (int i = 0; i < 20 && !std::ranges::all_of(connections, [](const auto& c) { return c->finished.load(); }); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   for (const auto& connection : connections) {
@@ -132,21 +140,6 @@ void DebugServer::stop() {
     std::error_code ignored;
     std::filesystem::remove(options_.endpointFile, ignored);
   }
-}
-
-void DebugServer::setToken(std::string token) {
-  std::vector<std::shared_ptr<Connection>> connections;
-  {
-    std::lock_guard lock(mutex_);
-    if (token_ == token) return;
-    token_ = std::move(token);
-    connections = connections_;
-  }
-  for (const auto& connection : connections) {
-    connection->session.cancel();
-    requestClose(*connection, ws::CLOSE_TOKEN_CHANGED, "令牌已更换");
-  }
-  if (listening_) writeEndpointFile();
 }
 
 void DebugServer::setStatusObserver(std::function<void()> observer) {
@@ -170,7 +163,7 @@ api::DebugStatusResult DebugServer::status() const {
   result.port = port_;
   std::lock_guard lock(mutex_);
   for (const auto& connection : connections_) {
-    if (!connection->finished && connection->session.authenticated()) result.connections.push_back({connection->session.id(), connection->session.client(), connection->connectedAt});
+    if (!connection->finished && connection->session.handshaken()) result.connections.push_back({connection->session.id(), connection->session.client(), connection->connectedAt});
   }
   return result;
 }
@@ -190,7 +183,6 @@ void DebugServer::writeEndpointFile() const {
   if (options_.endpointFile.empty()) return;
   const nlohmann::json content{{"url", "ws://127.0.0.1:" + std::to_string(port_.load()) + "/"},
                                {"port", port_.load()},
-                               {"token", currentToken()},
                                {"pid", processId()},
                                {"coreVersion", options_.coreVersion},
                                {"appVersion", options_.appVersion},
@@ -251,6 +243,10 @@ bool DebugServer::handshake(Connection& connection, std::vector<std::uint8_t>& l
       return false;
     }
     if (parsed.status == ws::HandshakeParse::Status::Complete) {
+      if (parsed.request.target == MCP_TARGET) {
+        serveMcp(connection, parsed, received);
+        return false;
+      }
       const auto check = ws::checkHandshake(parsed.request, {port_.load(), "/"});
       const auto response = check.ok ? ws::buildHandshakeResponse(check) : ws::buildHttpError(check.status, check.reason);
       static_cast<void>(connection.socket.writeAll(reinterpret_cast<const std::uint8_t*>(response.data()), response.size()));
@@ -267,6 +263,60 @@ bool DebugServer::handshake(Connection& connection, std::vector<std::uint8_t>& l
     }
   }
   return false;
+}
+
+void DebugServer::serveMcp(Connection& connection, const ws::HandshakeParse& parsed, const std::string& received) {
+  const auto reply = [&connection](const std::string& response) { static_cast<void>(connection.socket.writeAll(reinterpret_cast<const std::uint8_t*>(response.data()), response.size())); };
+  const auto& request = parsed.request;
+  if (const auto local = ws::checkLocalOrigin(request, port_.load()); !local.ok) {
+    reply(ws::buildHttpError(local.status, local.reason));
+    return;
+  }
+
+  std::string body;
+  if (request.method == "POST") {
+    std::size_t length = 0;
+    const auto header = request.headers.find("content-length");
+    if (header == request.headers.end()) {
+      reply(ws::buildHttpError(411, "需要 Content-Length，不支持分块传输"));
+      return;
+    }
+    if (!parseContentLength(header->second, length)) {
+      reply(ws::buildHttpError(400, "Content-Length 不合格"));
+      return;
+    }
+    if (length > options_.maxRequestBytes) {
+      reply(ws::buildHttpError(413, "请求内容太大"));
+      return;
+    }
+    body = received.substr(parsed.consumed, length);
+    const auto expect = request.headers.find("expect");
+    if (body.empty() && length > 0 && expect != request.headers.end() && expect->second == "100-continue") reply("HTTP/1.1 100 Continue\r\n\r\n");
+    const auto started = Clock::now();
+    std::vector<std::uint8_t> buffer(4096);
+    while (body.size() < length) {
+      if (stopping_ || elapsed(started, options_.handshakeTimeoutMs)) {
+        reply(ws::buildHttpError(408, "读取请求内容超时"));
+        return;
+      }
+      const auto read = connection.socket.read(buffer.data(), std::min(buffer.size(), length - body.size()), READ_SLICE_MS);
+      if (read.kind == platform::TcpSocket::ReadResult::Kind::Data) {
+        body.append(reinterpret_cast<const char*>(buffer.data()), read.size);
+      } else if (read.kind != platform::TcpSocket::ReadResult::Kind::Timeout) {
+        return;
+      }
+    }
+  }
+
+  McpHttpResponse response;
+  try {
+    response = mcp_->handle(request, body, connection.cancel);
+  } catch (const std::exception& error) {
+    if (context_->errors) context_->errors->write({"debug", "debug.mcpFailed", error.what(), {{"target", std::string(MCP_TARGET)}}});
+    reply(ws::buildHttpError(500, "核心内部错误，详情已写入日志"));
+    return;
+  }
+  reply(ws::buildHttpResponse(response.status, response.contentType, response.body, response.headers));
 }
 
 void DebugServer::serve(const std::shared_ptr<Connection>& connectionPointer) {
@@ -299,7 +349,7 @@ void DebugServer::serve(const std::shared_ptr<Connection>& connectionPointer) {
           const std::string text(message->payload.begin(), message->payload.end());
           auto result = connection.session.handleText(text);
           for (auto& outgoing : result.outgoing) enqueue(connection, std::move(outgoing), false);
-          if (!announced && connection.session.authenticated()) {
+          if (!announced && connection.session.handshaken()) {
             announced = true;
             notifyObserver();
           }
@@ -335,7 +385,7 @@ void DebugServer::serve(const std::shared_ptr<Connection>& connectionPointer) {
       requestClose(connection, status == ws::FrameDecoder::Status::TooBig ? ws::CLOSE_TOO_BIG : status == ws::FrameDecoder::Status::InvalidPayload ? ws::CLOSE_INVALID_PAYLOAD : ws::CLOSE_PROTOCOL_ERROR, "");
       break;
     }
-    if (!connection.session.authenticated() && elapsed(connectedAt, options_.handshakeTimeoutMs)) {
+    if (!connection.session.handshaken() && elapsed(connectedAt, options_.handshakeTimeoutMs)) {
       requestClose(connection, ws::CLOSE_UNAUTHORIZED, "握手后没有及时完成 debug.hello");
       break;
     }

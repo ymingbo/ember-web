@@ -16,7 +16,7 @@
 
 namespace ember::contracts::debug {
 
-/** 令牌不对，或没有先完成 hello。 */
+/** 没有先完成 hello。 */
 inline constexpr std::string_view ERROR_UNAUTHORIZED = "debug.unauthorized";
 /** 客户端要求的协议版本服务端不支持。 */
 inline constexpr std::string_view ERROR_UNSUPPORTED_PROTOCOL = "debug.unsupportedProtocol";

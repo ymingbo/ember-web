@@ -101,6 +101,7 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   [[nodiscard]] double framesPerSecond() const override {
     return (ntsc_ ? NTSC_MASTER_CLOCK_HZ : MASTER_CLOCK_HZ) / (static_cast<double>(PPU_TICKS_PER_DOT) * 341.0 * (ntsc_ ? NTSC_SCANLINES_PER_FRAME : dendyScanlines()));
   }
+  [[nodiscard]] std::optional<contracts::hardware::Region> fixedRegion() const override { return ntsc_ ? contracts::hardware::Region::Ntsc : contracts::hardware::Region::Dendy; }
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
@@ -117,6 +118,12 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   contracts::hardware::MachineDebugger* debugger() override { return this; }
   [[nodiscard]] unsigned floppyDriveCount() const override { return 1; }
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
+  [[nodiscard]] bool supportsState() const override { return true; }
+  void releaseKeys() override {
+    for (unsigned code = 0; code < 256; ++code) keyboard_.setKey(static_cast<std::uint8_t>(code), false);
+  }
+  [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
+  void loadState(std::span<const std::uint8_t> state) override;
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
 
   /* 测试与调试用 */
@@ -172,6 +179,7 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   void startEventLog(std::uint32_t maxEvents) override { debug_.startEventLog(maxEvents); }
   void stopEventLog() override { debug_.stopEventLog(); }
   [[nodiscard]] std::optional<contracts::hardware::EventLogOutput> eventLog(std::optional<std::uint64_t> fromFrame, std::uint32_t maxEvents) const override { return debug_.eventLog(fromFrame, maxEvents); }
+  contracts::hardware::DebugExtensions* extensions() override { return &debug_; }
   [[nodiscard]] std::vector<std::uint32_t> colorTable() const override {
     const auto table = ppu_.colorTable();
     return {table.begin(), table.end()};

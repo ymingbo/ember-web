@@ -234,6 +234,7 @@ TEST(Sb2000Machine, PowerOnRunsTheResetVectorAndEachFrameTakesFiftyHertzOfLines)
 TEST(Sb2000Machine, TheFrameRateIsFiftyHertzSoThatAudioIsProducedAtTheSpeedItIsPlayed) {
   Sb2000Machine machine(syntheticBios());
   EXPECT_NEAR(machine.framesPerSecond(), 50.007, 0.001);
+  EXPECT_EQ(machine.fixedRegion(), hw::Region::Pal);
 }
 
 TEST(Sb2000Machine, SoftResetKeepsRamAndHardResetClearsIt) {

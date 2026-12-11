@@ -19,6 +19,8 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/hardware/state-stream.hpp"
+
 namespace ember::logic::hardware {
 
 /** 裕兴学习机的键盘。 */
@@ -47,6 +49,22 @@ class KeyboardYuxing final {
 
   /** 当前的行选择，供测试。 */
   [[nodiscard]] std::uint16_t rowSelect() const { return rowSelect_; }
+
+  /** 存档：每个键位是否按下与行选择；键位表由装配决定，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBYX"));
+    out.u32(static_cast<std::uint32_t>(down_.size()));
+    for (const bool pressed : down_) out.boolean(pressed);
+    out.u16(rowSelect_);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBYX"));
+    if (in.u32() != down_.size()) throw contracts::hardware::StateReader::corrupt("键盘的键位表与存档不同");
+    for (std::size_t index = 0; index < down_.size(); ++index) down_[index] = in.boolean();
+    rowSelect_ = in.u16();
+    rebuildRows();
+  }
 
  private:
   /** 重新由各键的状态算出矩阵。 */

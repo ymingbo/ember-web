@@ -29,6 +29,8 @@
 
 namespace ember::contracts::hardware {
 
+class MediaRestorer;
+
 /** 磁带的声音来源：96 kHz、16 位、左右交错的采样流。 */
 class TapeSource {
  public:
@@ -165,6 +167,15 @@ class TapeControl {
 
   /** 取出磁带（先停止）。 */
   virtual void eject() = 0;
+
+  /** 磁带机里现在是不是实时输入的来源（不是文件，存档不记它）。 */
+  [[nodiscard]] virtual bool liveSource() const { return false; }
+
+  /** 读档时用的介质还原；没有挂上时为空。 */
+  [[nodiscard]] virtual MediaRestorer* restorer() const { return nullptr; }
+
+  /** 挂上介质还原（组装阶段，由介质服务设置）；传空取消。 */
+  virtual void setRestorer(MediaRestorer* restorer) { static_cast<void>(restorer); }
 };
 
 /**

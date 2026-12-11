@@ -22,6 +22,7 @@
 #include <variant>
 
 #include "bootstrap/hardware/peripheral-timing.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
 
@@ -36,21 +37,35 @@ constexpr std::size_t INTERNAL_RAM_SIZE = 2048;
 
 }  /* namespace */
 
+const FcMachine::Timing& FcMachine::timingFor(hw::Region region) {
+  switch (region) {
+    case hw::Region::Pal:
+      return PAL_TIMING;
+    case hw::Region::Dendy:
+      return DENDY_TIMING;
+    case hw::Region::Ntsc:
+      break;
+  }
+  return NTSC_TIMING;
+}
+
 FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, std::shared_ptr<const hw::HardwareCatalog> devices, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
-                     hw::FloppyActivity* floppyActivity, hw::PrinterOutput* printerOutput)
-    : cartridgeIrq_(irq_),
+                     hw::FloppyActivity* floppyActivity, hw::PrinterOutput* printerOutput, hw::Region region)
+    : region_(region),
+      timing_(timingFor(region)),
+      cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
       nametableRam_(slot_),
-      apu_(cpuBus_, scheduler_, irq_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, MASTER_CLOCK_HZ / static_cast<double>(CPU_TICKS_PER_CYCLE)),
-      ppu_(scheduler_, ppuBus_, nmi_, hw::ClockDomain{PPU_TICKS_PER_DOT}, PPU_PHASE_TICKS),
-      dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}),
+      apu_(cpuBus_, scheduler_, irq_, rdy_, hw::ClockDomain{timing_.cpuTicksPerCycle}, timing_.masterClockHz / static_cast<double>(timing_.cpuTicksPerCycle), region == hw::Region::Pal),
+      ppu_(scheduler_, ppuBus_, nmi_, hw::ClockDomain{timing_.ppuTicksPerDot}, PPU_PHASE_TICKS, logic::hardware::Ppu2c02::Options{timing_.frameLines, timing_.oddFrameSkip, timing_.vblankLine}),
+      dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{timing_.cpuTicksPerCycle}),
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
       padApuPort_(pad_, apu_),
       tapePort_(*tapeDeck_, true),
       familyKeyboardLines_(keyboard_),
       inputPort_(padApuPort_),
-      cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
+      cpu_(cpuBus_, scheduler_, hw::ClockDomain{timing_.cpuTicksPerCycle}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_),
       floppyBay_(floppyDrive != nullptr ? std::make_unique<StandardFloppyBay>(std::move(floppyDrive), floppyActivity) : nullptr),
       deviceCatalog_(std::move(devices)),
@@ -61,6 +76,7 @@ FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, std::s
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
+  debug_.setAudioDebug(&apu_);
   connectInputLayers();
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, slot_.cpuSide());
@@ -69,6 +85,11 @@ FcMachine::FcMachine(std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, std::s
   ppuBus_.mount(0x2000, 0x3EFF, nametableRam_);
 
   for (unsigned index = 0; index < joypads_.size(); ++index) pad_.port(index).plug(&joypads_[index]);
+}
+
+void FcMachine::setDendyFrameLines(int lines) {
+  frameLines_ = lines;
+  ppu_.setTiming(frameLines_, frameLines_ - DENDY_VBLANK_LINES_BEFORE_END, false);
 }
 
 FcMachine::~FcMachine() {
@@ -138,7 +159,7 @@ void FcMachine::softReset() {
 
 void FcMachine::run(hw::MasterTime ticks) {
   if (!poweredOn_ || ticks <= 0) return;
-  const hw::MasterTime cycles = (ticks + CPU_TICKS_PER_CYCLE - 1) / CPU_TICKS_PER_CYCLE;
+  const hw::MasterTime cycles = (ticks + timing_.cpuTicksPerCycle - 1) / timing_.cpuTicksPerCycle;
   cpu_.run(static_cast<std::uint32_t>(cycles));
   ppu_.catchUp(scheduler_.now());
   apu_.catchUp(scheduler_.now());
@@ -215,14 +236,10 @@ void FcMachine::setButtons(unsigned port, std::uint8_t buttons) {
  * 输入口设备接到 $4016-$4017，卡带地址范围内的设备由卡带按标识取用。
  */
 void FcMachine::applyCartridgeHardware(const hw::CartridgeHardware& hardware) {
-  /* 制式 */
-  if (hardware.region == hw::Region::Dendy) {
-    masterClockHz_ = DENDY_MASTER_CLOCK_HZ;
-    frameLines_ = hardware.frameLines != 0 ? hardware.frameLines : DENDY_SCANLINES_PER_FRAME;
-    oddFrameSkip_ = false;
-    ppu_.setTiming(frameLines_, frameLines_ - DENDY_VBLANK_LINES_BEFORE_END, false);
-    apu_.setCpuFrequency(masterClockHz_ / static_cast<double>(CPU_TICKS_PER_CYCLE));
-  }
+  /* 制式：分频与 APU 的周期表在构造时定下，
+     卡带声明的制式与主机不一致时报错（NTSC 是默认值，不算声明） */
+  if (hardware.region != hw::Region::Ntsc && hardware.region != region_) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "主机没有按卡带声明的制式创建，不能应用它的时序");
+  if (hardware.region == hw::Region::Dendy && hardware.frameLines != 0) setDendyFrameLines(hardware.frameLines);
   if (hardware.ports.empty() && hardware.bus.empty()) return;
   if (deviceCatalog_ == nullptr) throw shared::CoreError(hw::ERROR_DEVICE_UNKNOWN, "这台主机没有设备目录，不能创建卡带声明的设备");
 
@@ -242,7 +259,7 @@ void FcMachine::applyCartridgeHardware(const hw::CartridgeHardware& hardware) {
     printer_ = std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput_, hardware::printerTimeoutTicks(masterClockHz_));
   }
   hw::ParallelPort& parallel = printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : noPrinter_;
-  const hw::DeviceEnvironment environment{scheduler_, masterClockHz_, framesPerSecond(), hw::ClockDomain{CPU_TICKS_PER_CYCLE}, floppyBay_.get(), parallel};
+  const hw::DeviceEnvironment environment{scheduler_, masterClockHz_, framesPerSecond(), hw::ClockDomain{timing_.cpuTicksPerCycle}, floppyBay_.get(), parallel};
 
   /* 输入口设备与卡带地址范围内的设备 */
   for (const hw::HardwareDevice& spec : hardware.ports) {
@@ -280,7 +297,6 @@ constexpr std::string_view FC_STATE_MACHINE = "fc";
  */
 std::vector<std::uint8_t> FcMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
-  if (!portDevices_.empty() || !busDevices_.empty() || printer_ != nullptr) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "卡带声明了设备，暂不支持存档");
   hw::StateWriter out;
   out.section(hw::stateTag("FCMC"));
   out.text(std::string(FC_STATE_MACHINE));
@@ -288,8 +304,11 @@ std::vector<std::uint8_t> FcMachine::saveState() const {
   out.i32(frameLines_);
   out.boolean(oddFrameSkip_);
   out.boolean(familyKeyboardConnected_);
+  out.u32(static_cast<std::uint32_t>(portDevices_.size()));
+  out.u32(static_cast<std::uint32_t>(busDevices_.size()));
   out.i64(scheduler_.now());
   out.u64(scheduler_.nextEventId());
+  saveTapeIdentity(out, *tapeDeck_);
   irq_.saveState(out);
   nmi_.saveState(out);
   rdy_.saveState(out);
@@ -303,23 +322,28 @@ std::vector<std::uint8_t> FcMachine::saveState() const {
   for (const logic::hardware::Joypad& joypad : joypads_) joypad.saveState(out);
   keyboard_.saveState(out);
   tapePort_.saveState(out);
+  for (const auto& device : portDevices_) device->saveState(out);
+  for (const auto& device : busDevices_) device->saveState(out);
   slot_.saveState(out);
   cpu_.saveState(out);
   return out.take();
 }
 
 void FcMachine::loadState(std::span<const std::uint8_t> state) {
-  if (!portDevices_.empty() || !busDevices_.empty() || printer_ != nullptr) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "卡带声明了设备，暂不支持读档");
   hw::StateReader in(state);
   in.section(hw::stateTag("FCMC"));
   if (in.text() != FC_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是经典 FC 的存档");
   /* 制式与键盘接入由装配决定，必须与存档时一致；这些检查在改动任何状态之前。 */
   if (in.f64() != masterClockHz_ || in.i32() != frameLines_ || in.boolean() != oddFrameSkip_) throw hw::StateReader::corrupt("主机的制式与存档不同");
   if (in.boolean() != familyKeyboardConnected_) throw hw::StateReader::corrupt("Family BASIC 键盘的接入状态与存档不同");
+  if (in.u32() != portDevices_.size() || in.u32() != busDevices_.size()) throw hw::StateReader::corrupt("卡带声明的设备与存档不同");
   const hw::MasterTime now = in.i64();
   const hw::EventId nextEventId = in.u64();
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  if (printer_ != nullptr) printer_->reset();
   /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
   tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
   scheduler_.restoreClock(now, nextEventId);
   irq_.loadState(in);
   nmi_.loadState(in);
@@ -334,11 +358,14 @@ void FcMachine::loadState(std::span<const std::uint8_t> state) {
   for (logic::hardware::Joypad& joypad : joypads_) joypad.loadState(in);
   keyboard_.loadState(in);
   tapePort_.loadState(in);
+  for (const auto& device : portDevices_) device->loadState(in);
+  for (const auto& device : busDevices_) device->loadState(in);
   slot_.loadState(in);
   cpu_.loadState(in);
   in.finish();
   tapeDeck_->bind(scheduler_, masterClockHz_);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
   poweredOn_ = true;
   debug_.clearStopState();
   debug_.discardPendingHit();

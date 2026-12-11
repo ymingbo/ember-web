@@ -148,6 +148,14 @@ struct DebugContext {
   hardware::MachineDebugger& debugger;
   /** 插着的卡带；整机机型没有卡带时为空。 */
   mappers::MapperCartridge* cartridge;
+  /**
+   * 主机序号：装入卡带、整机开机、取出卡带与换用新 ROM 重新装配主机时加一；序号变了说明主机换过。
+   */
+  std::uint64_t machineSerial;
+  /**
+   * 主机标识：机型加卡带的 crc32All（整机机型没有卡带时是 ROM 标签），同一个游戏总是同一个标识。
+   */
+  std::string identity;
 };
 
 /** 一帧画面：像素按行从上到下，每像素 4 字节，内存顺序 R、G、B、A；没有画面时宽高为 0。 */
@@ -155,6 +163,63 @@ struct FrameImage {
   std::uint32_t width{0};
   std::uint32_t height{0};
   std::vector<std::uint8_t> rgba;
+};
+
+/**
+ * 一份状态的内容：主机与卡带的字节块，存档时的帧号，以及存档时手动选的制式。
+ * region 是 auto、ntsc、pal、dendy 之一；整机机型不带制式，为空。
+ */
+struct StateData {
+  std::vector<std::uint8_t> machine;
+  std::uint64_t frame{0};
+  std::string region;
+};
+
+/** 一段录下来的声音：单声道，范围 -1 到 1。 */
+struct AudioCapture {
+  /** 采样率（赫兹）。 */
+  std::uint32_t sampleRate{0};
+  std::vector<float> samples;
+  /** 因为录满了最长时间而少记了。 */
+  bool truncated{false};
+};
+
+/** 一段录像里最多的输入记录数，录满后不再记。 */
+inline constexpr std::size_t MOVIE_MAX_EVENTS = 2'000'000;
+
+/**
+ * 录像里的一条记录：在第 frame 帧完成之后、下一帧开始之前送入机器的一次输入；
+ * 帧号从开始录制时算起（开始时为 0）。
+ */
+struct MovieEvent {
+  std::uint64_t frame{0};
+  /**
+   * true 为直接设置手柄口的按键（port、buttons），false 为键盘、鼠标、游戏手柄的原始事件（input）。
+   */
+  bool pad{false};
+  hardware::InputEvent input;
+  unsigned port{0};
+  std::uint8_t buttons{0};
+};
+
+/** 一段录像：录制期间经过的帧数，以及按帧号升序排列的输入记录。 */
+struct MovieData {
+  std::uint64_t frames{0};
+  std::vector<MovieEvent> events;
+};
+
+/** 录像的工作模式。 */
+enum class MovieMode : std::uint8_t { Idle, Recording, Playing };
+
+/** 录像现在的状况。 */
+struct MovieStatus {
+  MovieMode mode{MovieMode::Idle};
+  /** 录制或回放已经过的帧数；空闲时为 0。 */
+  std::uint64_t frame{0};
+  /** 录制时已记的输入记录数，回放时是整段录像的记录数；空闲时为 0。 */
+  std::uint64_t events{0};
+  /** 回放时整段录像的帧数；其他时候为 0。 */
+  std::uint64_t length{0};
 };
 
 /** 运行服务。 */
@@ -217,18 +282,34 @@ class RuntimeService {
 
   /**
    * 存档：把当前主机与卡带的状态存成名为 name 的存档（放在内存里，同名覆盖，最多 32 个）；
-   * 装入卡带、整机机型开机、取出卡带与换用新 ROM 重新装配主机时全部存档作废。只有经典 FC 支持。
+   * 装入卡带、整机机型开机、取出卡带与换用新 ROM 重新装配主机时全部存档作废。
+   * 经典 FC 与全部整机机型可用，卡带声明了设备或监听磁带时不支持。
    * @throws shared::CoreError runtime.noCartridge、runtime.notPowered、runtime.stateUnsupported、runtime.stateLimit。
    */
   virtual void saveState(const std::string& name) = 0;
 
   /**
    * 读档：把名为 name 的存档恢复到主机，正在进行的授权运行被打断；主机处于通电状态（存档时一定通电），
-   * 运行与暂停的模式不变，帧号与周期数回到存档时的值，按住的键由存档里的状态决定。
+   * 运行与暂停的模式不变，帧号与周期数回到存档时的值，按住的键由存档里的状态决定；
+   * 经典 FC 的存档还带着存档时手动选的制式，读档时先设回它，
+   * 实际制式因此改变就用同一张卡带重新装配主机（同 setRegionOverride，内存里的存档被清空）。
    * @throws shared::CoreError runtime.noCartridge、runtime.noState、runtime.stateUnsupported、
    *   runtime.stateIncompatible（存档与现在的主机、卡带对不上；读到一半出错时主机已断电）。
    */
   virtual RuntimeState loadState(const std::string& name) = 0;
+
+  /**
+   * 把当前主机与卡带的状态导出成一份数据（用来存成文件），不放进内存存档表。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered、runtime.stateUnsupported。
+   */
+  virtual StateData exportState() = 0;
+
+  /**
+   * 把 exportState 导出的数据恢复到主机，效果同 loadState；调用方负责确认数据属于现在的机型与卡带。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered、
+   *   runtime.stateUnsupported、runtime.stateIncompatible。
+   */
+  virtual RuntimeState importState(const StateData& data) = 0;
 
   /**
    * 在模拟线程上做一件事，等它执行完；不要求有主机（用于磁带机这类独立于主机的设备，
@@ -261,6 +342,15 @@ class RuntimeService {
    * 没有这个开关的主机不受影响，只记住这个值。默认拨在彩色。
    */
   virtual void setColorSwitch(bool on) = 0;
+
+  /**
+   * 设置手动选的制式（空表示自动：卡带的插件清单声明了制式用它，
+   * 其次看 NES 文件头的制式标志，都没有就是 NTSC）：
+   * 之后装入的卡带都按它装配；现在装着卡带且实际制式因此改变时，用同一张卡带重新装配主机
+   * （电源与运行状态保持，游戏从头开始，存档作废）；
+   * 发 stateChanged（reason 为 load 或 regionChanged）。
+   */
+  virtual void setRegionOverride(std::optional<hardware::Region> region) = 0;
 
   /**
    * 主机外接设备的接通情况变了（如换了打印机型号）：重新读取手柄口的占用，
@@ -329,6 +419,59 @@ class RuntimeService {
    * 回调里不要调用本服务的方法，不要抛出异常（抛出的异常只写日志）。
    */
   virtual void setObserver(std::function<void(DebugContext&)> observer) = 0;
+
+  /**
+   * 设置模拟线程上的帧钩子（替换已有的，传空函数取消）：主机通电时，每帧完成后、下一帧开始前调用，
+   * 单步与检查请求之后不调用；用来在帧边界写回冻结的内存值。规则同 setObserver：
+   * 回调里不要调用本服务的方法，不要抛出异常。
+   */
+  virtual void setFrameHook(std::function<void(DebugContext&)> hook) = 0;
+
+  /**
+   * 设置模拟线程上的主机钩子（替换已有的，传空函数取消）：装入卡带、整机开机、换用新 ROM
+   * 装配好新主机之后，以及主机上电（含硬复位）之后，在执行第一条指令前调用；
+   * 主机还没有通电时也会调用。用来把读补丁等交给新主机。规则同 setObserver。
+   */
+  virtual void setMachineHook(std::function<void(DebugContext&)> hook) = 0;
+
+  /**
+   * 开始录机器输出的声音：从下一帧起，运行、
+   * 授权运行与单步之后每帧生成的采样都记（不受调速、静音和音量影响）；
+   * 已在录时重新开始；记满 maxSeconds 秒后不再记。属于当前的主机，换主机后作废。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered。
+   */
+  virtual void startAudioCapture(std::uint32_t maxSeconds) = 0;
+
+  /** 结束录音并取走内容；没有在录（或主机已换）时为空。 */
+  virtual std::optional<AudioCapture> stopAudioCapture() = 0;
+
+  /**
+   * 开始录输入：从现在起，经 sendInput 送入的键盘、
+   * 鼠标与游戏手柄事件，以及经 setPadButtons 直接设置的手柄按键，
+   * 都按送入时的帧号记下来；已在录或在回放时重新开始。通电、
+   * 硬复位、断电、换主机与换卡带会结束录制并丢弃已记的内容。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered。
+   */
+  virtual void startMovieRecording() = 0;
+
+  /** 结束录制并取走录像；没有在录时为空。 */
+  virtual std::optional<MovieData> stopMovieRecording() = 0;
+
+  /**
+   * 开始回放：以现在的帧号为 0，
+   * 每当一帧完成就把该帧号上记的输入送进机器（回放的输入同样经输入钩子，
+   * 所以手柄绑定与录制时一致才能得到同样的结果）；录像开头帧号为 0 的输入立即送入。
+   * 回放完最后一帧后自动结束；已在录或在回放时重新开始。
+   * 通电、硬复位、断电、换主机与换卡带会结束回放。
+   * @throws shared::CoreError runtime.noCartridge、runtime.notPowered。
+   */
+  virtual void startMoviePlayback(MovieData data) = 0;
+
+  /** 结束回放；没有在回放时没有效果。 */
+  virtual void stopMoviePlayback() = 0;
+
+  /** 录像现在的状况。 */
+  virtual MovieStatus movieStatus() = 0;
 };
 
 }  /* namespace ember::contracts::runtime */

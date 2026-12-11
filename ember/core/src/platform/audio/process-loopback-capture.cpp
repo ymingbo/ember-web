@@ -22,6 +22,7 @@
 
 #include "platform/audio/audio-endpoints.hpp"
 #include "platform/audio/sample-ring-buffer.hpp"
+#include "shared/i18n/i18n.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -32,6 +33,8 @@
 #endif
 
 namespace ember::platform {
+
+using ::ember::i18n::tr;
 
 namespace {
 
@@ -126,7 +129,7 @@ class ActivationHandler final : public IActivateAudioInterfaceCompletionHandler,
 std::string startClient(unsigned sampleRate, HANDLE dataEvent, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture) {
   const HMODULE library = LoadLibraryW(L"mmdevapi.dll");
   const auto activate = library == nullptr ? nullptr : reinterpret_cast<ActivateAudioInterfaceAsyncFn>(reinterpret_cast<void*>(GetProcAddress(library, "ActivateAudioInterfaceAsync")));
-  if (activate == nullptr) return "系统没有提供按进程采集的接口";
+  if (activate == nullptr) return tr("系统没有提供按进程采集的接口");
 
   ActivationParams params{ACTIVATION_TYPE_PROCESS_LOOPBACK, currentProcessId(), LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE};
   PROPVARIANT variant{};
@@ -139,15 +142,15 @@ std::string startClient(unsigned sampleRate, HANDLE dataEvent, ComPtr<IAudioClie
   handlerOwner.Attach(handler);
   ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
   HRESULT result = activate(VIRTUAL_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &variant, handler, &operation);
-  if (FAILED(result)) return failureText("无法启动按进程采集，需要 Windows 10 build 20348 以上", result);
-  if (WaitForSingleObject(handler->doneEvent(), ACTIVATE_TIMEOUT_MS) != WAIT_OBJECT_0) return "按进程采集启动超时";
+  if (FAILED(result)) return failureText(tr("无法启动按进程采集，需要 Windows 10 build 20348 以上"), result);
+  if (WaitForSingleObject(handler->doneEvent(), ACTIVATE_TIMEOUT_MS) != WAIT_OBJECT_0) return tr("按进程采集启动超时");
 
   HRESULT activated = E_FAIL;
   ComPtr<IUnknown> unknown;
   result = operation->GetActivateResult(&activated, &unknown);
-  if (FAILED(result) || FAILED(activated)) return failureText("按进程采集激活失败", FAILED(result) ? result : activated);
+  if (FAILED(result) || FAILED(activated)) return failureText(tr("按进程采集激活失败"), FAILED(result) ? result : activated);
   result = unknown.As(&client);
-  if (FAILED(result)) return failureText("取不到音频客户端", result);
+  if (FAILED(result)) return failureText(tr("取不到音频客户端"), result);
 
   WAVEFORMATEX format{};
   format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
@@ -159,13 +162,13 @@ std::string startClient(unsigned sampleRate, HANDLE dataEvent, ComPtr<IAudioClie
   // 采样率与声道由系统转换成请求的格式
   result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
                               BUFFER_DURATION, 0, &format, nullptr);
-  if (FAILED(result)) return failureText("无法初始化按进程采集", result);
+  if (FAILED(result)) return failureText(tr("无法初始化按进程采集"), result);
   result = client->SetEventHandle(dataEvent);
-  if (FAILED(result)) return failureText("无法设置采集事件", result);
+  if (FAILED(result)) return failureText(tr("无法设置采集事件"), result);
   result = client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(capture.GetAddressOf()));
-  if (FAILED(result)) return failureText("取不到采集服务", result);
+  if (FAILED(result)) return failureText(tr("取不到采集服务"), result);
   result = client->Start();
-  if (FAILED(result)) return failureText("无法开始采集", result);
+  if (FAILED(result)) return failureText(tr("无法开始采集"), result);
   return {};
 }
 
@@ -199,7 +202,7 @@ void captureThread(LoopbackState& state, HANDLE stopEvent, unsigned sampleRate, 
   HANDLE dataEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   ComPtr<IAudioClient> client;
   ComPtr<IAudioCaptureClient> capture;
-  const std::string error = dataEvent == nullptr ? std::string("无法创建采集事件") : startClient(sampleRate, dataEvent, client, capture);
+  const std::string error = dataEvent == nullptr ? std::string(tr("无法创建采集事件")) : startClient(sampleRate, dataEvent, client, capture);
   ready.set_value(error);
   if (error.empty()) {
     const HANDLE waits[2] = {stopEvent, dataEvent};
@@ -242,13 +245,13 @@ struct ProcessLoopbackCapture::Impl {
 
 std::unique_ptr<ProcessLoopbackCapture> ProcessLoopbackCapture::open(unsigned sampleRate, std::string& failure) {
   if (!processLoopbackSupported()) {
-    failure = "系统不支持按进程采集，需要 Windows 10 build 20348 以上";
+    failure = tr("系统不支持按进程采集，需要 Windows 10 build 20348 以上");
     return nullptr;
   }
   auto impl = std::make_unique<Impl>(sampleRate);
   impl->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (impl->stopEvent == nullptr) {
-    failure = "无法创建采集事件";
+    failure = tr("无法创建采集事件");
     return nullptr;
   }
   std::promise<std::string> ready;
@@ -272,7 +275,7 @@ struct ProcessLoopbackCapture::Impl {
 };
 
 std::unique_ptr<ProcessLoopbackCapture> ProcessLoopbackCapture::open(unsigned /*sampleRate*/, std::string& failure) {
-  failure = "系统不支持按进程采集";
+  failure = tr("系统不支持按进程采集");
   return nullptr;
 }
 

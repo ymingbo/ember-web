@@ -33,7 +33,7 @@ TEST(Ps2Protocol, TheParityBitMakesTheOnesOdd) {
   EXPECT_TRUE(ps2::oddParityBit(0x00));
   EXPECT_FALSE(ps2::oddParityBit(0x01));
   EXPECT_TRUE(ps2::oddParityBit(0xFA)) << "$FA 有 6 个 1";
-  EXPECT_FALSE(ps2::oddParityBit(0xEB)) << "$EB 有 5 个 1";
+  EXPECT_FALSE(ps2::oddParityBit(0xEA)) << "$EA 有 5 个 1";
 }
 
 TEST(Ps2Protocol, AFrameIsStartDataLowBitFirstParityAndStop) {

@@ -88,6 +88,18 @@ class MouseSubor24Device final : public hw::PortDevice {
     return hw::PadSocket{readAddress_ == PORT_4017_ADDRESS ? 1U : 0U, hw::PadOccupant::Mouse, connected_};
   }
 
+  void saveState(hw::StateWriter& out) const override {
+    out.section(hw::stateTag("DMS4"));
+    mouse_.saveState(out);
+  }
+
+  /* 位移的小数余量不存，读档后从零重新累积；接通状态由界面的捕获决定，保持现状。 */
+  void loadState(hw::StateReader& in) override {
+    in.section(hw::stateTag("DMS4"));
+    mouse_.loadState(in);
+    motion_.reset();
+  }
+
  private:
   logic::hardware::MouseSubor24 mouse_;
   /** 包从哪个地址读出：$4016 或 $4017。 */

@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "contracts/hardware/scheduler.hpp"
+#include "contracts/hardware/scheduler-state.hpp"
 
 namespace ember::logic::hardware {
 
@@ -105,6 +106,43 @@ class KeyboardApple2 final : public contracts::hardware::EventListener {
    * 键位名对应的 ASCII 码（用当前的 Shift、Ctrl 与大小写锁定状态）；没有这个键位返回 -1，供测试。
    */
   [[nodiscard]] int asciiFor(std::string_view code) const;
+
+  /** 存档：锁存的按键、修饰键、按着的键与等待中的重复事件（接了调度器时）。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBA2"));
+    out.u8(latch_);
+    out.boolean(strobe_);
+    out.boolean(capsLock_);
+    out.boolean(shiftLeft_);
+    out.boolean(shiftRight_);
+    out.boolean(controlLeft_);
+    out.boolean(controlRight_);
+    out.boolean(openApple_);
+    out.boolean(solidApple_);
+    out.u32(static_cast<std::uint32_t>(down_.size()));
+    for (const std::string& code : down_) out.text(code);
+    out.boolean(scheduler_ != nullptr);
+    if (scheduler_ != nullptr) contracts::hardware::saveEvent(out, *scheduler_, pending_);
+  }
+
+  /** 读档：调度器的时钟已经恢复、残留事件已清空之后调用。 */
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBA2"));
+    latch_ = in.u8();
+    strobe_ = in.boolean();
+    capsLock_ = in.boolean();
+    shiftLeft_ = in.boolean();
+    shiftRight_ = in.boolean();
+    controlLeft_ = in.boolean();
+    controlRight_ = in.boolean();
+    openApple_ = in.boolean();
+    solidApple_ = in.boolean();
+    down_.resize(in.count(1024));
+    for (std::string& code : down_) code = in.text();
+    const bool hadScheduler = in.boolean();
+    if (hadScheduler != (scheduler_ != nullptr)) throw contracts::hardware::StateReader::corrupt("键盘的自动重复设置与存档不同");
+    pending_ = scheduler_ != nullptr ? contracts::hardware::loadEvent(in, *scheduler_, *this) : contracts::hardware::NO_EVENT;
+  }
 
  private:
   /** 键盘的机型。 */

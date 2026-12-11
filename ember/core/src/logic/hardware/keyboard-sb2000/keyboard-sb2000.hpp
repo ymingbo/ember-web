@@ -20,8 +20,10 @@
 #include <optional>
 #include <string_view>
 
+#include "contracts/hardware/scheduler-state.hpp"
 #include "contracts/hardware/scheduler.hpp"
 #include "contracts/hardware/serial-device.hpp"
+#include "contracts/hardware/state-stream.hpp"
 
 namespace ember::logic::hardware {
 
@@ -53,7 +55,46 @@ class KeyboardSb2000 final : public contracts::hardware::SerialDevice, public co
   /** 键盘是否已被主机选定扫描码集而开始工作。 */
   [[nodiscard]] bool working() const { return working_; }
 
+  /** 存档：发送队列、两个事件、命令状态与每个键的状态；接收方由装配接上，不存。 */
+  void saveState(contracts::hardware::StateWriter& out) const {
+    out.section(contracts::hardware::stateTag("KBS2"));
+    out.u32(static_cast<std::uint32_t>(queue_.size()));
+    for (const Pending& pending : queue_) {
+      out.u8(pending.value);
+      out.i64(pending.delay);
+    }
+    contracts::hardware::saveEvent(out, scheduler_, sendEvent_);
+    contracts::hardware::saveEvent(out, scheduler_, reportEvent_);
+    out.boolean(working_);
+    out.boolean(waitingOption_);
+    out.u8(command_);
+    out.u8(ledStatus_);
+    out.u8(scanCodeSet_);
+    for (const bool value : status_) out.boolean(value);
+    for (const bool value : reported_) out.boolean(value);
+  }
+
+  void loadState(contracts::hardware::StateReader& in) {
+    in.section(contracts::hardware::stateTag("KBS2"));
+    queue_.clear();
+    for (std::uint32_t count = in.count(QUEUE_LIMIT); count > 0; --count) {
+      const std::uint8_t value = in.u8();
+      queue_.push_back(Pending{value, in.i64()});
+    }
+    sendEvent_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+    reportEvent_ = contracts::hardware::loadEvent(in, scheduler_, *this);
+    working_ = in.boolean();
+    waitingOption_ = in.boolean();
+    command_ = in.u8();
+    ledStatus_ = in.u8();
+    scanCodeSet_ = in.u8();
+    for (bool& value : status_) value = in.boolean();
+    for (bool& value : reported_) value = in.boolean();
+  }
+
  private:
+  /** 读档时接受的发送队列长度上限。 */
+  static constexpr std::uint32_t QUEUE_LIMIT = 4096;
   /** 待发出的字节与它相对上一个字节的延迟。 */
   struct Pending {
     std::uint8_t value;

@@ -17,8 +17,12 @@
 #include "contracts/filemanager/filemanager-error.hpp"
 #include "logic/filemanager/disk-text.hpp"
 #include "shared/errors/core-error.hpp"
+#include "shared/i18n/i18n.hpp"
 
 namespace ember::logic::filemanager {
+
+using ::ember::i18n::tr;
+using ::ember::i18n::trf;
 
 namespace api = contracts::filemanager;
 
@@ -37,7 +41,7 @@ constexpr std::size_t NAME_LENGTH = 15;
 
 [[noreturn]] void fail(std::string_view code, const std::string& message) { throw shared::CoreError(code, message); }
 
-[[noreturn]] void failReadOnly() { fail(api::ERROR_READ_ONLY, "Apple Pascal 的镜像目前只能查看，不能修改"); }
+[[noreturn]] void failReadOnly() { fail(api::ERROR_READ_ONLY, tr("Apple Pascal 的镜像目前只能查看，不能修改")); }
 
 /** 文件种类的名称。 */
 struct TypeName {
@@ -84,7 +88,7 @@ PascalFileSystem::PascalFileSystem(std::vector<std::uint8_t>& image, const Apple
 }
 
 const std::uint8_t* PascalFileSystem::blockAt(std::uint32_t block) const {
-  if (block >= totalBlocks_) fail(api::ERROR_CORRUPT, "磁盘的块号超出范围，文件系统已损坏");
+  if (block >= totalBlocks_) fail(api::ERROR_CORRUPT, tr("磁盘的块号超出范围，文件系统已损坏"));
   return linear_.data() + static_cast<std::size_t>(block) * BLOCK_SIZE;
 }
 
@@ -96,7 +100,7 @@ std::vector<const std::uint8_t*> PascalFileSystem::catalogEntries() const {
   for (std::uint32_t index = 0; index < fileCount; ++index) {
     // 一项放不下本块剩余空间时从下一块开头继续
     if (position % BLOCK_SIZE + ENTRY_SIZE > BLOCK_SIZE) position = (position / BLOCK_SIZE + 1) * BLOCK_SIZE;
-    if (position + ENTRY_SIZE > end) fail(api::ERROR_CORRUPT, "磁盘的目录超出范围，文件系统已损坏");
+    if (position + ENTRY_SIZE > end) fail(api::ERROR_CORRUPT, tr("磁盘的目录超出范围，文件系统已损坏"));
     entries.push_back(linear_.data() + position);
     position += ENTRY_SIZE;
   }
@@ -105,7 +109,7 @@ std::vector<const std::uint8_t*> PascalFileSystem::catalogEntries() const {
 
 PascalFileSystem::BlockRange PascalFileSystem::rangeOf(const std::uint8_t* entry) const {
   const BlockRange range{readLe16(entry + 4), readLe16(entry + 6)};
-  if (range.first < FIRST_FILE_BLOCK || range.last <= range.first || range.last > totalBlocks_) fail(api::ERROR_CORRUPT, "磁盘的块号超出范围，文件系统已损坏");
+  if (range.first < FIRST_FILE_BLOCK || range.last <= range.first || range.last > totalBlocks_) fail(api::ERROR_CORRUPT, tr("磁盘的块号超出范围，文件系统已损坏"));
   return range;
 }
 
@@ -122,11 +126,11 @@ std::int64_t PascalFileSystem::entrySize(const std::uint8_t* entry, const BlockR
 }
 
 const std::uint8_t* PascalFileSystem::findEntry(const api::EntryPath& path) const {
-  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + (path.empty() ? std::string("条目") : path.back()));
+  if (path.size() != 1) fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {back}", {{"back", (path.empty() ? std::string(tr("条目")) : path.back())}}));
   for (const std::uint8_t* entry : catalogEntries()) {
     if (equalsIgnoreCase(entryName(entry), path.front())) return entry;
   }
-  fail(api::ERROR_ENTRY_NOT_FOUND, "找不到 " + path.front());
+  fail(api::ERROR_ENTRY_NOT_FOUND, trf("找不到 {front}", {{"front", path.front()}}));
 }
 
 api::FileSystemSpace PascalFileSystem::space() {
@@ -145,7 +149,7 @@ api::FileSystemSpace PascalFileSystem::space() {
 }
 
 std::vector<api::DiskEntry> PascalFileSystem::list(const api::EntryPath& directory) {
-  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, "Apple Pascal 磁盘没有文件夹");
+  if (!directory.empty()) fail(api::ERROR_ENTRY_NOT_FOUND, tr("Apple Pascal 磁盘没有文件夹"));
   std::vector<api::DiskEntry> result;
   for (const std::uint8_t* entry : catalogEntries()) {
     const BlockRange range = rangeOf(entry);
@@ -165,9 +169,9 @@ void PascalFileSystem::rename(const api::EntryPath&, const std::string&) { failR
 
 void PascalFileSystem::remove(const api::EntryPath&) { failReadOnly(); }
 
-void PascalFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, "Apple Pascal 磁盘没有文件夹，不能移动文件"); }
+void PascalFileSystem::move(const api::EntryPath&, const api::EntryPath&) { fail(api::ERROR_UNSUPPORTED, tr("Apple Pascal 磁盘没有文件夹，不能移动文件")); }
 
-void PascalFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, "Apple Pascal 磁盘不能新建文件夹"); }
+void PascalFileSystem::makeDirectory(const api::EntryPath&, const std::string&) { fail(api::ERROR_UNSUPPORTED, tr("Apple Pascal 磁盘不能新建文件夹")); }
 
 api::ExportedFile PascalFileSystem::readFile(const api::EntryPath& entry) {
   const std::uint8_t* found = findEntry(entry);

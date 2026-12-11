@@ -21,7 +21,9 @@
 #include <variant>
 
 #include "bootstrap/hardware/peripheral-timing.hpp"
+#include "bootstrap/hardware/media-identity.hpp"
 #include "contracts/hardware/hardware-error.hpp"
+#include "contracts/hardware/state-stream.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -98,6 +100,7 @@ YuxingMachine::YuxingMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logi
   cpuBus_.mount(0x4000, 0x4013, apu_);
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
+  debug_.setAudioDebug(&apu_);
   /* 鼠标与手柄同在位 0，磁带与打印机就绪同在 $4016 的位 1，都按线或合并。 */
   inputPort_.setLayers({&mouseLines_, &tapePort_, &printerPort_});
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
@@ -216,19 +219,27 @@ void YuxingMachine::input(const hw::InputEvent& event) {
 }
 
 void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
-  /* 【Web 移植补丁】两条路按界面送来的「有没有绝对坐标」分流：
-     · 未捕获 Pointer Lock 时，Web 端送画面绝对坐标（mouse.x / mouse.y）——
+  mouse_.setPacketMotion(mouse.packetMotion);
+  /* 【Web 移植补丁】两条路按 MouseInput::hasPointer 分流：
+     · 未捕获 Pointer Lock 时，Web 端置 hasPointer=true 并送画面坐标（mouse.x / mouse.y）——
        这时交给 setPointer，由 MouseYuxing 自己算向目标逼近的位移，
        快速甩动不会因单帧位移超限丢步；
-     · 已捕获（Pointer Lock 生效）时，Web 端送 x=-1、y=-1 表示「本轮没有绝对坐标」，
-       只给真实位移 dx/dy —— 走上游原本的 move()，语义与桌面版一致。
+     · 已捕获（Pointer Lock 生效）时，Web 端置 hasPointer=false，只给 dx/dy ——
+       走上游原本的 move()，语义与桌面版完全一致（桌面版从不设 hasPointer）。
 
-     判据必须用「绝对坐标是否存在」，不能用「本步位移是否为 0」：
-     MouseMotion::take() 会把界面送来的小数位移攒到够 1 个单位才吐出，
-     吐出时 dx/dy 基本都不为 0，用它当判据等于两条路只走位移那一条，
-     结果就是未捕获状态下画面里的鼠标一动不动。
-     另外 x=-1 是前端约定的哨兵值，画面坐标 0 是合法位置，不能用 x==0 判。 */
-  if (mouse.kind == hw::MouseKind::Move && mouse.x >= 0 && mouse.y >= 0) {
+     为什么用显式标志、不看 x/y 的数值：
+     **数值分不开两条路**。上游 MouseInput 的 x/y 默认就是 0，桌面版与全部上游测试
+     都只填 dx/dy、不碰 x/y；而画面左上角 (0, 0) 又是完全合法的坐标。
+     用 "x >= 0" 当判据会把每一个上游事件都判成绝对坐标，
+     位移被吞掉 —— 上游 yuxing-machine-test 的
+     MouseEventsFeedThePacketOfTheNextFrame 正是这样挂的（报 $60，丢位移）。
+
+     也不能用「本步位移是否为 0」判断：MouseMotion::take() 会把小数位移攒够
+     1 个单位才吐出，吐出时 dx/dy 基本都不为 0，用它当判据等于只剩位移一条路，
+     未捕获状态下画面里的鼠标就一动不动。
+     另外 x = -1 是前端约定的「无坐标」哨兵值，前端捕获态仍送它，
+     核心侧不看它了，但保留这个值不影响判断。 */
+  if (mouse.kind == hw::MouseKind::Move && mouse.hasPointer) {
     /* 裕兴鼠标只有左右键。 */
     std::uint8_t pointerButtons = 0;
     if ((mouse.buttons & 0x01U) != 0) pointerButtons = static_cast<std::uint8_t>(pointerButtons | logic::hardware::MouseYuxing::BUTTON_LEFT);
@@ -245,6 +256,96 @@ void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
   if (step->left) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_LEFT);
   if (step->right) buttons = static_cast<std::uint8_t>(buttons | logic::hardware::MouseYuxing::BUTTON_RIGHT);
   mouse_.move(step->dx, step->dy, buttons);
+}
+
+/* ---------------------------------------------------------------- 存档与读档 */
+
+namespace {
+
+/** 存档里主机型号的名字。 */
+constexpr std::string_view YUXING_STATE_MACHINE = "yuxing";
+
+}  /* namespace */
+
+/**
+ * 存档的写入顺序与读档的读取顺序必须一致：先是主机的型号、时钟与盘片身份，
+ * 再是软驱的机械状态、信号线、总线、各片与部件，最后是 CPU；
+ * 盘片与磁带的内容不在存档里，存的是它们的身份（盘片的大小与来源、
+ * 磁带的文件与位置），读档时不是同一份就从原来的文件放回去；
+ * 打印机进行中的页也不存。
+ */
+std::vector<std::uint8_t> YuxingMachine::saveState() const {
+  if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
+  hw::StateWriter out;
+  out.section(hw::stateTag("YUXM"));
+  out.text(std::string(YUXING_STATE_MACHINE));
+  out.i64(scheduler_.now());
+  out.u64(scheduler_.nextEventId());
+  saveFloppyIdentity(out, *floppy_);
+  saveTapeIdentity(out, *tapeDeck_);
+  saveFloppyMechanics(out, *floppy_);
+  irq_.saveState(out);
+  nmi_.saveState(out);
+  rdy_.saveState(out);
+  cpuBus_.saveState(out);
+  ppuBus_.saveState(out);
+  ram_.saveState(out);
+  apu_.saveState(out);
+  ppu_.saveState(out);
+  dma_.saveState(out);
+  for (const logic::hardware::Joypad& joypad : joypads_) joypad.saveState(out);
+  keyboard_.saveState(out);
+  mouse_.saveState(out);
+  tapePort_.saveState(out);
+  fdc_.controller().saveState(out);
+  speech_.saveState(out);
+  mmc3_.saveState(out);
+  board_.saveState(out);
+  cpu_.saveState(out);
+  return out.take();
+}
+
+void YuxingMachine::loadState(std::span<const std::uint8_t> state) {
+  hw::StateReader in(state);
+  in.section(hw::stateTag("YUXM"));
+  if (in.text() != YUXING_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是裕兴学习机的存档");
+  const hw::MasterTime now = in.i64();
+  const hw::EventId nextEventId = in.u64();
+  /* 盘片身份的检查在改动任何状态之前。 */
+  checkFloppyIdentity(in, *floppy_, "软驱");
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  if (printer_ != nullptr) printer_->reset();
+  /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
+  tapeDeck_->unbind(scheduler_);
+  const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
+  scheduler_.restoreClock(now, nextEventId);
+  loadFloppyMechanics(in, *floppy_);
+  irq_.loadState(in);
+  nmi_.loadState(in);
+  rdy_.loadState(in);
+  cpuBus_.loadState(in);
+  ppuBus_.loadState(in);
+  ram_.loadState(in);
+  apu_.loadState(in);
+  ppu_.loadState(in);
+  dma_.loadState(in);
+  for (logic::hardware::Joypad& joypad : joypads_) joypad.loadState(in);
+  keyboard_.loadState(in);
+  mouse_.loadState(in);
+  tapePort_.loadState(in);
+  fdc_.controller().loadState(in);
+  speech_.loadState(in);
+  mmc3_.loadState(in);
+  board_.loadState(in);
+  cpu_.loadState(in);
+  in.finish();
+  mouseMotion_.reset();
+  tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
+  tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
+  applyTapeIdentity(tape, *tapeDeck_);
+  poweredOn_ = true;
+  debug_.clearStopState();
+  debug_.discardPendingHit();
 }
 
 /* ---------------------------------------------------------------- 调试接口 */
