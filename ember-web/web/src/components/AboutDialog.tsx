@@ -7,7 +7,7 @@ interface AboutDialogProps {
 }
 
 /** 上游项目地址。移植声明必须指向这个仓库，不要改。 */
-const UPSTREAM_URL = 'https://github.com/sungbindev/famiclone/tree/master/ember';
+const UPSTREAM_URL = 'https://github.com/sungbindev/Ember';
 
 /** 本项目开源地址。 */
 const PROJECT_URL = 'https://github.com/ymingbo/ember-web';
@@ -95,7 +95,7 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              sungbindev/famiclone · ember
+              sungbindev/Ember
             </a>{' '}
             开源项目。
           </p>

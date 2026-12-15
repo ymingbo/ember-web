@@ -45,6 +45,7 @@
 #include "bootstrap/hardware/speech-unit.hpp"
 #include "bootstrap/machines/yuxing/yuxing-board.hpp"
 #include "bootstrap/machines/yuxing/yuxing-printer-port.hpp"
+#include "bootstrap/machines/yuxing/yuxing-modem-port.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/machine.hpp"
@@ -128,10 +129,12 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
   contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
-  [[nodiscard]] bool supportsState() const override { return true; }
+  [[nodiscard]] bool supportsState() const override { return !modemPort_.enabled(); }
   void releaseKeys() override { keyboard_.releaseAll(); }
   [[nodiscard]] std::vector<std::uint8_t> saveState() const override;
   void loadState(std::span<const std::uint8_t> state) override;
+
+  YuxingModemPort& modemPort() { return modemPort_; }
 
   /* 测试与调试用 */
   [[nodiscard]] logic::hardware::Ppu2c02& ppu() { return ppu_; }
@@ -241,6 +244,7 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
   hardware::TapePort tapePort_;
   /** $4016-$4017：手柄口与 APU 帧计数器之上接鼠标、磁带与打印机，按线或合并。 */
   hardware::InputPort inputPort_;
+  YuxingModemPort modemPort_;
   IgnoredInterrupts ignoredInterrupts_;
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppy_;
   hardware::FdcUnit fdc_;

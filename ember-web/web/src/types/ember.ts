@@ -54,6 +54,7 @@ export interface EmberWasmInstance {
   powerOn(): void;
   powerOff(): void;
   reset(): void;
+  releaseInput(): void;
   pause(): void;
   resume(): void;
   isRunning(): boolean;
@@ -117,6 +118,11 @@ export interface EmberWasmInstance {
   ): number;
   /** 当前机型是否支持鼠标 */
   hasMouse(): boolean;
+  hasYuxingModem(): boolean;
+  modemEnable(enabled: boolean): void;
+  modemTakeSent(): number;
+  modemReceive(value: number): boolean;
+  modemReceiveCall(bytes: Uint8Array): boolean;
 
   // ====================================================================
   // 软驱（磁盘）
@@ -141,6 +147,7 @@ export interface EmberWasmInstance {
   ): number;
   /** 弹出指定软驱的盘片，返回 0 成功 */
   floppyEject(index: number): number;
+  floppyWriteBlank(index: number, dataAddr: number, size: number): number;
   /** 指定软驱里是否有盘片 */
   floppyInserted(index: number): boolean;
   /** 盘片是否已修改（需要保存） */
@@ -208,6 +215,10 @@ export interface EmberWasmInstance {
   printerPageHasContent(): boolean;
   /** 当前页有内容且都已输出（纸停在撕纸位置，之后没有新内容） */
   printerPageSaved(): boolean;
+  /** 打印头在当前这张纸上已走的距离（像素，从页首算起）。 */
+  printerHeadOffset(): number;
+  printerActivity(): number;
+  floppyWrites(index: number): number;
   /** 退纸：输出纸上全部内容，之后从新一张纸的页首打印；没有内容时无效果 */
   printerFlushPage(): void;
   /** 打印机型号：0 不接、1 九针、2 二十四针 */
@@ -231,8 +242,21 @@ export interface EmberWasmInstance {
    * @return 0 成功，非 0 失败
    */
   tapeLoad(dataAddr: number, size: number): number;
+  tapePlay(): number;
+  tapeRecord(): number;
+  tapeStop(): number;
+  tapeIsLoaded(): boolean;
+  tapeIsRecording(): boolean;
+  /** 已停止录音的 PCM 地址；拷贝后无需释放。 */
+  tapeGetRecording(): number;
+  lastTapeRecordingSamples: number;
+  tapeRecordingSampleRate(): number;
   /** 倒带 */
   tapeRewind(): void;
+  /** 磁带当前位置（毫秒）。 */
+  tapePosition(): number;
+  /** 磁带总时长（毫秒）；未知时为 0。 */
+  tapeDuration(): number;
   /** 磁带是否正在播放 */
   tapeIsPlaying(): boolean;
 }
@@ -293,16 +317,29 @@ export interface EmulatorState {
   printerPageHasContent: boolean;
   /** 当前页有内容且都已输出，纸停在撕纸位置 */
   printerPageSaved: boolean;
+  /** 打印头在当前这张纸上已走的距离（像素，已按 10 像素量化），驱动走纸动效 */
+  paperHeadOffset: number;
   /** 是否有磁带机 */
   hasTape: boolean;
 }
 
 /** 软驱状态 */
+export interface BuiltinFloppy {
+  file: string;
+  label: string;
+  category: string;
+  size: number;
+  machines: string[];
+}
+
 export interface FloppyDriveState {
   index: number;
   inserted: boolean;
   modified: boolean;
   name: string;
+  /** 仅由「新盘」创建的盘片使用空白盘配色。 */
+  source?: 'blank' | 'builtin' | 'file';
+  builtinFile?: string;
   /** 马达是否在转：真机的读写灯跟马达同亮同灭。 */
   motor: boolean;
   /** 盘片是否写保护：真机磁盘角上的滑块，拨到保护位置后学习机写不进去。 */

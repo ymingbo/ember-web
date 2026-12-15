@@ -590,4 +590,34 @@ TEST(PrinterEscp, TextThatDoesNotFitOnTheLineWrapsToTheNextLine) {
   EXPECT_TRUE(ink(bench.firstPage(), LEFT + 7 + 3 * 7, TOP + 120));
 }
 
+
+/* 【Web 移植补丁】网页的走纸动效由 headOffsetPixels 驱动（见 PrinterControl）。
+   它必须随行数单调增长，换页后归零 —— 归零表示换了一张纸、纸上的孔位从头滚。 */
+TEST(PrinterEscpWebPaperFeed, HeadOffsetGrowsWithLinesAndResetsOnFormFeed) {
+  MasterScheduler scheduler;
+  RecordingOutput output;
+  PrinterEscp printer(scheduler, output, TIMEOUT);
+
+  auto send = [&printer](std::initializer_list<std::uint8_t> bytes) {
+    for (const std::uint8_t byte : bytes) printer.writeData(byte);
+  };
+
+  send({0x1B, '@'});
+  EXPECT_EQ(printer.headOffsetPixels(), 0) << "刚开页时打印头应停在页首";
+
+  for (int line = 0; line < 5; ++line) {
+    send({'H'});
+    send({'\n'});
+  }
+  const int afterFive = printer.headOffsetPixels();
+  EXPECT_GT(afterFive, 0) << "打印并换行后打印头必须已经下行";
+  EXPECT_EQ(afterFive % 120, 0) << "9 针机默认行距 120 像素，五行应恰好是 120 的倍数";
+
+  for (int line = 0; line < 5; ++line) send({'\n'});
+  EXPECT_EQ(printer.headOffsetPixels(), afterFive * 2) << "再走五行，位移应线性增加到两倍";
+
+  send({0x0C});
+  EXPECT_EQ(printer.headOffsetPixels(), 0) << "换页后纸是新的一张，位移必须归零";
+}
+
 }  /* namespace */

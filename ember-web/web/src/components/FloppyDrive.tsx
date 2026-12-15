@@ -12,14 +12,16 @@
  *   · 点弹出键 = 弹出磁盘
  *   · 写保护滑块保留在槽口上方（真机磁盘壳上也有）
  */
-import React, { useEffect, useRef } from 'react';
-import type { FloppyDriveState } from '../types/ember';
+import React, { useEffect, useRef, useState } from 'react';
+import type { BuiltinFloppy, FloppyDriveState } from '../types/ember';
 
 interface FloppyDriveProps {
   index: number;
   state?: FloppyDriveState;
   /** 软驱马达实时状态，指示灯跟着读盘闪 */
   motorRef: React.MutableRefObject<boolean[]>;
+  builtinFloppies: BuiltinFloppy[];
+  onInsertBuiltin: (index: number, file: string, size: number) => Promise<boolean>;
   onInsert: (index: number, file: File, writeProtected?: boolean) => Promise<boolean>;
   onInsertBlank: (index: number, sizeBytes: number, name: string) => boolean;
   onEject: (index: number) => boolean;
@@ -43,11 +45,7 @@ function FloppyLed({ motorRef, index }: { motorRef: React.MutableRefObject<boole
   useEffect(() => {
     let raf = 0;
     const tick = () => {
-      const el = ledRef.current;
-      if (el) {
-        const on = !!motorRef.current?.[index];
-        el.classList.toggle('is-on', on);
-      }
+      ledRef.current?.classList.toggle('is-on', !!motorRef.current?.[index]);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -62,6 +60,8 @@ export function FloppyDrive({
   state,
   motorRef,
   onInsert,
+  builtinFloppies,
+  onInsertBuiltin,
   onInsertBlank,
   onEject,
   onSave,
@@ -70,13 +70,33 @@ export function FloppyDrive({
   blankName,
 }: FloppyDriveProps) {
   const inserted = !!state?.inserted;
+  const [loadingBuiltin, setLoadingBuiltin] = useState(false);
+  const [builtinError, setBuiltinError] = useState('');
+
+  const builtinFile = inserted && state?.source === 'builtin' ? state.builtinFile ?? '' : '';
+
+  async function chooseBuiltin(file: string) {
+    const disk = builtinFloppies.find(item => item.file === file);
+    if (!disk || loadingBuiltin) return;
+    setLoadingBuiltin(true);
+    setBuiltinError('');
+    try {
+      await onInsertBuiltin(index, disk.file, disk.size);
+    } catch (error) {
+      setBuiltinError(error instanceof Error ? error.message : '装入内置软盘失败');
+    } finally {
+      setLoadingBuiltin(false);
+    }
+  }
 
   return (
+    <>
     <div className={`fd${inserted ? ' is-loaded' : ''}`}>
       {/* 槽口：真机是一条横贯面板的黑槽。点空槽 = 插入磁盘。 */}
       <button
         type="button"
         className="fd-slot"
+        disabled={loadingBuiltin}
         onClick={() => {
           if (!inserted) document.getElementById(`fd-file-${index}`)?.click();
         }}
@@ -97,7 +117,7 @@ export function FloppyDrive({
 
       {/* 盘壳：插盘后露出的一条金属面，横贯整条槽口（含中间三分之一），
           所以放在 .fd 这一层、不放进槽口，避免被分段遮断 */}
-      {inserted ? <span className="fd-disc" aria-hidden="true" /> : null}
+      {inserted ? <span className="fd-disc" data-source={state?.source ?? 'file'} aria-hidden="true" /> : null}
 
       {/* 隐藏的文件输入框 */}
       <input
@@ -105,6 +125,7 @@ export function FloppyDrive({
         type="file"
         accept=".img,.dsk,.fdi,.td0,.86f"
         className="hidden-input"
+        disabled={loadingBuiltin}
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) void onInsert(index, f, false);
@@ -136,6 +157,7 @@ export function FloppyDrive({
       <button
         type="button"
         className="fd-insert"
+        disabled={loadingBuiltin}
         onClick={() => {
           if (inserted) onEject(index);
           else document.getElementById(`fd-file-${index}`)?.click();
@@ -149,7 +171,7 @@ export function FloppyDrive({
         type="button"
         className="fd-blank"
         onClick={() => onInsertBlank(index, blankBytes, blankName)}
-        disabled={inserted}
+        disabled={inserted || loadingBuiltin}
         title="新建一张 1.44MB 空白盘；学习机会自己格式化，之后就能存文件"
       >
         新盘
@@ -167,6 +189,30 @@ export function FloppyDrive({
         </button>
       ) : null}
     </div>
+    {builtinFloppies.length > 0 && (
+      <div className="fd-builtin">
+        <label htmlFor={`fd-builtin-${index}`}>内置软盘</label>
+        {/* 选中值跟着盘里的实际镜像走：装好后显示镜像名字，弹出后回到提示语。
+            onChange 之后不再手动复位，让浏览器自己保持选中项。 */}
+        <select id={`fd-builtin-${index}`} className="periph-select"
+          value={builtinFile || ''}
+          aria-label={`驱动器 ${index + 1} 内置软盘`} disabled={loadingBuiltin}
+          onChange={event => void chooseBuiltin(event.target.value)}>
+          <option value="" disabled>
+            {loadingBuiltin ? '正在装盘…' : inserted ? (state?.name || '已插入其他镜像') : '选择镜像'}
+          </option>
+          {[...new Set(builtinFloppies.map(disk => disk.category))].map(category => (
+            <optgroup key={category} label={category}>
+              {builtinFloppies.filter(disk => disk.category === category).map(disk => (
+                <option key={disk.file} value={disk.file}>{disk.label}</option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        {builtinError && <div role="status">{builtinError}</div>}
+      </div>
+    )}
+    </>
   );
 
 }

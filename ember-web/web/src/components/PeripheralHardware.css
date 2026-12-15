@@ -1,0 +1,205 @@
+.peripheral-hardware { display: grid; gap: 10px; min-width: 0; }
+.printer-machine, .tape-machine {
+  min-width: 0;
+  border: 1px solid #817864;
+  border-radius: 6px 6px 4px 4px;
+  background: linear-gradient(#d7cdb6, #b4a98f);
+  padding: 6px;
+  box-shadow: inset 0 1px #f1e6ce, 0 2px 4px #0008;
+}
+.printer-feed {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: end;
+  height: 42px;
+  padding-bottom: 3px;
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(#ada28b, #c5bba3 63%, #a99e86 64%, #8a7f6b);
+  box-shadow: inset 0 1px 3px #695f4da0;
+}
+.printer-sheet {
+  position: relative;
+  width: 70%;
+  height: 35px;
+  overflow: hidden;
+  border: 1px solid #e3d8b8;
+  border-bottom: 0;
+  background: linear-gradient(#fffbed, #eee5cd);
+  box-shadow: 1px 0 3px #554d3f80;
+}
+/* 边带孔：两侧各一条孔带，整卷一起往上滚。--paper-travel 由打印头行进距离换算，
+   只在打印时变化，所以静止时这一层完全不动。 */
+.printer-tractors {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px) 2px calc(var(--paper-travel, 0px) * -1) / 5px 6px repeat-y,
+    radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px) calc(100% - 3px) calc(var(--paper-travel, 0px) * -1) / 5px 6px repeat-y;
+}
+.printer-sheet::before, .printer-sheet::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  border-left: 1px dotted #c9bca0;
+}
+.printer-sheet::before { left: 8px; }
+.printer-sheet::after { right: 8px; }
+/* 已打印的墨迹：随纸一起上移，视觉上等于打印头在往下走、纸在往上送。 */
+.printer-ink {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  height: 17px;
+  background: repeating-linear-gradient(180deg, #86745b 0 1px, transparent 1px 4px);
+}
+.printer-sheet[data-printed='true'] { background: linear-gradient(#fffbed, #eee5cd); }
+.printer-feed[data-connected='false'] .printer-sheet { visibility: hidden; }
+.printer-slot {
+  position: absolute;
+  bottom: 1px;
+  width: 92%;
+  height: 5px;
+  border-radius: 3px;
+  background: #252520;
+  box-shadow: 0 1px #d6c9ad, inset 0 1px 2px #000;
+}
+.printer-deck { margin-top: 4px; padding: 5px; background: #a69b82; border-radius: 3px; }
+.printer-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 6px; margin-bottom: 5px; }
+.printer-settings label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px; color: #29271f; font-size: 10px; }
+.printer-settings .periph-select { width: 100%; background: #302f28; color: #fff2d9; border-color: #504638; }
+.hardware-keys { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.hardware-key {
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 1px solid #716853;
+  border-bottom-width: 3px;
+  border-radius: 3px;
+  color: #2e281d;
+  background: linear-gradient(#ede4cd, #d1c4a7);
+  box-shadow: inset 0 1px #fff8e8;
+  font: 600 11px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.hardware-key-accent { color: #173022; background: linear-gradient(#b7c4a1, #8f9e7c); }
+.hardware-key:active:not(:disabled) { transform: translateY(1px); }
+.hardware-key:disabled { color: #585243; opacity: .72; cursor: default; }
+.hardware-key:focus-visible, .tape-door:focus-visible { outline: 2px solid #f2cb80; outline-offset: 2px; }
+.tape-machine {
+  display: grid;
+  grid-template-columns: minmax(0, 122px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 94px;
+  background: linear-gradient(#c8c0ad, #a89d85);
+}
+.tape-machine .tape-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tape-controls .hardware-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+.tape-key-icon { flex: none; font-size: 10px; line-height: 1; }
+.tape-rewind-icon { font-size: 8px; letter-spacing: -1px; }
+.tape-controls .tape-record {
+  color: #fff0e1;
+  background: linear-gradient(#b84d3d, #8b3028);
+  border-color: #6d332b;
+  box-shadow: inset 0 1px #f69c85;
+}
+.tape-controls .tape-stop-export { grid-column: 1 / -1; }
+.tape-export {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #b8dbea;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tape-export:disabled { opacity: .6; cursor: default; }
+.tape-door {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5%;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 100 / 64;
+  margin: 0;
+  padding: 0 5% 8%;
+  border: 2px solid #635c4e;
+  border-radius: 5px;
+  background: linear-gradient(150deg, #4b4d43, #282a23 75%);
+  box-shadow: inset 0 2px 5px #151711, 0 1px #dfd5bc;
+  cursor: pointer;
+}
+.tape-door::before, .tape-door::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+.tape-door::before {
+  inset: 10% 6% 31%;
+  border: 1px solid #757264;
+  border-radius: 3px;
+  background: linear-gradient(#625f51, #414238);
+}
+.tape-door::after {
+  inset: auto 21% 3px;
+  height: 18%;
+  background: linear-gradient(#616052, #36372e);
+  clip-path: polygon(13% 0, 87% 0, 100% 100%, 0 100%);
+}
+.tape-door[data-loaded='true'] { background: linear-gradient(150deg, #5d6556, #30352a 75%); }
+.tape-reel {
+  position: relative;
+  flex: 0 0 min(22px, 24%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 3px solid #6e6f60;
+  background: repeating-conic-gradient(#3e3d32 0 36deg, #c6b692 36deg 60deg);
+  box-shadow: 0 1px 3px #1117;
+}
+.tape-reel::after { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #252820; }
+.tape-window { position: relative; flex: 0 0 min(36px, 36%); height: 11px; border-radius: 2px; border: 1px solid #727668; background: #23261f; box-shadow: inset 0 1px 3px #111; }
+.tape-door[data-loaded='true'] .tape-window { background: linear-gradient(#6e542e, #44361e); }
+/* 两个卷轴共用走带转角，各自按带量调整直径。 */
+.tape-reel {
+  transform-origin: center;
+  transform: rotate(var(--tape-turn, 0deg));
+  scale: calc(0.62 + var(--reel-size, 1) * 0.38);
+  transition: transform var(--tape-turn-time, 36ms) linear, scale 0.4s ease-out;
+}
+/* 窗口里的带子：播放时轻微起伏，看起来在走带；停止时绷直。 */
+.tape-ribbon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: linear-gradient(90deg, #6e542e, #a8834a, #6e542e);
+  opacity: 0.9;
+}
+.tape-ribbon[data-playing='true'] { animation: tape-ribbon-hum 0.9s ease-in-out infinite alternate; }
+@keyframes tape-ribbon-hum {
+  from { transform: translateY(-0.6px); filter: brightness(0.92); }
+  to { transform: translateY(0.6px); filter: brightness(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tape-ribbon[data-playing='true'] { animation: none; }
+  .tape-reel { transition: none; }
+}
+@media (pointer: coarse) {
+  .hardware-key { min-height: 34px; }
+  .tape-machine { min-height: 102px; }
+}

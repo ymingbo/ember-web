@@ -110,6 +110,11 @@ class PrinterEscp final : public contracts::hardware::ParallelPort, public contr
   [[nodiscard]] bool pageHasContent() const override { return pageOpen_ && hasInk_; }
   [[nodiscard]] bool pageSaved() const override { return pageHasContent() && previewed_ && !dirty_; }
   [[nodiscard]] std::uint64_t pagesOutput() const override { return pagesOutput_; }
+  /* 【Web 移植补丁】见 PrinterControl::headOffsetPixels。 */
+  [[nodiscard]] int headOffsetPixels() const override { return pageOpen_ ? pen_.y : 0; }
+  [[nodiscard]] std::uint32_t printActivity() const override {
+    return (static_cast<std::uint32_t>(feedCount_) << 16) | dotCount_;
+  }
   void flushPage() override;
 
   /* EventListener */
@@ -195,6 +200,7 @@ class PrinterEscp final : public contracts::hardware::ParallelPort, public contr
   Pen pen_;
   bool resetLine_{false};
 
+  std::uint16_t dotCount_{0}, feedCount_{0};
   bool pageOpen_{false};
   bool autoLineFeed_{false};
   bool hasInk_{false};

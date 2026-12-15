@@ -66,6 +66,15 @@ class PrinterControl {
   [[nodiscard]] virtual std::uint64_t pagesOutput() const = 0;
 
   /**
+   * 【Web 移植补丁】打印头已经在当前这张纸上走了多远（像素，从页首算起）。
+   * 网页用它画"走纸"动效：纸往前走的距离必须等于已经打过的行数，
+   * 不是按时间随便滚动。没有打开纸时为 0。
+   */
+  [[nodiscard]] virtual int headOffsetPixels() const { return 0; }
+  /** Diagnostic counters for audible pin and paper activity, outside saved state. */
+  [[nodiscard]] virtual std::uint32_t printActivity() const { return 0; }
+
+  /**
    * 退纸：输出纸上的全部内容（含越过撕纸孔、落在下一张上的部分），
    * 之后从新的一张纸的页首打印；没有内容时没有效果。
    */

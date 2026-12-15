@@ -32,3 +32,25 @@ Thumbs.db
 .idea/
 compile_flags.txt
 **/.vscode/c_cpp_properties.json
+
+# ---- 本地开发工作区（2026-12-10 加，非上游内容）----
+# 构建辅助、日志、移交包归档
+.build-deps/
+# 工作区说明与环境脚本
+WORKSPACE.md
+env.sh
+check-env.sh
+serve.sh
+# 移交文档（接手时随包提供）
+移交文档/
+交接资料-致项目管理助手.md
+
+# ---- 发布归档与本地备份（不入仓库）----
+dist-packages/
+ember/core.old-1705/
+ember/plugins.old-1928/
+ember/schema.old-1758/
+ihw-sample/
+ihw-sample-2026-12-10.tar.gz
+regression-w3.16.27/
+yuxing-images-catalog-20261215.zip

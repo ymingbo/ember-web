@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MouseEventKind, MouseButtons } from '../types/ember';
 import { createTvRenderer, getLastTvError, type TvRenderer } from '../render/tvRenderer';
-
-/** 渲染路径：WebGL 走 CRT 合成，Canvas2D 走干净像素输出。 */
-export type RenderMode = 'webgl' | 'canvas2d';
+import { renderModeLabels, tintPixels, type RenderMode, type ScreenColor } from '../render/displayEffects';
+import { createScanlineRenderer } from '../render/scanlineRenderer';
 
 interface EmulatorCanvasProps {
   getFramebuffer: () => { data: Uint8ClampedArray | null; width: number; height: number };
@@ -11,6 +10,11 @@ interface EmulatorCanvasProps {
   height?: number;
   /** 是否启用鼠标输入（学习机/支持鼠标的机型） */
   mouseEnabled?: boolean;
+  /**
+   * 鼠标捕获状态变化。捕获期间整个页面进入「游戏输入独占」，
+   * 上层据此让键盘控制器吞掉浏览器快捷键 —— 见 KeyboardController 的 exclusive。
+   */
+  onMouseCapturedChange?: (captured: boolean) => void;
   /** 鼠标事件回调：坐标已转换为 256x240 帧坐标 */
   onMouseEvent?: (
     kind: number,
@@ -21,10 +25,9 @@ interface EmulatorCanvasProps {
     buttons: number,
     wheel: number,
   ) => boolean;
-  /** 渲染模式，由外部状态控制；切换会重建 canvas（见下方 key 说明） */
   mode?: RenderMode;
-  /** 每秒回报一次渲染状态，供自检条显示 */
-  onModeInfo?: (mode: RenderMode, info: string) => void;
+  screenColor?: ScreenColor;
+  onFallback?: () => void;
   /** 渲染路径出错时回报 */
   onModeError?: (message: string) => void;
   /**
@@ -47,14 +50,8 @@ interface EmulatorCanvasProps {
 }
 
 /**
- * 模拟器画面：双渲染路径 + 鼠标输入转发。
- *
- * 渲染
- *   Canvas2D —— putImageData，任何环境都能用，像素最锐利
- *   WebGL    —— 纹理上传 + CRT 片元合成（扫描线/辉光/畸变/暗角/荫罩/色散）
- *
- * 切换模式必须换一块 canvas：同一个 canvas 一旦取了 '2d' 上下文就再也要不到
- * 'webgl'，反之亦然。所以用 key 让它整块重建。
+ * 模拟器画面与鼠标输入转发。3D 电视和平面电视效果各使用一条 WebGL 渲染路径，
+ * 平面电视效果共享画布与着色器，Canvas2D 负责原始像素输出和 WebGL 降级。
  *
  * 尺寸
  *   canvas 的 width/height 属性固定等于帧缓冲（256x240），那是绘图缓冲。
@@ -69,15 +66,20 @@ export function EmulatorCanvas({
   width = 256,
   height = 240,
   mouseEnabled = false,
+  onMouseCapturedChange,
   onMouseEvent,
   mode = 'webgl',
-  onModeInfo,
+  screenColor = 'color',
+  onFallback,
   onModeError,
   powered = false,
   smooth = false,
   onPanelControl,
   panelVolume,
 }: EmulatorCanvasProps) {
+  const renderPath = mode === 'webgl' || mode === 'canvas2d' ? mode : 'scanlines';
+  const displayRef = useRef({ mode, screenColor });
+  displayRef.current = { mode, screenColor };
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationRef = useRef<number | null>(null);
 
@@ -203,7 +205,7 @@ export function EmulatorCanvas({
     const TV_ASPECT = 2.0722 / 1.8434;
     const fb = getFramebuffer();
     const fbRatio = (fb.width > 0 && fb.height > 0) ? fb.width / fb.height : (292 / 240);
-    const ratio = mode === 'webgl' ? TV_ASPECT : fbRatio;
+    const ratio = renderPath === 'webgl' ? TV_ASPECT : fbRatio;
     // 先按宽度撑满，若超出高度则改为按高度撑满
     let w = availW;
     let h = w / ratio;
@@ -233,8 +235,9 @@ export function EmulatorCanvas({
       canvas.height = bufH;
       // 改缓冲尺寸会重置 WebGL 状态，渲染器要重建投影矩阵
       sizeChangedRef.current = true;
+      if (idleDrawnRef.current) kickRenderRef.current?.();
     }
-  }, [width, height, mode]);
+  }, [getFramebuffer, renderPath]);
 
   // ------------------------------------------------------------------
   // 鼠标坐标：屏幕像素 → 256x240 帧像素
@@ -728,21 +731,28 @@ export function EmulatorCanvas({
     if (!canvas) return;
 
     let glRenderer: TvRenderer | null = null;
+    let scanlineRenderer: ReturnType<typeof createScanlineRenderer> | null = null;
     let ctx2d: CanvasRenderingContext2D | null = null;
 
-    if (mode === 'webgl') {
-      const r = createTvRenderer(canvas);
-      if (!r) {
-        /* 退回 2D 时必须把**真实原因**写出来 —— 之前只说「WebGL 不可用」，
-           实际是着色器编译报错，查了很久才发现。 */
-        const detail = getLastTvError() || '浏览器不支持 WebGL';
-        onModeError?.(`3D 渲染失败，已退回 Canvas2D：${detail}`);
-        onModeInfo?.('canvas2d', '');
+    const fallbackToCanvas = (detail: string) => {
+      onFallback?.();
+      onModeError?.(`${renderModeLabels[displayRef.current.mode]}渲染失败，已退回 Canvas2D：${detail}`);
+    };
+
+    if (renderPath !== 'canvas2d') {
+      try {
+        if (renderPath === 'webgl') {
+          glRenderer = createTvRenderer(canvas);
+          if (!glRenderer) throw new Error(getLastTvError() || '浏览器不支持 WebGL');
+          glRendererRef.current = glRenderer;
+          glRenderer.setSmooth(smooth);
+        } else {
+          scanlineRenderer = createScanlineRenderer(canvas);
+        }
+      } catch (error) {
+        fallbackToCanvas(error instanceof Error ? error.message : String(error));
         return;
       }
-      glRenderer = r;
-      glRendererRef.current = r;
-      r.setSmooth(smooth);
     } else {
       ctx2d = canvas.getContext('2d', { alpha: false });
       if (!ctx2d) {
@@ -754,6 +764,9 @@ export function EmulatorCanvas({
     }
 
     let alive = true;
+    screenRectRef.current = glRenderer?.getScreenRect() ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const onContextLost = () => fallbackToCanvas('WebGL 上下文丢失');
+    if (renderPath !== 'canvas2d') canvas.addEventListener('webglcontextlost', onContextLost);
 
     // 首次算一次，之后容器尺寸一变就重算
     fitSize();
@@ -768,11 +781,13 @@ export function EmulatorCanvas({
 
     const render = () => {
       if (!alive) return;
+      const { mode: selectedMode, screenColor: color } = displayRef.current;
 
       /* 画面矩形：3D 模式下电视机只占画布中间一块，2D 模式铺满整块。
          每帧同步，窗口缩放/换机型都自动跟着变。 */
       if (glRenderer) {
         screenRectRef.current = glRenderer.getScreenRect();
+        glRenderer.setScreenColor(color);
         /* 指示灯跟着通电状态走：开机绿亮、关机暗。
            每帧设一次，开销只是一个 uniform 写入。 */
         glRenderer.setPanelLed(poweredRef.current);
@@ -799,11 +814,11 @@ export function EmulatorCanvas({
 
          所以动画期间完全不碰帧缓冲，直接用缓存的最后一帧重绘。
          这段放在这里（而不是下面 live 判断之后）就是为了跳过 getFramebuffer。 */
-      if (glRenderer && mode === 'webgl') {
+      if (glRenderer) {
         /* 重新开机：立刻取消，否则上一轮余辉会残留在新画面后面。 */
         if (poweredRef.current) glRenderer.cancelCrtOff();
       }
-      if (glRenderer && mode === 'webgl' && !poweredRef.current) {
+      if (glRenderer && !poweredRef.current) {
         if (wasPoweredRef.current && lastFrameRef.current && !glRenderer.isCrtOffPlaying()) {
           /* 起点设在下一帧：点按到这一帧之间要跑 React 重渲染 + wasm 断电，
              若从点按时刻算，动画头一段会被直接跳过。 */
@@ -823,7 +838,7 @@ export function EmulatorCanvas({
       /* 2D 模式下画布比例要跟着帧缓冲实际比例走。
          挂载时 fitSize 可能还没拿到 fb 尺寸（用了默认 292/240），
          首帧拿到真实尺寸后比例一变，画布必须重算，否则会差一点变形。 */
-      if (mode !== 'webgl' && fbW > 0 && fbH > 0) {
+      if (renderPath !== 'webgl' && fbW > 0 && fbH > 0) {
         const want = fbW / fbH;
         if (lastFbRatioRef.current !== want) {
           lastFbRatioRef.current = want;
@@ -883,6 +898,8 @@ export function EmulatorCanvas({
             idleDrawnRef.current = false;
           }
           glRenderer.draw(blackFrameRef.current, bw, bh);
+        } else if (scanlineRenderer) {
+          scanlineRenderer.clear();
         } else if (ctx2d) {
           ctx2d.fillStyle = '#000000';
           ctx2d.fillRect(0, 0, canvas.width, canvas.height);
@@ -918,6 +935,8 @@ export function EmulatorCanvas({
           }
           lastFrameRef.current!.data.set(data as unknown as Uint8Array);
           glRenderer.draw(data as unknown as Uint8Array, fbW, fbH);
+        } else if (scanlineRenderer && selectedMode !== 'webgl' && selectedMode !== 'canvas2d') {
+          scanlineRenderer.draw(data, fbW, fbH, selectedMode, color);
         } else if (ctx2d) {
           let img = imageDataRef.current;
           if (!img || img.width !== fbW || img.height !== fbH) {
@@ -926,6 +945,7 @@ export function EmulatorCanvas({
             imageDataRef.current = img;
           }
           img.data.set(data);
+          tintPixels(img.data, color);
           /* 2D 路径：先把 256x240 画到离屏 canvas，再放大铺满绘制缓冲。
              ���接 putImageData 会忽略 CSS 缩放，在高分屏上又糊又小。 */
           const off = offscreenRef.current ?? document.createElement('canvas');
@@ -953,13 +973,6 @@ export function EmulatorCanvas({
       animationRef.current = requestAnimationFrame(render);
     };
 
-    // 每秒刷新自检读数：画面静止时也能看出渲染在跑
-    const timer = window.setInterval(() => {
-      /* 只报渲染路径，不再报"已绘 xxx 帧" —— 那是自检读数，
-         对用户没有意义，而且占了顶栏的位置。 */
-      onModeInfo?.(mode, mode === 'webgl' ? '3D 电视模型' : 'Canvas2D');
-    }, 1000);
-
     /* 待机静止后循环会停掉。这个函数把它重新拉起来，
        同时清掉 idle 标记 —— 下次进待机分支必须真的重画一帧。 */
     kickRenderRef.current = () => {
@@ -980,14 +993,17 @@ export function EmulatorCanvas({
     return () => {
       alive = false;
       kickRenderRef.current = null;
-      window.clearInterval(timer);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
       window.removeEventListener('resize', fitSize);
       ro?.disconnect();
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
       glRendererRef.current = null;
+      panelPressedIdRef.current = null;
       glRenderer?.dispose();
+      scanlineRenderer?.dispose();
     };
-  }, [getFramebuffer, width, height, mode, onModeInfo, onModeError, fitSize, mouseEnabled, onMouseEvent, screenToFrame]);
+  }, [getFramebuffer, width, height, renderPath, onFallback, onModeError, fitSize, smooth]);
 
   /* 待机静止后渲染循环会停。开机/关机这类状态变化必须把它重新拉起来，
      否则画面会停在旧的那个状态上（开机了但屏幕还是灭的）。
@@ -996,7 +1012,7 @@ export function EmulatorCanvas({
      所以这里只做「叫醒」，不重建任何资源。 */
   useEffect(() => {
     kickRenderRef.current?.();
-  }, [powered]);
+  }, [powered, mode, screenColor]);
 
 
   /* ---- 关机提示：未开机时在屏幕正中显示的电源图标与文字 ----
@@ -1013,6 +1029,8 @@ export function EmulatorCanvas({
     const onChange = () => {
       const locked = document.pointerLockElement === canvasRef.current;
       setMouseCaptured(locked);
+      /* 把捕获状态报给上层：捕获期间键盘要独占，不能让浏览器拿走快捷键。 */
+      onMouseCapturedChange?.(locked);
       if (locked) {
         /* 上游：捕获后画面右下角提示 4 秒自动消失。 */
         setCaptureHint(true);
@@ -1035,7 +1053,7 @@ export function EmulatorCanvas({
       document.removeEventListener('pointerlockchange', onChange);
       if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
     };
-  }, [mouseEnabled, onMouseEvent, width, height]);
+  }, [mouseEnabled, onMouseEvent, width, height, onMouseCapturedChange]);
 
   useEffect(() => {
     const sync = () => {
@@ -1081,15 +1099,15 @@ export function EmulatorCanvas({
       window.removeEventListener('resize', sync);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [powered]);
+  }, [powered, renderPath]);
 
   return (
     <>
       <canvas
         // key 让切换模式时整块重建，否则拿不到新上下文
-        key={mode}
+        key={renderPath}
         ref={canvasRef}
-        className={mode === 'webgl' ? 'gl' : 'c2d'}
+        className={renderPath === 'webgl' ? 'gl' : 'c2d'}
         width={width}
         height={height}
         onMouseMove={handleMouseMove}

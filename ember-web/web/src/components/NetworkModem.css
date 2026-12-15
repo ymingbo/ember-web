@@ -1,0 +1,64 @@
+.network-panel { min-width: 0; }
+.modem-case {
+  padding: 5px 6px 6px;
+  margin: 4px 0 8px;
+  border: 1px solid #877f6a;
+  border-radius: 7px 7px 4px 4px;
+  background: linear-gradient(#dbd0b2, #b1a78e 70%, #8f856e);
+  box-shadow: inset 0 1px #f3e7c5, 0 3px 5px #0009;
+}
+.modem-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+  padding: 2px 6px;
+  border: 1px solid #8b816c;
+  border-radius: 2px;
+  background: #bdb39a;
+  color: #352d23;
+  box-shadow: inset 0 1px #d6ccb4;
+  font: 600 11px/15px system-ui, sans-serif;
+}
+.modem-brand img { flex: none; display: block; }
+.modem-face {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid #322d24;
+  background: linear-gradient(#34362e, #22241f);
+  color: #e5dfcd;
+  box-shadow: inset 0 1px 3px #141712;
+}
+.modem-lamps { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.modem-lamps span { display: grid; justify-items: center; gap: 3px; font-size: 10px; white-space: nowrap; }
+.modem-lamps i {
+  display: block; width: 11px; height: 6px; border-radius: 2px;
+  background: #41483b; box-shadow: inset 0 1px 2px #121410, 0 1px #505346;
+}
+.modem-lamps .modem-power-light.on, .modem-face[data-carrier] .modem-carrier-light,
+.modem-face[data-rx] .modem-rx-light { background: #a7eb7e; box-shadow: 0 0 6px #97ee7e8c; }
+.modem-face[data-dial] .modem-dial-light, .modem-face[data-tx] .modem-tx-light {
+  background: #ffb85a; box-shadow: 0 0 6px #ffb85a8c;
+}
+.modem-switch {
+  display: grid; width: 28px; height: 29px; flex: 0 0 28px; padding: 0;
+  border: 2px solid #131611; border-radius: 4px;
+  background: linear-gradient(#75352c 0 50%, #a75541 50%);
+  box-shadow: 0 1px 1px #666653, inset 0 1px #bd745d;
+  color: #fff1dc; font: 700 11px/12px system-ui, sans-serif; cursor: pointer;
+}
+.modem-switch[aria-pressed='true'] { background: linear-gradient(#a75541 0 50%, #75352c 50%); }
+.modem-switch:disabled { cursor: default; opacity: .65; }
+.modem-switch:focus-visible { outline: 2px solid #eac787; outline-offset: 2px; }
+.modem-label, .modem-status { display: block; font-size: 12px; line-height: 1.4; }
+.modem-status { min-height: 1.4em; margin: 4px 0 8px; color: #c5d3d7; }
+.modem-label { margin-bottom: 4px; color: #aabfc5; font-size: 11px; }
+.modem-endpoint {
+  box-sizing: border-box; width: 100%; padding: 6px 7px; border: 1px solid #4a5964;
+  border-radius: 3px; background: #1d262c; color: #e7edf4; font: 12px system-ui, sans-serif;
+}
+.modem-endpoint:disabled { color: #aabfc5; opacity: 1; }

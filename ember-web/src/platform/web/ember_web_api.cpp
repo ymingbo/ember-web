@@ -10,17 +10,20 @@
 
 #include "platform/web/ember_web_api.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "bootstrap/hardware/hardware-catalog.hpp"
 #include "bootstrap/hardware/mapper-circuit-catalog.hpp"
 #include "bootstrap/machines/fc/fc.hpp"
+#include "bootstrap/machines/yuxing/yuxing.hpp"
 #include "bootstrap/machines/machine-catalog.hpp"
 #include "contracts/cartridges/cartridge-loader.hpp"
 #include "contracts/hardware/machine.hpp"
@@ -95,18 +98,13 @@ class WebPrinterOutput final : public ember::contracts::hardware::PrinterOutput 
 // ------------------------------------------------------------------
 class VectorTapeSource final : public ember::contracts::hardware::TapeSource {
  public:
-  explicit VectorTapeSource(std::vector<std::int16_t> samples, bool stereo)
-      : samples_(std::move(samples)), stereo_(stereo), position_(0) {}
+  explicit VectorTapeSource(std::vector<std::int16_t> samples)
+      : samples_(std::move(samples)) {}
 
   std::size_t read(std::int16_t* interleaved, std::size_t frames) override {
-    const std::size_t channels = stereo_ ? 2 : 1;
-    const std::size_t remaining = samples_.size() / channels - position_;
-    const std::size_t count = std::min(frames, remaining);
-    if (count > 0) {
-      std::memcpy(interleaved,
-                  samples_.data() + position_ * channels,
-                  count * channels * sizeof(std::int16_t));
-      position_ += count;
+    const auto count = std::min(frames, samples_.size() - position_);
+    for (std::size_t i = 0; i < count; ++i) {
+      interleaved[i * 2] = interleaved[i * 2 + 1] = samples_[position_++];
     }
     return count;
   }
@@ -114,22 +112,72 @@ class VectorTapeSource final : public ember::contracts::hardware::TapeSource {
   void rewind() override { position_ = 0; }
 
   void seek(std::uint64_t frame) override {
-    const std::size_t channels = stereo_ ? 2 : 1;
-    position_ = std::min<std::uint64_t>(frame, samples_.size() / channels);
+    position_ = std::min<std::uint64_t>(frame, samples_.size());
   }
 
   [[nodiscard]] double durationSeconds() const override {
-    const std::size_t channels = stereo_ ? 2 : 1;
-    return static_cast<double>(samples_.size() / channels) /
-           static_cast<double>(SAMPLE_RATE);
+    return static_cast<double>(samples_.size()) / SAMPLE_RATE;
   }
 
-  [[nodiscard]] bool stereo() const override { return stereo_; }
+  [[nodiscard]] bool stereo() const override { return false; }
 
  private:
   std::vector<std::int16_t> samples_;
-  bool stereo_;
-  std::size_t position_;
+  std::size_t position_{0};
+};
+
+struct WebTapeRecording {
+  std::vector<std::int16_t> samples;
+  bool finished{false};
+};
+
+class WebTapeSink final : public ember::contracts::hardware::TapeSink {
+ public:
+  explicit WebTapeSink(std::shared_ptr<WebTapeRecording> recording)
+      : recording_(std::move(recording)) {}
+
+  void write(const std::int16_t* samples, std::size_t count) override {
+    if (count != 0) recording_->samples.insert(recording_->samples.end(), samples, samples + count);
+  }
+  void finish() override { recording_->finished = true; }
+
+ private:
+  std::shared_ptr<WebTapeRecording> recording_;
+};
+
+class RecordedTapeSource final : public ember::contracts::hardware::TapeSource {
+ public:
+  explicit RecordedTapeSource(std::shared_ptr<const WebTapeRecording> recording)
+      : recording_(std::move(recording)) {}
+
+  std::size_t read(std::int16_t* interleaved, std::size_t frames) override {
+    const auto& samples = recording_->samples;
+    const auto count = std::min(frames, samples.size() * RESAMPLE_RATIO - position_);
+    for (std::size_t i = 0; i < count; ++i, ++position_) {
+      const auto index = position_ / RESAMPLE_RATIO;
+      const auto fraction = static_cast<int>(position_ % RESAMPLE_RATIO);
+      const auto first = static_cast<int>(samples[index]);
+      const auto next = static_cast<int>(samples[std::min(index + 1, samples.size() - 1)]);
+      interleaved[i * 2] = interleaved[i * 2 + 1] =
+          static_cast<std::int16_t>(first + (next - first) * fraction / RESAMPLE_RATIO);
+    }
+    return count;
+  }
+
+  void rewind() override { position_ = 0; }
+  void seek(std::uint64_t frame) override {
+    position_ = std::min<std::uint64_t>(frame, recording_->samples.size() * RESAMPLE_RATIO);
+  }
+  [[nodiscard]] double durationSeconds() const override {
+    return static_cast<double>(recording_->samples.size()) / ember::contracts::hardware::TapeSink::SAMPLE_RATE;
+  }
+  [[nodiscard]] bool stereo() const override { return false; }
+
+ private:
+  static constexpr int RESAMPLE_RATIO = SAMPLE_RATE / ember::contracts::hardware::TapeSink::SAMPLE_RATE;
+  static_assert(SAMPLE_RATE == RESAMPLE_RATIO * ember::contracts::hardware::TapeSink::SAMPLE_RATE);
+  std::shared_ptr<const WebTapeRecording> recording_;
+  std::size_t position_{0};
 };
 
 }  // namespace
@@ -156,6 +204,7 @@ struct EmberEmulator {
   // ---- 外设 ----
   /** 打印机输出接收器（Web 版）。 */
   std::shared_ptr<WebPrinterOutput> printerOutput;
+  std::shared_ptr<WebTapeRecording> tapeRecording;
 
   /** 音频采样缓冲（复用）。 */
   std::vector<float> audioBuffer;
@@ -419,10 +468,38 @@ void ember_power_off(EmberEmulator* emu) {
   });
 }
 
+/* 清掉键盘和手柄的按压状态。
+
+   手柄口数量各机型不同：裕兴、FC、金字塔和 SB-2000 有两个，其余只有一个。
+   以前固定清 0 和 1，遇到只有一个口的机型会抛 hardware.portNotFound，
+   而异常在 catchAll 里被吞掉 —— 复位因此被跳过，看起来就是「复位没反应」。
+   这里按 padPortCount 只清真实存在的口，并且每一步各自兜住异常，
+   保证清输入失败也不会挡住后面的复位。 */
+static void clearInput(EmberEmulator* emu) {
+  try {
+    emu->machine->releaseKeys();
+  } catch (const ember::shared::CoreError&) {
+  }
+  const unsigned ports = emu->machine->padPortCount();
+  for (unsigned port = 0; port < ports; ++port) {
+    try {
+      emu->machine->setButtons(port, 0);
+    } catch (const ember::shared::CoreError&) {
+    }
+  }
+}
+
+void ember_release_input(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return;
+  catchAll(emu, [&]() { clearInput(emu); });
+}
+
 void ember_reset(EmberEmulator* emu) {
   if (!emu || !emu->machine) return;
   catchAll(emu, [&]() {
-    if (emu->machine->isPoweredOn()) emu->machine->softReset();
+    if (!emu->machine->isPoweredOn()) return;
+    clearInput(emu);
+    emu->machine->softReset();
   });
 }
 
@@ -574,6 +651,30 @@ int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
   });
 }
 
+int ember_has_yuxing_modem(EmberEmulator* emu) {
+  return emu && dynamic_cast<ember::bootstrap::YuxingMachine*>(emu->machine.get()) != nullptr;
+}
+
+void ember_modem_enable(EmberEmulator* emu, int enabled) {
+  auto* machine = emu ? dynamic_cast<ember::bootstrap::YuxingMachine*>(emu->machine.get()) : nullptr;
+  if (machine) machine->modemPort().enable(enabled != 0);
+}
+
+int ember_modem_take_sent(EmberEmulator* emu) {
+  auto* machine = emu ? dynamic_cast<ember::bootstrap::YuxingMachine*>(emu->machine.get()) : nullptr;
+  return machine ? machine->modemPort().takeSent() : -1;
+}
+
+int ember_modem_receive(EmberEmulator* emu, uint8_t value) {
+  auto* machine = emu ? dynamic_cast<ember::bootstrap::YuxingMachine*>(emu->machine.get()) : nullptr;
+  return machine && machine->modemPort().receive(value);
+}
+
+int ember_modem_receive_call(EmberEmulator* emu, const uint8_t* data, size_t size) {
+  auto* machine = emu ? dynamic_cast<ember::bootstrap::YuxingMachine*>(emu->machine.get()) : nullptr;
+  return machine && machine->modemPort().receiveCall(data, size);
+}
+
 int ember_has_mouse(EmberEmulator* emu) {
   if (!emu || !emu->machine) return 0;
   return emu->machine->hasMouse() ? 1 : 0;
@@ -629,6 +730,20 @@ int ember_floppy_insert(EmberEmulator* emu, unsigned index,
     std::vector<std::uint8_t> image(data, data + size);
     drive->insertImage(std::move(image), write_protected != 0,
                        name ? std::string(name) : std::string());
+  });
+}
+
+int ember_floppy_write_blank(EmberEmulator* emu, unsigned index, const uint8_t* data, size_t size) {
+  if (!emu || !emu->machine || !data || size != 1474560) return -1;
+  auto* drive = emu->machine->floppyDrive(index);
+  if (!drive || !drive->inserted() || drive->writeProtected() || drive->motorRunning() || drive->modified()) return -2;
+  const auto& image = drive->image();
+  if (image.size() != size || !std::all_of(image.begin(), image.end(), [](uint8_t byte) { return byte == 0; })) return -3;
+  return catchAll(emu, [&]() {
+    // The complete download is staged outside the drive. One synchronous host
+    // write invalidates FDC caches and marks the disk dirty for export.
+    drive->writeFromHost(0, std::span<const uint8_t>(data, size));
+    if (!std::equal(image.begin(), image.end(), data)) throw std::runtime_error("软盘写入校验失败");
   });
 }
 
@@ -737,6 +852,22 @@ int ember_printer_page_saved(EmberEmulator* emu) {
   return control != nullptr && control->pageSaved() ? 1 : 0;
 }
 
+uint32_t ember_printer_activity(EmberEmulator* emu) {
+  auto* printer = emu && emu->machine ? emu->machine->printer() : nullptr;
+  return printer ? printer->printActivity() : 0;
+}
+
+uint32_t ember_floppy_writes(EmberEmulator* emu, unsigned index) {
+  auto* drive = emu && emu->machine ? emu->machine->floppyDrive(index) : nullptr;
+  return drive ? drive->writeActivity() : 0;
+}
+
+int ember_printer_head_offset(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return 0;
+  auto* control = emu->machine->printer();
+  return control != nullptr ? control->headOffsetPixels() : 0;
+}
+
 void ember_printer_flush_page(EmberEmulator* emu) {
   if (!emu || !emu->machine) return;
   auto* control = emu->machine->printer();
@@ -777,18 +908,77 @@ int ember_has_tape(EmberEmulator* emu) {
 }
 
 int ember_tape_load(EmberEmulator* emu, const uint8_t* data, size_t size) {
-  if (!emu || !emu->machine || !data || size == 0) return -1;
+  if (!emu || !emu->machine || !data || size < sizeof(int16_t) || size % sizeof(int16_t) != 0) return -1;
   auto* tape = emu->machine->tape();
   if (!tape) return -2;
+  if (ember_tape_is_recording(emu)) return -1;
   return catchAll(emu, [&]() {
-    // 数据按 96kHz 16位 PCM 处理；如果是奇数个字节就截掉最后一个
+    // 数据按 96kHz 单声道 16 位 PCM 读取。
     const size_t sampleBytes = size - (size % 2);
     const size_t frameCount = sampleBytes / 2;  // 先假设单声道
     std::vector<std::int16_t> samples(frameCount);
     std::memcpy(samples.data(), data, sampleBytes);
-    auto source = std::make_unique<VectorTapeSource>(std::move(samples), false);
+    auto source = std::make_unique<VectorTapeSource>(std::move(samples));
     tape->load(std::move(source), "web-tape");
   });
+}
+
+int ember_tape_play(EmberEmulator* emu) {
+  if (!emu || !emu->machine || !emu->machine->tape() || !emu->machine->tape()->loaded()) return -1;
+  return catchAll(emu, [&]() { emu->machine->tape()->play(); });
+}
+
+int ember_tape_record(EmberEmulator* emu) {
+  using ember::contracts::hardware::TapeMode;
+  if (!emu || !emu->machine || !emu->machine->tape()) return -1;
+  auto* tape = emu->machine->tape();
+  if (tape->mode() == TapeMode::Recording) return -1;
+  return catchAll(emu, [&]() {
+    auto recording = std::make_shared<WebTapeRecording>();
+    tape->record(std::make_unique<WebTapeSink>(recording), "web-recording");
+    if (tape->mode() != TapeMode::Recording) throw std::runtime_error("无法开始磁带录音");
+    emu->tapeRecording = std::move(recording);
+  });
+}
+
+int ember_tape_stop(EmberEmulator* emu) {
+  using ember::contracts::hardware::TapeMode;
+  if (!emu || !emu->machine || !emu->machine->tape()) return -1;
+  return catchAll(emu, [&]() {
+    auto* tape = emu->machine->tape();
+    const bool recording = tape->mode() == TapeMode::Recording;
+    tape->stop();
+    if (recording && emu->tapeRecording && !emu->tapeRecording->samples.empty()) {
+      tape->load(std::make_unique<RecordedTapeSource>(emu->tapeRecording), "web-recording");
+    }
+  });
+}
+
+int ember_tape_is_loaded(EmberEmulator* emu) {
+  return emu && emu->machine && emu->machine->tape() && emu->machine->tape()->loaded();
+}
+
+int ember_tape_is_recording(EmberEmulator* emu) {
+  using ember::contracts::hardware::TapeMode;
+  return emu && emu->machine && emu->machine->tape() && emu->machine->tape()->mode() == TapeMode::Recording;
+}
+
+const int16_t* ember_tape_get_recording(EmberEmulator* emu, size_t* out_samples) {
+  if (!out_samples) return nullptr;
+  *out_samples = 0;
+  if (!emu || !emu->tapeRecording || !emu->tapeRecording->finished) return nullptr;
+  const auto& samples = emu->tapeRecording->samples;
+  *out_samples = samples.size();
+  return samples.empty() ? nullptr : samples.data();
+}
+
+unsigned ember_tape_recording_rate() { return ember::contracts::hardware::TapeSink::SAMPLE_RATE; }
+
+/* 秒转毫秒。上限卡在 INT_MAX，避免超长磁带的乘法溢出成负数。 */
+static int toMilliseconds(double seconds) {
+  if (!(seconds > 0.0)) return 0;
+  const double milliseconds = seconds * 1000.0;
+  return milliseconds >= 2147483647.0 ? 2147483647 : static_cast<int>(milliseconds);
 }
 
 void ember_tape_rewind(EmberEmulator* emu) {
@@ -797,6 +987,22 @@ void ember_tape_rewind(EmberEmulator* emu) {
   if (tape && tape->loaded()) {
     tape->seek(0.0);
   }
+}
+
+int ember_tape_position(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return 0;
+  auto* tape = emu->machine->tape();
+  if (!tape || !tape->loaded()) return 0;
+  /* 返回毫秒。网页端用它算卷轴的圈数和两侧带卷的直径，避免各机型自己猜。 */
+  return toMilliseconds(tape->positionSeconds());
+}
+
+int ember_tape_duration(EmberEmulator* emu) {
+  if (!emu || !emu->machine) return 0;
+  auto* tape = emu->machine->tape();
+  if (!tape || !tape->loaded()) return 0;
+  /* 返回毫秒；来源报告不出时长时为 0，网页端据此只转卷轴、不收缩带卷。 */
+  return toMilliseconds(tape->durationSeconds());
 }
 
 int ember_tape_is_playing(EmberEmulator* emu) {

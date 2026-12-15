@@ -587,6 +587,7 @@ void PrinterEscp::setPageLength(int pixels) {
 }
 
 void PrinterEscp::advance(int pixels) {
+  if (pixels != 0 && pageOpen_) ++feedCount_;
   pen_.y += pixels;
   if (!pageOpen_) return;
   /* 跳过撕纸孔：越过页底留出的几行就直接走到下一张纸的页首。 */
@@ -655,6 +656,7 @@ void PrinterEscp::printCharacter(std::uint8_t character) {
 }
 
 void PrinterEscp::dot(int centerX, int sheetY) {
+  ++dotCount_;
   const DotShape& shape = twentyFourPin() ? SHAPE_24 : SHAPE_9;
   for (int dy = -shape.radius; dy <= shape.radius; ++dy) {
     const int row = sheetY + dy;

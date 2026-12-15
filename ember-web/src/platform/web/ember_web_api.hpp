@@ -95,6 +95,9 @@ void ember_power_off(EmberEmulator* emu);
 /** 软复位。 */
 void ember_reset(EmberEmulator* emu);
 
+/** 释放 Web 页面持有的键盘与手柄输入。 */
+void ember_release_input(EmberEmulator* emu);
+
 /** 暂停。 */
 void ember_pause(EmberEmulator* emu);
 
@@ -201,6 +204,12 @@ int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
 /** 当前机型是否支持鼠标。 */
 int ember_has_mouse(EmberEmulator* emu);
 
+int ember_has_yuxing_modem(EmberEmulator* emu);
+void ember_modem_enable(EmberEmulator* emu, int enabled);
+int ember_modem_take_sent(EmberEmulator* emu);
+int ember_modem_receive(EmberEmulator* emu, uint8_t value);
+int ember_modem_receive_call(EmberEmulator* emu, const uint8_t* data, size_t size);
+
 // ============================================================================
 // 软驱（磁盘）
 // ============================================================================
@@ -227,6 +236,9 @@ int ember_floppy_insert(EmberEmulator* emu, unsigned index,
  * @return 0 成功，非 0 失败。
  */
 int ember_floppy_eject(EmberEmulator* emu, unsigned index);
+
+/** Write a complete 1.44 MB image into a clean, idle, zero-filled drive. */
+int ember_floppy_write_blank(EmberEmulator* emu, unsigned index, const uint8_t* data, size_t size);
 
 /**
  * 指定软驱里是否有盘片。
@@ -318,6 +330,11 @@ int ember_printer_page_has_content(EmberEmulator* emu);
  */
 int ember_printer_page_saved(EmberEmulator* emu);
 
+/** 打印头在当前这张纸上已走的距离（像素，从页首算起）；没有打开纸时为 0。 */
+int ember_printer_head_offset(EmberEmulator* emu);
+uint32_t ember_printer_activity(EmberEmulator* emu);
+uint32_t ember_floppy_writes(EmberEmulator* emu, unsigned index);
+
 /**
  * 退纸：输出纸上的全部内容（含越过撕纸孔落在下一张上的部分），
  * 之后从新一张纸的页首打印；没有内容时没有效果。
@@ -351,11 +368,21 @@ int ember_has_tape(EmberEmulator* emu);
 
 /**
  * 载入磁带音频数据。
- * @param data 音频数据（96kHz 16位 PCM，左右交错）。
+ * @param data 音频数据（96kHz 单声道 16 位 PCM）。
  * @param size 数据大小（字节）。
  * @return 0 成功，非 0 失败。
  */
 int ember_tape_load(EmberEmulator* emu, const uint8_t* data, size_t size);
+
+/** 播放、录音及停止。返回 0 表示成功。 */
+int ember_tape_play(EmberEmulator* emu);
+int ember_tape_record(EmberEmulator* emu);
+int ember_tape_stop(EmberEmulator* emu);
+int ember_tape_is_loaded(EmberEmulator* emu);
+int ember_tape_is_recording(EmberEmulator* emu);
+/** 已结束录音的单声道采样；调用方立即复制，无需释放。 */
+const int16_t* ember_tape_get_recording(EmberEmulator* emu, size_t* out_samples);
+unsigned ember_tape_recording_rate(void);
 
 /** 倒带。 */
 void ember_tape_rewind(EmberEmulator* emu);
@@ -365,6 +392,12 @@ void ember_tape_rewind(EmberEmulator* emu);
  * @return 1 播放中，0 未播放。
  */
 int ember_tape_is_playing(EmberEmulator* emu);
+
+/** 磁带当前位置（毫秒）；没有磁带时为 0。 */
+int ember_tape_position(EmberEmulator* emu);
+
+/** 磁带总时长（毫秒）；没有磁带或时长未知时为 0。 */
+int ember_tape_duration(EmberEmulator* emu);
 
 #ifdef __cplusplus
 }

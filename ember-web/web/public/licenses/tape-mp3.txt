@@ -1,0 +1,8 @@
+The tape MP3 exporter uses @breezystack/lamejs 1.2.7, based on LAME and lamejs by Alex Zhukov and their contributors.
+
+License: GNU Lesser General Public License version 3. The full LGPL and GPL texts are in this directory.
+LAME project: https://lame.sourceforge.io/
+Corresponding library source: https://github.com/shijinyu/lamejs/tree/1fb0ef5fa177413107e2e107d054a9b994e3f79c
+Published package: https://registry.npmjs.org/@breezystack/lamejs/-/lamejs-1.2.7.tgz
+
+Ember Web loads the encoder as a separate assets/lamejs-*.js module. The module exports Mp3Encoder and can be replaced with a compatible version. The library source was not modified for this distribution.

@@ -87,6 +87,7 @@ YuxingMachine::YuxingMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logi
       mouseLines_(mouse_),
       tapePort_(*tapeDeck_, false),
       inputPort_(padApuPort_),
+      modemPort_(inputPort_, mouseLines_, scheduler_, cartridgeIrq_, CPU_TICKS_PER_CYCLE),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       fdc_(scheduler_, ignoredInterrupts_, MASTER_CLOCK_HZ, *floppy_),
       speech_(scheduler_, MASTER_CLOCK_HZ, logic::hardware::SpeechLpc::Variant::Yuxing),
@@ -102,8 +103,8 @@ YuxingMachine::YuxingMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logi
   cpuBus_.mount(0x4015, 0x4015, apu_);
   debug_.setAudioDebug(&apu_);
   /* 鼠标与手柄同在位 0，磁带与打印机就绪同在 $4016 的位 1，都按线或合并。 */
-  inputPort_.setLayers({&mouseLines_, &tapePort_, &printerPort_});
-  cpuBus_.mount(0x4016, 0x4017, inputPort_);
+  inputPort_.setLayers({&tapePort_, &printerPort_});
+  cpuBus_.mount(0x4016, 0x4017, modemPort_);
   cpuBus_.mount(0x4020, 0xFFFF, board_.cpuSide());
 
   ppuBus_.mount(0x0000, 0x3EFF, board_.videoSide());
@@ -126,6 +127,7 @@ void YuxingMachine::powerOn() {
   /* 磁带机先从旧时钟上解除（先停止，录音在这里写完）。 */
   tapeDeck_->unbind(scheduler_);
   /* 时钟先归零并丢弃旧事件，各设备复位时再登记自己的事件；CPU 最后复位，复位序列会推进时钟。 */
+  modemPort_.reset();
   scheduler_.reset();
   /* 磁带机在时钟归零之后再接上，它的时间基准才随时钟一起归零。 */
   tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
@@ -151,6 +153,7 @@ void YuxingMachine::powerOn() {
 }
 
 void YuxingMachine::powerOff() {
+  modemPort_.enable(false);
   poweredOn_ = false;
   /* 断电时磁带机停止并断开，磁带留在里面。 */
   tapeDeck_->unbind(scheduler_);
@@ -158,6 +161,7 @@ void YuxingMachine::powerOff() {
 
 void YuxingMachine::softReset() {
   if (!poweredOn_) return;
+  modemPort_.enable(false);
   keyboard_.reset();
   mouse_.reset();
   fdc_.reset(false);
@@ -275,6 +279,7 @@ constexpr std::string_view YUXING_STATE_MACHINE = "yuxing";
  * 打印机进行中的页也不存。
  */
 std::vector<std::uint8_t> YuxingMachine::saveState() const {
+  if (modemPort_.enabled()) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "请先关闭 Modem 再存档");
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
   out.section(hw::stateTag("YUXM"));
@@ -306,6 +311,7 @@ std::vector<std::uint8_t> YuxingMachine::saveState() const {
 }
 
 void YuxingMachine::loadState(std::span<const std::uint8_t> state) {
+  if (modemPort_.enabled()) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "请先关闭 Modem 再读档");
   hw::StateReader in(state);
   in.section(hw::stateTag("YUXM"));
   if (in.text() != YUXING_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是裕兴学习机的存档");

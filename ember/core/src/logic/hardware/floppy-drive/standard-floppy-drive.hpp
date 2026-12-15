@@ -51,6 +51,7 @@ class StandardFloppyDrive final : public contracts::hardware::FloppyDrive {
   [[nodiscard]] const std::vector<std::uint8_t>& image() const override { return image_; }
   [[nodiscard]] const std::string& source() const override { return source_; }
   [[nodiscard]] bool modified() const override { return !dirty_.empty(); }
+  [[nodiscard]] std::uint32_t writeActivity() const override { return writeCount_; }
   [[nodiscard]] contracts::hardware::FloppyDirtyRange dirtyRange() const override { return dirty_; }
   void markSaved() override { dirty_ = {}; }
   void applyExternalChange(std::size_t offset, std::span<const std::uint8_t> bytes) override;
@@ -89,6 +90,7 @@ class StandardFloppyDrive final : public contracts::hardware::FloppyDrive {
   /** 盘片是否被 suspendMedia 暂时取出（镜像还在）。 */
   bool suspended_{false};
   bool motor_{false};
+  std::uint32_t writeCount_{0};
   bool writeProtected_{false};
   bool changed_{false};
   /** 主机一侧改动镜像的次数。 */

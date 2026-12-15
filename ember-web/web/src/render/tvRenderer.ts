@@ -1,3 +1,4 @@
+import { phosphorGlsl, screenColorCode, type ScreenColor } from './displayEffects';
 import tvMeshData from './tvMesh.json';
 import { buildPanelMesh, type PanelControl } from './tvPanelMesh';
 
@@ -206,6 +207,8 @@ void main() {
 
 /** data/screen.frag */
 const SCREEN_FS = `
+uniform float u_colorMode;
+${phosphorGlsl}
 uniform highp vec3 u_lightDir;
 uniform highp vec3 u_viewPos;
 uniform highp vec4 u_material;
@@ -352,6 +355,7 @@ void main() {
      不会重新引入上面关掉的那层 CRT 噪点。 */
   highp float ditherN = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
   tmpvar_10.xyz = tmpvar_10.xyz + (ditherN - 0.5) / 255.0;
+  tmpvar_10.xyz = screenColor(clamp(tmpvar_10.xyz, 0.0, 1.0), u_colorMode);
   gl_FragColor = tmpvar_10;
 }`;
 
@@ -1126,12 +1130,17 @@ function compileShader(gl: WebGLRenderingContext, type: number, src: string): We
 /** 对应 shaders.h:1 的 common_src —— 原版把它拼在每个着色器源码前面 */
 const COMMON_SRC = 'precision highp float;\n';
 
-function linkProgram(gl: WebGLRenderingContext, vs: string, fs: string): WebGLProgram | null {
+export function linkProgram(gl: WebGLRenderingContext, vs: string, fs: string): WebGLProgram | null {
   const v = compileShader(gl, gl.VERTEX_SHADER, COMMON_SRC + vs);
+  if (!v) return null;
   const f = compileShader(gl, gl.FRAGMENT_SHADER, COMMON_SRC + fs);
-  if (!v || !f) return null;
-  const p = gl.createProgram();
-  if (!p) return null;
+  const p = f ? gl.createProgram() : null;
+  if (!f || !p) {
+    gl.deleteShader(v);
+    gl.deleteShader(f);
+    if (f) lastGlError = '创建 WebGL 程序失败';
+    return null;
+  }
   gl.attachShader(p, v);
   gl.attachShader(p, f);
   gl.linkProgram(p);
@@ -1218,6 +1227,7 @@ export interface TvRenderer {
       这里作用在最终输出到屏幕那一步（passCombine 采 tvFbo），
       NEAREST 不跨行平均，扫描线和像素边缘会保持锐利。 */
   setSmooth(smooth: boolean): void;
+  setScreenColor(color: ScreenColor): void;
   dispose(): void;
   /** 画面在画布内的归一化矩形（0~1）。鼠标/触摸要用它换算坐标：
    *  canvas 是 4:3 的整块，但 3D 电视机只占中间一块，
@@ -1428,6 +1438,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     /* 画面平滑开关。默认 false = 硬像素（NEAREST）。
        切换时只改纹理参数，不重建 FBO —— texParameteri 可随时调用。 */
     let smoothOutput = false;
+    let outputColor: ScreenColor = 'color';
   // 6 级降采样 FBO，尺寸取 es2.cpp:151-152 的表
   const dsFbos: (Fbo | null)[] = DS_W_DIVS.map((dw, i) =>
     makeTex(gl, Math.floor(SCREEN_W / dw), Math.floor(SCREEN_H / DS_H_DIVS[i]), gl.LINEAR));
@@ -1540,6 +1551,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     screenNoise: gl.getUniformLocation(screenProg, 'u_noiseTex'),
     screenUvScale: gl.getUniformLocation(screenProg, 'u_uvScale'),
     screenMvp: gl.getUniformLocation(screenProg, 'u_mvp'),
+    screenColorMode: gl.getUniformLocation(screenProg, 'u_colorMode'),
 
     tvDs1: gl.getUniformLocation(tvProg, 'u_downsample1Tex'),
     tvDs3: gl.getUniformLocation(tvProg, 'u_downsample3Tex'),
@@ -1964,6 +1976,7 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(screenProg);
+    gl.uniform1f(u.screenColorMode, screenColorCode[outputColor]);
     /* CRT 关机动画参数：按当前时刻算，动画播完自动归零。 */
     {
       const [crtPhase, crtCollapse, crtWidth, crtGlow] = computeCrtParams(performance.now());
@@ -2229,6 +2242,9 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
     },
     setSmooth(smooth: boolean) {
       smoothOutput = smooth;
+    },
+    setScreenColor(color: ScreenColor) {
+      outputColor = color;
     },
 
     resize() {

@@ -69,6 +69,7 @@ class FloppyDrive {
 
   /** 马达是否在转。 */
   [[nodiscard]] virtual bool motorRunning() const = 0;
+  [[nodiscard]] virtual std::uint32_t writeActivity() const { return 0; }
   virtual void setMotor(bool on) = 0;
 
   /** 盘片是否写保护。 */

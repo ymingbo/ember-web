@@ -1,6 +1,42 @@
 import { useRef, useState, useEffect } from 'react';
-import type { FloppyDriveState, PrinterPageInfo } from '../types/ember';
+import type { BuiltinFloppy, FloppyDriveState, PrinterPageInfo } from '../types/ember';
 import { FloppyDrive } from './FloppyDrive';
+import { uiSfx } from '../audio/uiSfx';
+import './PeripheralHardware.css';
+
+/**
+ * 走纸动效的几何换算。
+ *
+ * 针式打印机的走纸是行驱动的：打印头每往下一行，纸就往前送一行。所以纸走过的距离
+ * = 打印头在当前纸上已走的像素。核心给的是 180 dpi 的像素（默认页长 7920 = 11 英寸），
+ * 屏幕上 1 个核心像素大约折 0.07 个 CSS 像素，这个比例只是视觉参考，不追求物理精确。
+ *
+ * 位移只增不减（取绝对值），CSS 用负的 translateY 让它往上走；超过一个孔位周期后
+ * 取模回绕，避免数值无限增长，孔位图案在视觉上是连续的。
+ */
+const PAPER_PX_PER_CORE_PX = 0.07;
+/** 纸面高度（CSS 像素），跟 .printer-sheet 的高度一致。 */
+const PAPER_SHEET_PX = 35;
+
+function paperTravelCss(headOffset: number): number {
+  const travel = headOffset * PAPER_PX_PER_CORE_PX;
+  if (!Number.isFinite(travel) || travel <= 0) return 0;
+  // 回绕到两个纸面高度以内：孔位图案按 6 像素周期重复，35*2 是它的整数倍附近值。
+  return travel % (PAPER_SHEET_PX * 2);
+}
+
+/** 转一圈所对应的走带时间（毫秒）。 */
+const TAPE_MS_PER_TURN = 1800;
+
+/** 两侧带卷的直径比例：带子从左卷跑到右卷，左卷变小、右卷变大。 */
+function reelSizes(positionMs: number, durationMs: number): [number, number] {
+  if (durationMs <= 0) return [1, 1];
+  const ratio = Math.min(1, Math.max(0, positionMs / durationMs));
+  // 直径按面积等价：带量 sqrt 才是半径，视觉上比线性更自然。
+  const leftVolume = Math.sqrt(1 - ratio * 0.8);
+  const rightVolume = Math.sqrt(0.2 + ratio * 0.8);
+  return [leftVolume, rightVolume];
+}
 
 interface PeripheralPanelProps {
   // 软驱
@@ -11,6 +47,8 @@ interface PeripheralPanelProps {
    * 每帧改动 state 会触发整棵树重渲染，把模拟器拖慢。
    */
   floppyMotorRef: React.MutableRefObject<boolean[]>;
+  builtinFloppies: BuiltinFloppy[];
+  onFloppyInsertBuiltin: (index: number, file: string, size: number) => Promise<boolean>;
   onFloppyInsert: (index: number, file: File, writeProtected?: boolean) => Promise<boolean>;
   /** 新建空白软盘插进驱动器：sizeBytes 决定格式（737280=720K，1474560=1440K）。 */
   onFloppyInsertBlank: (index: number, sizeBytes: number, name: string) => boolean;
@@ -31,15 +69,24 @@ interface PeripheralPanelProps {
   printerPageHasContent: boolean;
   /** 当前页已输出、纸停在撕纸位置 */
   printerPageSaved: boolean;
+  /** 打印头在当前这张纸上已走的距离（核心像素，驱动走纸动效；不传则纸不动） */
+  paperHeadOffset?: number;
   onPrinterFlush: () => void;
   onPrinterSetModel: (model: number) => void;
   onPrinterSetPaper: (paper: number) => void;
   // 磁带机
   hasTape: boolean;
-  tapeLoaded: boolean;
-  tapePlaying: boolean;
+  tape: { loaded: boolean; playing: boolean; recording: boolean; saved: boolean; positionMs: number; durationMs: number };
+  tapeReady: boolean;
+  tapeExporting: boolean;
+  tapeError: string;
   onTapeLoad: (file: File) => Promise<boolean>;
+  onTapePlay: () => void;
+  onTapeRecord: () => void;
+  onTapeStop: () => void;
   onTapeRewind: () => void;
+  getTapePositionMs: () => number;
+  onTapeExport: () => Promise<void>;
 }
 
 /**
@@ -63,6 +110,8 @@ export function PeripheralPanel({
   floppyStates,
   floppyMotorRef,
   onFloppyInsert,
+  builtinFloppies,
+  onFloppyInsertBuiltin,
   onFloppyInsertBlank,
   onFloppyEject,
   onFloppySave,
@@ -79,12 +128,48 @@ export function PeripheralPanel({
   onPrinterSetModel,
   onPrinterSetPaper,
   hasTape,
-  tapeLoaded,
-  tapePlaying,
+  tape,
+  tapeReady,
+  tapeExporting,
+  tapeError,
   onTapeLoad,
+  onTapePlay,
+  onTapeRecord,
+  onTapeStop,
   onTapeRewind,
+  getTapePositionMs,
+  onTapeExport,
+  paperHeadOffset = 0,
 }: PeripheralPanelProps) {
   const tapeInputRef = useRef<HTMLInputElement>(null);
+  const tapeMachineRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const machine = tapeMachineRef.current;
+    if (!hasTape || !tape.loaded || !machine) return;
+    let previous = getTapePositionMs();
+    let angle = 0;
+    let frame = 0;
+    const updateReels = () => {
+      const position = getTapePositionMs();
+      const advance = position - previous;
+      if (advance !== 0) {
+        // A rewind seeks instantly. Show a short reverse turn regardless of tape length.
+        angle += Math.max(-360, Math.min(360, advance * 360 / TAPE_MS_PER_TURN));
+        machine.style.setProperty('--tape-turn-time', advance < 0 ? '220ms' : '36ms');
+        machine.style.setProperty('--tape-turn', `${angle}deg`);
+        previous = position;
+      }
+      frame = requestAnimationFrame(updateReels);
+    };
+    frame = requestAnimationFrame(updateReels);
+    return () => cancelAnimationFrame(frame);
+  }, [getTapePositionMs, hasTape, tape.loaded]);
+
+  const [tapeLoading, setTapeLoading] = useState(false);
+  const tapeBusy = tapeLoading || tape.recording || tapeExporting;
+  const tapeMoving = tape.playing || tape.recording;
+  const [leftReel, rightReel] = reelSizes(tape.positionMs, tape.durationMs);
   const [showPrinterView, setShowPrinterView] = useState(false);
   const printerCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -99,7 +184,7 @@ export function PeripheralPanel({
 
   const handleSaveFloppy = (index: number) => {
     const data = onFloppySave(index);
-    if (!data) return;
+    if (!data) { uiSfx.deny(); return; }
     const state = floppyStates[index];
     const name = state?.name || `disk_${index}.img`;
     // TS 5.7 起 Uint8Array<ArrayBufferLike> 不能直接当 BlobPart（可能是 SharedArrayBuffer），
@@ -162,9 +247,6 @@ export function PeripheralPanel({
     ctx.putImageData(imgData, 0, 0);
   }, [showPrinterView, printerPages, onGetPrinterPage, printerPageRevision]);
 
-  /** 按钮基础样式在 app.css 里，这里只区分具体动作。 */
-  const btn = (kind: string) => `btn btn-${kind}`;
-
   return (
     <div className="periph-panel">
       <h3 className="periph-title">
@@ -190,9 +272,27 @@ export function PeripheralPanel({
               index={i}
               state={floppyStates[i]}
               motorRef={floppyMotorRef}
-              onInsert={onFloppyInsert}
-              onInsertBlank={onFloppyInsertBlank}
-              onEject={onFloppyEject}
+              onInsert={async (index, file, writeProtected) => {
+                const ok = await onFloppyInsert(index, file, writeProtected);
+                if (!ok) uiSfx.deny();
+                return ok;
+              }}
+              builtinFloppies={builtinFloppies}
+              onInsertBuiltin={async (index, file, size) => {
+                const ok = await onFloppyInsertBuiltin(index, file, size);
+                if (!ok) uiSfx.deny();
+                return ok;
+              }}
+              onInsertBlank={(index, size, name) => {
+                const ok = onFloppyInsertBlank(index, size, name);
+                if (!ok) uiSfx.deny();
+                return ok;
+              }}
+              onEject={(index) => {
+                const ok = onFloppyEject(index);
+                if (!ok) uiSfx.deny();
+                return ok;
+              }}
               onSave={(idx) => handleSaveFloppy(idx)}
               onWriteProtect={onFloppyWriteProtect}
               blankBytes={BLANK_FLOPPY_BYTES}
@@ -202,127 +302,124 @@ export function PeripheralPanel({
         </div>
       )}
 
-      {/* 打印机 */}
-      {hasPrinter && (
-        <div className="periph-group">
-          <div className="periph-head">
-            <span className="periph-label">🖨️ 打印机</span>
-            <span className="periph-meta">已输出 {printerPages} 页</span>
-          </div>
-
-          {/* 型号：不接 / 九针 / 二十四针。选「不接」时核心的并口上没有打印机，
-              ROM 读状态线会得到「没纸」，这是真机拔掉打印线的行为。 */}
-          <div className="periph-row">
-            <span className="periph-row-label">型号</span>
-            <select
-              className="periph-select"
-              value={printerModel}
-              onChange={(e) => onPrinterSetModel(Number(e.target.value))}
-            >
-              <option value={0}>不接</option>
-              <option value={1}>9 针</option>
-              <option value={2}>24 针</option>
-            </select>
-          </div>
-
-          {/* 纸张：宽行只有二十四针机认（核心是 `twentyFourPin() && paper()==Wide`），
-              九针机选了宽行也按窄行打。所以九针时这个下拉禁用，
-              并显示实际生效的窄行，避免「选了宽行却没变宽」的困惑。 */}
-          <div className="periph-row">
-            <span className="periph-row-label">纸张</span>
-            <select
-              className="periph-select"
-              value={printerModel === 2 ? printerPaper : 0}
-              onChange={(e) => onPrinterSetPaper(Number(e.target.value))}
-              disabled={printerModel !== 2}
-              title={printerModel !== 2 ? '宽行纸只有 24 针打印机认，9 针机按窄行打' : undefined}
-            >
-              <option value={0}>窄行 80 列</option>
-              <option value={1}>宽行 136 列</option>
-            </select>
-          </div>
-
-          {/* 纸停在撕纸位置时提示一句：真机上这时可以撕纸，再打会接着同一张。 */}
-          {printerPageSaved && (
-            <div className="periph-note">纸已停在撕纸位置，继续打印会接在同一张纸上</div>
-          )}
-
-          <div className="periph-actions">
-            <button
-              className={btn('purple')}
-              onClick={() => setShowPrinterView((v) => !v)}
-              disabled={printerPages === 0}
-            >
-              {showPrinterView ? '隐藏打印预览' : '查看最后一页'}
-            </button>
-            {/* 退纸：当前页有内容才可点 —— 没内容时核心的 flushPage 什么都不做，
-                按钮点了没反应会让人以为坏了，所以直接禁用。 */}
-            <button
-              className={btn('blue')}
-              onClick={onPrinterFlush}
-              disabled={!printerPageHasContent}
-              title={
-                printerPageHasContent
-                  ? '输出纸上全部内容，之后从新一张纸的页首打印'
-                  : '当前纸上还没有内容'
-              }
-            >
-              退纸
-            </button>
-          </div>
-          {showPrinterView && printerPages > 0 && (
-            <div className="periph-printview">
-              <canvas
-                ref={printerCanvasRef}
-                style={{ display: 'block', imageRendering: 'pixelated' }}
-              />
+      {(hasPrinter || hasTape) && <div className="peripheral-hardware">
+        {hasPrinter && (
+          <section className="periph-group printer-device" aria-label="打印机">
+            <div className="periph-head">
+              <span className="periph-label">打印机</span>
+              <span className="periph-meta">已输出 {printerPages} 页</span>
             </div>
-          )}
-        </div>
-      )}
-
-      {/* 磁带机 */}
-      {hasTape && (
-        <div className="periph-group">
-          <div className="periph-head">
-            <span className="periph-label">📼 磁带机</span>
-            <span className="periph-meta">
-              {tapeLoaded ? (tapePlaying ? '▶ 播放中' : '已载入') : '未载入'}
-            </span>
-          </div>
-          <input
-            ref={tapeInputRef}
-            type="file"
-            accept=".wav,.mp3,.ogg,.flac"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                await onTapeLoad(file);
-              }
-              e.target.value = '';
-            }}
-            className="hidden-input"
-          />
-          <div className="periph-actions">
-            <button
-              className={btn('primary')}
-              onClick={() => tapeInputRef.current?.click()}
-            >
-              载入磁带音频
-            </button>
-            <button
-              className={btn('orange')}
-              onClick={onTapeRewind}
-              disabled={!tapeLoaded}
-            >
-              ⏪ 倒带
-            </button>
-          </div>
-          <p className="periph-hint">
-            支持 WAV/MP3/OGG/FLAC 格式，自动重采样到 96kHz。
-          </p>
-        </div>
-      )}
+            <div className="printer-machine">
+              <div className="printer-feed" data-connected={printerModel !== 0} aria-hidden="true">
+                {/* 纸面自身不动，内部这张「纸纹」按打印头行进距离上移：
+                    孔位图案连续滚动，看起来就是纸在往里走。 */}
+                <div className="printer-sheet" data-printed={printerPageHasContent || printerPageSaved}
+                  data-feeding={paperHeadOffset > 0}>
+                  <span className="printer-tractors" style={{ ['--paper-travel' as string]: `${paperTravelCss(paperHeadOffset)}px` }} />
+                  {printerPageHasContent && <span className="printer-ink" style={{ top: `${paperTravelCss(paperHeadOffset)}px` }} />}
+                </div>
+                <div className="printer-slot" />
+              </div>
+              <div className="printer-deck">
+                <div className="printer-settings">
+                  <label>型号<select className="periph-select" value={printerModel}
+                    onChange={e => onPrinterSetModel(Number(e.target.value))}>
+                    <option value={0}>不接</option>
+                    <option value={1}>9 针</option>
+                    <option value={2}>24 针</option>
+                  </select></label>
+                  <label>纸张<select className="periph-select" value={printerModel === 2 ? printerPaper : 0}
+                    onChange={e => onPrinterSetPaper(Number(e.target.value))} disabled={printerModel !== 2}
+                    title={printerModel !== 2 ? '宽行仅适用于 24 针打印机' : undefined}>
+                    <option value={0}>窄行 80 列</option>
+                    <option value={1}>宽行 136 列</option>
+                  </select></label>
+                </div>
+                <div className="hardware-keys">
+                  <button type="button" className="hardware-key" onClick={() => setShowPrinterView(v => !v)}
+                    disabled={printerPages === 0} aria-pressed={showPrinterView}>
+                    {showPrinterView ? '隐藏打印预览' : '查看最后一页'}
+                  </button>
+                  <button type="button" className="hardware-key hardware-key-accent" onClick={onPrinterFlush}
+                    disabled={!printerPageHasContent} title={printerPageHasContent ? '输出当前纸张' : '当前纸上还没有内容'}>
+                    退纸
+                  </button>
+                </div>
+              </div>
+            </div>
+            {printerPageSaved && <div className="periph-note">纸已停在撕纸位置，继续打印会接在同一张纸上</div>}
+            {showPrinterView && printerPages > 0 && (
+              <div className="periph-printview">
+                <canvas ref={printerCanvasRef} style={{ display: 'block', imageRendering: 'pixelated' }} />
+              </div>
+            )}
+          </section>
+        )}
+        {hasTape && (
+          <section className="periph-group tape-device" aria-label="磁带机">
+            <div className="periph-head">
+              <span className="periph-label">磁带机</span>
+              <span className="periph-meta">
+                {tapeLoading ? '载入中' : tapeExporting ? '导出中' : tape.recording ? '录音中' :
+                  tape.playing ? '播放中' : tape.loaded ? '已载入' : '未载入'}
+              </span>
+            </div>
+            <div className="tape-machine" ref={tapeMachineRef} data-recording={tape.recording}>
+              <button type="button" className="tape-door" data-loaded={tape.loaded} disabled={tapeBusy}
+                onClick={() => tapeInputRef.current?.click()} aria-label="点击带仓载入磁带音频" title="点击带仓载入磁带音频">
+                <span className="tape-reel" aria-hidden="true"
+                  style={{ ['--reel-size' as string]: leftReel }} />
+                <span className="tape-window" aria-hidden="true">
+                  {tape.loaded && <span className="tape-ribbon" data-playing={tapeMoving} />}
+                </span>
+                <span className="tape-reel" aria-hidden="true"
+                  style={{ ['--reel-size' as string]: rightReel }} />
+              </button>
+              <input ref={tapeInputRef} type="file" accept=".wav,.mp3,.ogg,.flac" className="hidden-input"
+                onChange={async event => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (!file) return;
+                  setTapeLoading(true);
+                  try { await onTapeLoad(file); }
+                  finally { setTapeLoading(false); }
+                }} />
+              <div className="hardware-keys tape-controls">
+                <button type="button" className="hardware-key" onClick={() => tapeInputRef.current?.click()}
+                  disabled={tapeBusy} title="载入 WAV、MP3、OGG 或 FLAC 音频">
+                  <span className="tape-key-icon" aria-hidden="true">⏏︎</span>载入
+                </button>
+                <button type="button" className="hardware-key" onClick={onTapeRewind}
+                  disabled={tapeBusy || !tape.loaded}>
+                  <span className="tape-key-icon tape-rewind-icon" aria-hidden="true">◀◀</span>倒带
+                </button>
+                {tape.recording ? (
+                  <button type="button" className="hardware-key tape-record tape-stop-export" onClick={onTapeStop}>
+                    <span className="tape-key-icon" aria-hidden="true">■</span>停止并导出
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="hardware-key" onClick={tape.playing ? onTapeStop : onTapePlay}
+                      disabled={tapeBusy || !tape.loaded || !tapeReady}>
+                      <span className="tape-key-icon" aria-hidden="true">{tape.playing ? '■' : '▶︎'}</span>
+                      {tape.playing ? '停止' : '播放'}
+                    </button>
+                    <button type="button" className="hardware-key tape-record" onClick={onTapeRecord}
+                      disabled={tapeBusy || !tapeReady} title="自动装入一盘新磁带并开始录音">
+                      <span className="tape-key-icon" aria-hidden="true">●</span>录音
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            {tape.recording ? <p className="periph-hint">在 BASIC 执行 SAVE，完成后停止并导出。</p>
+              : tape.saved ? <button type="button" className="tape-export" onClick={() => void onTapeExport()}
+                disabled={tapeExporting}>重新导出 MP3</button>
+              : <p className="periph-hint">支持 WAV/MP3/OGG/FLAC 格式。</p>}
+            {tapeError && <p className="periph-hint" role="alert">{tapeError}</p>}
+          </section>
+        )}
+      </div>}
     </div>
   );
 }

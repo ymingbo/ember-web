@@ -71,7 +71,7 @@ def collect_files(include_roms: bool):
         # 临时测试副本（__ 前缀）不打包
         if path.name.startswith("__"):
             continue
-        if path.suffix.lower() in ROM_SUFFIXES and not include_roms:
+        if not include_roms and (path.suffix.lower() in ROM_SUFFIXES or rel.parts[0] == "floppies"):
             rom_skipped += 1
             continue
         kept.append(rel)

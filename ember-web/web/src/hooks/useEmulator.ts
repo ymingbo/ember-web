@@ -1,3 +1,7 @@
+import { PeripheralSound } from '../audio/peripheralSound';
+import { withYuxingBoard } from './yuxingBoard';
+import { ModemSound } from '../audio/modemSound';
+import builtinFloppyCatalog from '../builtin-floppies.json';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   EmberWasmInstance,
@@ -9,6 +13,21 @@ import type {
 } from '../types/ember';
 import { PadButtons } from '../types/ember';
 import { AudioRing } from '../audio/AudioRing';
+import { parseModemEndpoint, YuxingLocalModem, DISK_BYTES, type DiskOffer, type ModemSignals } from './yuxingLocalModem';
+
+/* 磁带位置的量化粒度（毫秒）。界面只拿它画卷轴转角与带卷直径，
+   100 毫秒对应的视觉变化不到一个像素，却能把每帧一次渲染降到每秒约 10 次。 */
+const TAPE_POSITION_STEP_MS = 100;
+
+/* 打印头位移的量化粒度（像素）。见主循环里 printerHeadOffset 的用法。 */
+const PRINT_HEAD_STEP_PX = 10;
+/* 写盘快进的单次 rAF 时间预算（毫秒）：留出渲染余量，预算内能跑几帧跑几帧。 */
+const TURBO_BUDGET_MS = 12;
+
+function quantizeTapeMs(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value / TAPE_POSITION_STEP_MS) * TAPE_POSITION_STEP_MS;
+}
 
 // 动态导入 WASM 模块
 let wasmModulePromise: Promise<EmberWasmModule> | null = null;
@@ -114,6 +133,8 @@ function getModule(): EmberWasmModule | null {
 export function useEmulator() {
   const instanceRef = useRef<EmberWasmInstance | null>(null);
   const animationFrameRef = useRef<number | null>(null);
+  const backgroundClockRef = useRef<Worker | null>(null);
+  const backgroundTimerRef = useRef<number | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   /* 音频环形缓冲：核心产多少灌多少，ScriptProcessor 从环里取。
      见 AudioRing.ts —— 参数照抄 fceux waveout.c 的 1800×32。 */
@@ -122,6 +143,9 @@ export function useEmulator() {
   const audioBufferAddrRef = useRef<number>(0);
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
+  const mechanical = useRef<PeripheralSound | null>(null);
+  const volumeRef = useRef(0.5);
+  const mutedRef = useRef(false);
 
   const [state, setState] = useState<EmulatorState>({
     status: 'idle',
@@ -137,6 +161,7 @@ export function useEmulator() {
     printerPaper: 0,
     printerPageHasContent: false,
     printerPageSaved: false,
+    paperHeadOffset: 0,
     hasTape: false,
   });
 
@@ -156,8 +181,74 @@ export function useEmulator() {
   /** 上次出帧的时间戳，用于按场频对齐。 */
   const lastTickRef = useRef(0);
 
+  const localModemRef = useRef<YuxingLocalModem | null>(null);
+  const modemSignalsRef = useRef<ModemSignals | null>(null);
+  const [hasLocalModem, setHasLocalModem] = useState(false);
+  const [localModemEnabled, setLocalModemEnabled] = useState(false);
+  const [localModemStatus, setLocalModemStatus] = useState('');
+  const [diskOffer, setDiskOffer] = useState<DiskOffer | null>(null);
+  const diskOfferRef = useRef<DiskOffer | null>(null);
+  const [modemCanRecover, setModemCanRecover] = useState(false);
+  const [modemEndpoint, setModemEndpoint] = useState('');
+  const closeLocalModem = useCallback(() => {
+    localModemRef.current?.close();
+    localModemRef.current = null;
+    modemSignalsRef.current = null;
+    setLocalModemEnabled(false);
+  }, []);
+  const toggleLocalModem = useCallback(() => {
+    if (localModemRef.current) { closeLocalModem(); return; }
+    const instance = instanceRef.current;
+    if (!hasLocalModem || !instance?.isPoweredOn()) return;
+    try {
+      const endpoint = parseModemEndpoint(modemEndpoint);
+      const context = audioContextRef.current;
+      const output = gainNodeRef.current;
+      if (context?.state === 'suspended') void context.resume().catch(() => {});
+      const sound = context && output ? new ModemSound(context, output) : undefined;
+      localModemRef.current = new YuxingLocalModem(instance, (text, canRecover = false) => {
+        setLocalModemStatus(text);
+        setModemCanRecover(canRecover);
+      }, endpoint, sound, offer => {
+        diskOfferRef.current = offer;
+        setDiskOffer(offer);
+      }, first => {
+        const drive = floppyStatesRef.current[0];
+        const module = getModule();
+        if (!module || drive?.source !== 'blank' || drive.size !== DISK_BYTES || !instance.floppyInserted(0) ||
+            instance.floppyWriteProtected(0) || instance.floppyMotorRunning(0) || (first && instance.floppyModified(0))) return null;
+        const ptr = instance.floppyGetImage(0);
+        if (!ptr || instance.lastImageSize !== DISK_BYTES) return null;
+        const data = module.HEAPU8.slice(ptr, ptr + DISK_BYTES);
+        return first && data.some(v => v !== 0) ? null : data;
+      }, () => {
+        /*
+         * 原版只会弹「文件传送错误!」，看不出缺什么。这里按 A 驱真实状态说一句短话，
+         * 只讲"哪里不行 + 怎么改"，不解释原理。
+         */
+        const drive = floppyStatesRef.current[0];
+        if (!globalThis.crypto?.subtle) return '需 HTTPS 才能写盘。';
+        if (!getModule()) return '学习机还没启动。';
+        if (!instance.floppyInserted(0) || !drive || drive.size === 0) return 'A 驱缺空白盘。';
+        if (drive.size !== DISK_BYTES) return `盘片是 ${Math.round(drive.size / 1024)}K，需 1.44M。`;
+        if (drive.source === 'builtin') return `请取出内置盘「${drive.name}」。`;
+        if (drive.source !== 'blank') return `请取出导入盘「${drive.name}」。`;
+        if (instance.floppyWriteProtected(0) || drive.writeProtected) return '盘片写保护，请关闭。';
+        if (instance.floppyMotorRunning(0) || drive.motor) return '马达旋转中，请稍候。';
+        if (instance.floppyModified(0)) return '盘片已有内容，请换新盘。';
+        return '';
+      });
+      modemSignalsRef.current = localModemRef.current.signals;
+      setLocalModemEnabled(true);
+    } catch (error) {
+      setLocalModemStatus(error instanceof Error ? error.message : '无法启用 Modem');
+    }
+  }, [closeLocalModem, hasLocalModem, modemEndpoint]);
+
   // 软驱状态缓存
   const floppyStatesRef = useRef<FloppyDriveState[]>([]);
+  const floppyMachineRevision = useRef(0);
+  const [builtinFloppies, setBuiltinFloppies] = useState<typeof builtinFloppyCatalog>([]);
   const [floppyStates, setFloppyStates] = useState<FloppyDriveState[]>([]);
   /**
    * 各软驱马达当前是否在转。指示灯要跟着读盘闪，走 rAF 直读这里，
@@ -174,9 +265,25 @@ export function useEmulator() {
     setPrinterOutput({ pages: instance.printerPagesOutput(), revision });
   }, []);
 
-  // 磁带状态
-  const [tapeLoaded, setTapeLoaded] = useState(false);
-  const [tapePlaying, setTapePlaying] = useState(false);
+  const [tape, setTape] = useState({ loaded: false, playing: false, recording: false, saved: false,
+    positionMs: 0, durationMs: 0 });
+  const [tapeExporting, setTapeExporting] = useState(false);
+  const tapeExportingRef = useRef(false);
+  const [tapeError, setTapeError] = useState('');
+  const tapeRevision = useRef(0);
+
+  const refreshTape = useCallback((instance: EmberWasmInstance) => {
+    const loaded = instance.tapeIsLoaded();
+    const playing = instance.tapeIsPlaying();
+    const recording = instance.tapeIsRecording();
+    const saved = !recording && instance.tapeGetRecording() !== 0;
+    const positionMs = loaded ? quantizeTapeMs(instance.tapePosition()) : 0;
+    const durationMs = loaded ? quantizeTapeMs(instance.tapeDuration()) : 0;
+    setTape(previous => previous.loaded === loaded && previous.playing === playing &&
+      previous.recording === recording && previous.saved === saved &&
+      previous.positionMs === positionMs && previous.durationMs === durationMs
+      ? previous : { loaded, playing, recording, saved, positionMs, durationMs });
+  }, []);
 
   // ------------------------------------------------------------------
   // 刷新外设状态（ROM 加载后调用）
@@ -203,6 +310,7 @@ export function useEmulator() {
       printerPaper: hasPrinter ? instance.printerGetPaper() : s.printerPaper,
       printerPageHasContent: hasPrinter ? instance.printerPageHasContent() : false,
       printerPageSaved: hasPrinter ? instance.printerPageSaved() : false,
+      paperHeadOffset: hasPrinter && instance.printerPageHasContent() ? instance.printerHeadOffset() : 0,
       hasTape,
     }));
 
@@ -232,7 +340,9 @@ export function useEmulator() {
         index: i,
         inserted,
         modified: instance.floppyModified(i),
-        name: prev?.name ?? '',
+        name: inserted ? prev?.name ?? '' : '',
+        source: inserted ? prev?.source : undefined,
+        builtinFile: inserted ? prev?.builtinFile : undefined,
         motor: instance.floppyMotorRunning(i),
         writeProtected: instance.floppyWriteProtected(i),
         size,
@@ -258,8 +368,9 @@ export function useEmulator() {
     scriptProcessorRef.current = processor;
 
     const gain = ctx.createGain();
-    gain.gain.value = 0.5;
+    gain.gain.value = mutedRef.current ? 0 : volumeRef.current;
     gainNodeRef.current = gain;
+    mechanical.current = new PeripheralSound(ctx, gain);
 
     /* 回调只从环形缓冲取数，**不再直接问核心要**。
        原来这里每次硬要 2048 个，核心给不够就 output.fill(0) 补静音 ——
@@ -302,10 +413,20 @@ export function useEmulator() {
     [applyFrameRateMode],
   );
 
+  const stopClock = useCallback(() => {
+    mechanical.current?.stop();
+    if (animationFrameRef.current !== null) cancelAnimationFrame(animationFrameRef.current);
+    animationFrameRef.current = null;
+    backgroundClockRef.current?.terminate();
+    backgroundClockRef.current = null;
+    if (backgroundTimerRef.current !== null) window.clearInterval(backgroundTimerRef.current);
+    backgroundTimerRef.current = null;
+  }, []);
+
   const runLoop = useCallback(() => {
     const instance = instanceRef.current;
     if (!instance || !instance.isRunning()) {
-      animationFrameRef.current = null;
+      stopClock();
       return;
     }
 
@@ -328,14 +449,32 @@ export function useEmulator() {
     const elapsed = nowTick - lastTickRef.current;
     if (elapsed < frameMs) {
       // 还没到下一帧的时间，跳过本次，不做任何计算
-      animationFrameRef.current = requestAnimationFrame(runLoop);
+      if (!document.hidden) animationFrameRef.current = requestAnimationFrame(runLoop);
       return;
     }
     // 把实际间隔按帧周期对齐，避免误差累积导致越跑越偏
     lastTickRef.current = nowTick - (elapsed % frameMs);
 
-    // 运行一帧
-    const frameNum = instance.runFrame();
+    /* 写盘传输期间自动快进：原版客户端逐字节接收约 1 KB/s，1.44MB 全盘要几十分钟。
+       串口协议在原版 ROM 里，改不了客户机；但模拟器按帧确定性演进，一次 rAF 连跑
+       多帧就是整机等比加速，FDC/串口都按周期计时，写盘正确性不受影响。
+       逐帧 runFrame+pump 的驱动模式与全盘校验测试完全一致，这里只是密集执行。
+       快进只在原生写盘传输进行中生效，结束后自动恢复 1x；快进期间丢弃音频
+       采样（否则变速音调刺耳），音频环保持原状，结束后无缝接续。 */
+    const modem = localModemRef.current;
+    const turbo = modem?.writingDisk === true;
+    let frameNum: number;
+    if (turbo && modem) {
+      // 与全盘校验测试的驱动时序严格一致：每帧 runFrame → pump，不多不少。
+      const deadline = performance.now() + TURBO_BUDGET_MS;
+      do {
+        frameNum = instance.runFrame();
+        modem.pump();
+      } while (performance.now() < deadline);
+    } else {
+      frameNum = instance.runFrame();
+      modem?.pump();
+    }
 
     /* 每帧把核心产出的音频灌进环形缓冲。
        核心按机型场频产音频（裕兴 50.007Hz），一帧约 960 个采样（48000/50）。
@@ -347,11 +486,13 @@ export function useEmulator() {
       const Module = getModule();
       if (ring && addr && Module) {
         /* 一次性把核心积压全取走（核心侧 takeAudio 就是全量交换），
-           先取到 wasm 外的临时数组再灌进环。缓冲按 1 秒采样分配，够用。 */
+           先取到 wasm 外的临时数组再灌进环。缓冲按 1 秒采样分配，够用。
+           快进期间照常取走采样（防止核心积压）但不灌环——变速音调刺耳，
+           直接丢弃，音频环保持原状，传输结束无缝接续。 */
         const tmp = audioBufferRef.current;
         if (tmp) {
           const got = instance.getAudioSamples(addr, tmp.length);
-          if (got > 0) {
+          if (got > 0 && !turbo) {
             const heapF32 = Module.HEAPF32;
             const floatOffset = addr / 4;
             ring.write(heapF32.subarray(floatOffset, floatOffset + got), got);
@@ -370,7 +511,11 @@ export function useEmulator() {
         floppyMotorRef.current = new Array<boolean>(count).fill(false);
       }
       const motors = floppyMotorRef.current;
-      for (let i = 0; i < count; i++) motors[i] = instance.floppyMotorRunning(i);
+      for (let i = 0; i < count; i++) {
+        motors[i] = instance.floppyMotorRunning(i);
+        mechanical.current?.drive(i, motors[i], instance.floppyWrites(i));
+      }
+      if (instance.hasPrinter()) mechanical.current?.printer(instance.printerActivity(), instance.printerGetModel());
     }
 
     // FPS 计算
@@ -412,24 +557,65 @@ export function useEmulator() {
       if (instance.hasPrinter()) {
         const hasContent = instance.printerPageHasContent();
         const saved = instance.printerPageSaved();
+        /* 走纸距离量化到 10 像素（约一行）：纸上的孔位周期是 6 像素，
+           10 像素的跳变肉眼看不出来，却能把每帧一次渲染降到每秒几次。 */
+        const headOffset = hasContent
+          ? Math.round(instance.printerHeadOffset() / PRINT_HEAD_STEP_PX) * PRINT_HEAD_STEP_PX
+          : 0;
         setState((s) => (
-          s.printerPageHasContent === hasContent && s.printerPageSaved === saved
+          s.printerPageHasContent === hasContent &&
+          s.printerPageSaved === saved &&
+          s.paperHeadOffset === headOffset
             ? s
-            : { ...s, printerPageHasContent: hasContent, printerPageSaved: saved }
+            : { ...s, printerPageHasContent: hasContent, printerPageSaved: saved, paperHeadOffset: headOffset }
         ));
       }
 
-      // 检查磁带播放状态
-      if (instance.hasTape()) {
-        const playing = instance.tapeIsPlaying();
-        setTapePlaying(playing);
-      }
+      if (instance.hasTape()) refreshTape(instance);
 
       setState((s) => ({ ...s, fps: fps.currentFps, frameCount: Number(frameNum) }));
     }
 
-    animationFrameRef.current = requestAnimationFrame(runLoop);
-  }, [refreshPrinterOutput]);
+    if (!document.hidden) animationFrameRef.current = requestAnimationFrame(runLoop);
+  }, [refreshPrinterOutput, stopClock, refreshTape]);
+
+  const startClock = useCallback(() => {
+    if (animationFrameRef.current !== null || backgroundClockRef.current || backgroundTimerRef.current !== null) return;
+    if (!document.hidden) {
+      animationFrameRef.current = requestAnimationFrame(runLoop);
+      return;
+    }
+    try {
+      const clock = new Worker(new URL('./backgroundClock.worker.ts', import.meta.url), { type: 'module' });
+      backgroundClockRef.current = clock;
+      clock.onmessage = () => {
+        if (backgroundClockRef.current !== clock) return;
+        runLoop();
+        if (backgroundClockRef.current === clock) clock.postMessage(null);
+      };
+      clock.onerror = () => {
+        if (backgroundClockRef.current !== clock) return;
+        clock.terminate();
+        backgroundClockRef.current = null;
+        backgroundTimerRef.current = window.setInterval(runLoop, 8);
+      };
+    } catch {
+      backgroundTimerRef.current = window.setInterval(runLoop, 8);
+    }
+  }, [runLoop]);
+
+  useEffect(() => {
+    const changeClock = () => {
+      const running = instanceRef.current?.isRunning();
+      stopClock();
+      if (running) {
+        lastTickRef.current = performance.now();
+        startClock();
+      }
+    };
+    document.addEventListener('visibilitychange', changeClock);
+    return () => document.removeEventListener('visibilitychange', changeClock);
+  }, [startClock, stopClock]);
 
   // ------------------------------------------------------------------
   // 加载 ROM
@@ -437,6 +623,10 @@ export function useEmulator() {
   /* machine 非空时按机型名直接装载裸 ROM（.rom 学习机固件，无 iNES 头）；
      为空时走原来的 iNES 解析路径（.nes 卡带 / 学习机 ROM）。 */
   const loadRom = useCallback(async (romData: Uint8Array, romName: string, machine?: string) => {
+    closeLocalModem();
+    ++floppyMachineRevision.current;
+    setBuiltinFloppies([]);
+    setHasLocalModem(false);
     setState((s) => ({ ...s, status: 'loading', error: null }));
 
     try {
@@ -483,12 +673,15 @@ export function useEmulator() {
         audioBufferRef.current = new Float32Array(sampleRate);
       }
 
+      setBuiltinFloppies(machine ? builtinFloppyCatalog.filter(disk => disk.machines.includes(machine)) : []);
+      // 只有支持拨号的裕兴整机型号显示网络面板。
+      setHasLocalModem((machine === 'yuxing98' || machine === 'yuxingf') && instance.hasYuxingModem());
       // 刷新外设状态
       refreshPeripheralStatus();
 
-      // 重置磁带状态
-      setTapeLoaded(false);
-      setTapePlaying(false);
+      ++tapeRevision.current;
+      setTapeError('');
+      refreshTape(instance);
       lastPrinterRevisionRef.current = 0;
       setPrinterOutput({ pages: 0, revision: 0 });
 
@@ -510,7 +703,7 @@ export function useEmulator() {
       setState((s) => ({ ...s, status: 'error', error: message }));
       return false;
     }
-  }, [initAudio, refreshPeripheralStatus]);
+  }, [closeLocalModem, initAudio, refreshPeripheralStatus, refreshTape]);
 
   // ------------------------------------------------------------------
   // 电源控制
@@ -528,34 +721,41 @@ export function useEmulator() {
     }
 
     // 启动主循环
-    if (!animationFrameRef.current) {
+    if (animationFrameRef.current === null && !backgroundClockRef.current && backgroundTimerRef.current === null) {
       fpsCounterRef.current = { frames: 0, lastTime: performance.now(), currentFps: 0 };
       lastTickRef.current = performance.now();
-      animationFrameRef.current = requestAnimationFrame(runLoop);
+      startClock();
     }
-  }, [runLoop]);
+  }, [startClock]);
 
   const powerOff = useCallback(() => {
+    closeLocalModem();
     const instance = instanceRef.current;
     if (!instance) return;
 
     // 停止主循环
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
+    stopClock();
 
     instance.powerOff();
     /* 照 fceux 的 wo_reset()：断电时清空音频环，不让旧采样接在新画面后面 */
     audioRingRef.current?.reset();
     setState((s) => ({ ...s, status: 'ready', fps: 0, frameCount: 0 }));
+  }, [closeLocalModem, stopClock]);
+
+  const releaseInput = useCallback(() => {
+    controller1Ref.current = 0;
+    controller2Ref.current = 0;
+    instanceRef.current?.releaseInput();
   }, []);
 
   const reset = useCallback(() => {
+    closeLocalModem();
+    controller1Ref.current = 0;
+    controller2Ref.current = 0;
     instanceRef.current?.reset();
     /* 同上：复位后旧采样不能残留 */
     audioRingRef.current?.reset();
-  }, []);
+  }, [closeLocalModem]);
 
   const pause = useCallback(() => {
     const instance = instanceRef.current;
@@ -564,11 +764,8 @@ export function useEmulator() {
     instance.pause();
     setState((s) => ({ ...s, status: 'paused' }));
 
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
-  }, []);
+    stopClock();
+  }, [stopClock]);
 
   const resume = useCallback(() => {
     const instance = instanceRef.current;
@@ -577,12 +774,12 @@ export function useEmulator() {
     instance.resume();
     setState((s) => ({ ...s, status: 'running' }));
 
-    if (!animationFrameRef.current) {
+    if (animationFrameRef.current === null && !backgroundClockRef.current && backgroundTimerRef.current === null) {
       fpsCounterRef.current = { frames: 0, lastTime: performance.now(), currentFps: 0 };
       lastTickRef.current = performance.now();
-      animationFrameRef.current = requestAnimationFrame(runLoop);
+      startClock();
     }
-  }, [runLoop]);
+  }, [startClock]);
 
   // ------------------------------------------------------------------
   // 手柄输入
@@ -657,8 +854,10 @@ export function useEmulator() {
 
   /** 把一段镜像字节插进软驱（文件导入和新建空白盘共用这条路径）。 */
   const insertFloppyData = useCallback(
-    (index: number, data: Uint8Array, name: string, writeProtected: boolean): boolean => {
-      const instance = instanceRef.current;
+    (index: number, data: Uint8Array, name: string, writeProtected: boolean,
+     source: NonNullable<FloppyDriveState['source']>, builtinFile?: string): boolean => {
+      if (index === 0 && localModemRef.current?.writingDisk) return false;
+    const instance = instanceRef.current;
       const Module = getModule();
       if (!instance || !Module) return false;
 
@@ -671,12 +870,15 @@ export function useEmulator() {
 
       if (result !== 0) return false;
 
+      mechanical.current?.play('insert');
       const newStates = [...floppyStatesRef.current];
       newStates[index] = {
         index,
         inserted: true,
         modified: false,
         name,
+        source,
+        builtinFile,
         motor: floppyMotorRef.current[index] === true,
         writeProtected,
         size: data.length,
@@ -692,13 +894,31 @@ export function useEmulator() {
     async (index: number, file: File, writeProtected = false): Promise<boolean> => {
       try {
         const arrayBuffer = await file.arrayBuffer();
-        return insertFloppyData(index, new Uint8Array(arrayBuffer), file.name, writeProtected);
+        return insertFloppyData(index, new Uint8Array(arrayBuffer), file.name, writeProtected, 'file');
       } catch {
         return false;
       }
     },
     [insertFloppyData],
   );
+
+  const floppyInsertBuiltin = useCallback(async (index: number, file: string, size: number) => {
+    const machineRevision = floppyMachineRevision.current;
+    const instance = instanceRef.current;
+    if (!instance) throw new Error('软驱尚未就绪');
+
+    const assetPath = file.split('/').map(encodeURIComponent).join('/');
+    const response = await fetch(new URL(`floppies/${assetPath}`, document.baseURI));
+    if (!response.ok) throw new Error(`读取内置软盘失败（HTTP ${response.status}）`);
+    const original = new Uint8Array(await response.arrayBuffer());
+    const data = file === 'YuXing.img' ? await withYuxingBoard(original) : original;
+    if (data.length !== size) throw new Error('内置软盘镜像大小不符');
+    if (floppyMachineRevision.current !== machineRevision || instanceRef.current !== instance) return false;
+
+    if (instance.floppyModified(index) && !window.confirm('当前软盘有未保存的改动。确定换盘？')) return false;
+    if (!insertFloppyData(index, data, file.slice(file.lastIndexOf('/') + 1), false, 'builtin', file)) throw new Error(instance.getError() || '装入内置软盘失败');
+    return true;
+  }, [insertFloppyData]);
 
   /**
    * 新建一张空白软盘插进驱动器。
@@ -710,12 +930,13 @@ export function useEmulator() {
    */
   const floppyInsertBlank = useCallback(
     (index: number, sizeBytes: number, name: string, writeProtected = false): boolean =>
-      insertFloppyData(index, new Uint8Array(sizeBytes), name, writeProtected),
+      insertFloppyData(index, new Uint8Array(sizeBytes), name, writeProtected, 'blank'),
     [insertFloppyData],
   );
 
   /** 设置或取消盘片写保护；核心的 FDC 会在写数据、格式化时拦截。 */
   const floppySetWriteProtected = useCallback((index: number, protect: boolean): boolean => {
+    if (index === 0 && localModemRef.current?.writingDisk) return false;
     const instance = instanceRef.current;
     if (!instance) return false;
     const result = instance.floppySetWriteProtected(index, protect);
@@ -732,11 +953,13 @@ export function useEmulator() {
   }, []);
 
   const floppyEject = useCallback((index: number): boolean => {
+    if (index === 0 && localModemRef.current?.writingDisk) return false;
     const instance = instanceRef.current;
     if (!instance) return false;
 
     const result = instance.floppyEject(index);
     if (result === 0) {
+      mechanical.current?.play('eject');
       const newStates = [...floppyStatesRef.current];
       newStates[index] = {
         index,
@@ -754,6 +977,54 @@ export function useEmulator() {
     return false;
   }, []);
 
+  const createDownloadBlank = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance || instance.floppyMotorRunning(0) || instance.floppyModified(0) ||
+        (instance.floppyInserted(0) && instance.floppyWriteProtected(0))) return false;
+    return floppyInsertBlank(0, DISK_BYTES, 'blank-disk.img');
+  }, [floppyInsertBlank]);
+
+  const cancelDiskOffer = useCallback(() => {
+    localModemRef.current?.cancelDisk();
+    diskOfferRef.current = null;
+    setDiskOffer(null);
+  }, []);
+
+  const writeSoftwareDisk = useCallback(async (item: DiskOffer, progress: (percent: number) => void) => {
+    const instance = instanceRef.current;
+    const module = getModule();
+    const modem = localModemRef.current;
+    const target = floppyStatesRef.current[0];
+    if (!instance || !module || !modem || !target) throw new Error('软驱或调制解调器尚未就绪');
+    if (!globalThis.crypto?.subtle) throw new Error('请通过 HTTPS 或本机地址打开模拟器以校验镜像。');
+    const checkTarget = () => {
+      if (instanceRef.current !== instance || localModemRef.current !== modem || diskOfferRef.current !== item ||
+          !modem.signals.carrier || floppyStatesRef.current[0] !== target) throw new Error('连接或盘片已变化，未写盘。');
+      if (!instance.floppyInserted(0) || target.source !== 'blank' || target.size !== DISK_BYTES ||
+          instance.floppyWriteProtected(0) || instance.floppyModified(0) || instance.floppyMotorRunning(0)) {
+        throw new Error('请在 A 驱使用可写、空闲的新建空白盘。');
+      }
+    };
+    checkTarget();
+    const data = await modem.downloadDisk(item, progress);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    const sha = Array.from(digest, v => v.toString(16).padStart(2, '0')).join('');
+    if (sha !== item.sha256) throw new Error('SHA-256 校验失败，未写盘。');
+    checkTarget();
+    const ptr = instance.allocBuffer(data.length);
+    if (!ptr) throw new Error('内存不足，未写盘。');
+    try {
+      module.HEAPU8.set(data, ptr);
+      const code = instance.floppyWriteBlank(0, ptr, data.length);
+      if (code !== 0) throw new Error(code < 0 ? '目标盘不是可用的空白盘，未写入。' : '写盘校验失败，请勿使用该盘。');
+    } finally { instance.freeBuffer(ptr); }
+    const updated = [...floppyStatesRef.current];
+    updated[0] = { ...target, name: item.filename, source: 'file', modified: true };
+    floppyStatesRef.current = updated;
+    setFloppyStates(updated);
+    setLocalModemStatus(`${item.title} 写盘校验通过，请点软驱「存」保存。`);
+  }, []);
+
   const floppySaveImage = useCallback((index: number): Uint8Array | null => {
     const instance = instanceRef.current;
     const Module = getModule();
@@ -765,6 +1036,7 @@ export function useEmulator() {
     if (addr === 0 || size === 0) return null;
 
     // 从 wasm 内存拷贝出来
+    mechanical.current?.play('write');
     const data = new Uint8Array(size);
     data.set(Module.HEAPU8.subarray(addr, addr + size));
     return data;
@@ -773,43 +1045,44 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   // 存档与读档
   // ------------------------------------------------------------------
-  /* 存档：拿主机与卡带的完整可变状态（时钟、调度器、CPU、PPU、APU、各片 RAM、卡带）。
-     核心在堆上分配一块内存交给我们，拷进 Uint8Array 之后必须 _free 掉，
-     否则每存一次档漏一份（存档约几百 KB）。 */
-  const saveState = useCallback((): Uint8Array | null => {
+  const saveState = useCallback((): Uint8Array => {
     const instance = instanceRef.current;
     const Module = getModule();
-    if (!instance || !Module) return null;
-
-    /* 尺寸走 lastStateSize 属性（Embind 没有引用出参，与 floppyGetImage 同一套约定）。
-       核心分配的那块内存要 freeState 释放，否则每存一次档漏一份。 */
-    const addr = instance.saveState();
-    const size = instance.lastStateSize;
-    if (addr === 0 || size === 0) return null;
-    try {
-      const data = new Uint8Array(size);
-      data.set(Module.HEAPU8.subarray(addr, addr + size));
-      return data;
-    } finally {
-      instance.freeState(addr);
-    }
+    if (!instance || !Module) throw new Error('模拟器尚未就绪');
+    if (instance.tapeIsRecording()) throw new Error('请先停止磁带录音再存档');
+    const save = () => {
+      const addr = instance.saveState();
+      try {
+        const size = instance.lastStateSize;
+        if (!addr || !size) throw new Error(instance.getError() || '此机型不支持存档');
+        return Module.HEAPU8.slice(addr, addr + size);
+      } finally {
+        if (addr) instance.freeState(addr);
+      }
+    };
+    return localModemRef.current ? localModemRef.current.withOfflineState(save) : save();
   }, []);
 
-  /* 读档：把状态恢复进主机。主机与卡带必须和存档时是同一种，
-     对不上核心会抛 hardware.stateCorrupt，这里返回 false。 */
-  const loadState = useCallback((data: Uint8Array): boolean => {
+  const loadState = useCallback((data: Uint8Array): void => {
     const instance = instanceRef.current;
     const Module = getModule();
-    if (!instance || !Module || data.length === 0) return false;
-    const ptr = Module._malloc(data.length);
-    if (!ptr) return false;
-    try {
-      Module.HEAPU8.set(data, ptr);
-      return instance.loadState(ptr, data.length);
-    } finally {
-      Module._free(ptr);
-    }
-  }, []);
+    if (!instance || !Module || data.length === 0) throw new Error('存档数据不可用');
+    if (instance.tapeIsRecording()) throw new Error('请先停止磁带录音再读档');
+    const load = () => {
+      const ptr = Module._malloc(data.length);
+      if (!ptr) throw new Error('没有足够的内存载入存档');
+      try {
+        Module.HEAPU8.set(data, ptr);
+        if (!instance.loadState(ptr, data.length)) throw new Error(instance.getError() || '无法恢复存档');
+      } finally {
+        Module._free(ptr);
+      }
+    };
+    if (localModemRef.current) localModemRef.current.withOfflineState(load);
+    else load();
+    refreshPeripheralStatus();
+    refreshTape(instance);
+  }, [refreshPeripheralStatus, refreshTape]);
 
   // ------------------------------------------------------------------
   // 打印机
@@ -841,9 +1114,10 @@ export function useEmulator() {
   const printerFlushPage = useCallback(() => {
     const instance = instanceRef.current;
     if (!instance || !instance.hasPrinter()) return;
+    if (instance.printerGetModel() && instance.printerPageHasContent()) mechanical.current?.play('paper');
     instance.printerFlushPage();
     refreshPrinterOutput(instance);
-    setState((s) => ({ ...s, printerPageHasContent: false, printerPageSaved: false }));
+    setState((s) => ({ ...s, printerPageHasContent: false, printerPageSaved: false, paperHeadOffset: 0 }));
   }, [refreshPrinterOutput]);
 
   /* 打印机型号：0 不接、1 九针、2 二十四针。
@@ -869,51 +1143,110 @@ export function useEmulator() {
   const tapeLoad = useCallback(async (file: File): Promise<boolean> => {
     const instance = instanceRef.current;
     const Module = getModule();
-    if (!instance || !Module || !instance.hasTape()) return false;
-
+    if (!instance || !Module || !instance.hasTape() || instance.tapeIsRecording()) return false;
+    const revision = ++tapeRevision.current;
+    setTapeError('');
+    let context: AudioContext | undefined;
     try {
-      // 使用 Web Audio 解码音频，再重采样到 96kHz 16-bit PCM
-      const arrayBuffer = await file.arrayBuffer();
-      const audioCtx = new AudioContext({ sampleRate: 96000 });
-      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
-
-      // 取左声道（单声道），转成 16-bit PCM
-      const channelData = audioBuffer.getChannelData(0);
-      const pcmData = new Int16Array(channelData.length);
-      for (let i = 0; i < channelData.length; i++) {
-        const s = Math.max(-1, Math.min(1, channelData[i]));
-        pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      context = new AudioContext({ sampleRate: 96000 });
+      const audio = await context.decodeAudioData(await file.arrayBuffer());
+      if (revision !== tapeRevision.current || instance !== instanceRef.current || instance.tapeIsRecording()) return false;
+      const channel = audio.getChannelData(0);
+      const pcm = new Int16Array(channel.length);
+      for (let i = 0; i < channel.length; i++) {
+        const sample = Math.max(-1, Math.min(1, channel[i]));
+        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
       }
-
-      // 拷贝到 wasm 内存
-      const byteLength = pcmData.length * 2;
-      const addr = instance.allocBuffer(byteLength);
-      if (addr === 0) {
-        audioCtx.close();
-        return false;
+      const addr = instance.allocBuffer(pcm.byteLength);
+      if (!addr) throw new Error('磁带音频太大，无法载入');
+      try {
+        Module.HEAPU8.set(new Uint8Array(pcm.buffer), addr);
+        if (instance.tapeLoad(addr, pcm.byteLength) !== 0) throw new Error(instance.getError() || '无法载入磁带');
+      } finally {
+        instance.freeBuffer(addr);
       }
-
-      // Int16Array -> Uint8Array 拷贝
-      const srcBytes = new Uint8Array(pcmData.buffer);
-      Module.HEAPU8.set(srcBytes, addr);
-
-      const result = instance.tapeLoad(addr, byteLength);
-      instance.freeBuffer(addr);
-      audioCtx.close();
-
-      if (result === 0) {
-        setTapeLoaded(true);
-        return true;
+      refreshTape(instance);
+      return true;
+    } catch (error) {
+      if (revision === tapeRevision.current) {
+        setTapeError(error instanceof Error ? error.message : '无法读取磁带音频');
       }
       return false;
+    } finally {
+      await context?.close().catch(() => {});
+    }
+  }, [refreshTape]);
+
+  const tapeExport = useCallback(async () => {
+    const instance = instanceRef.current;
+    const Module = getModule();
+    if (!instance || !Module || tapeExportingRef.current) return;
+    const addr = instance.tapeGetRecording();
+    if (!addr) {
+      setTapeError('这次没有录到音频');
+      return;
+    }
+    const samples = new Int16Array(Module.HEAPU8.buffer, addr, instance.lastTapeRecordingSamples).slice();
+    const sampleRate = instance.tapeRecordingSampleRate();
+    tapeExportingRef.current = true;
+    setTapeExporting(true);
+    setTapeError('');
+    try {
+      const { encodeTapeMp3 } = await import('../audio/tapeMp3');
+      const audio = await encodeTapeMp3(samples, sampleRate);
+      const url = URL.createObjectURL(audio);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ember-tape-${new Date().toISOString().replace(/[:.]/g, '-')}.mp3`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
-      return false;
+      setTapeError('导出 MP3 失败，录音仍在，可以重试');
+    } finally {
+      tapeExportingRef.current = false;
+      setTapeExporting(false);
     }
   }, []);
 
+  const tapePlay = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    const result = instance.tapePlay();
+    if (result === 0) mechanical.current?.play('play');
+    setTapeError(result === 0 ? '' : instance.getError() || '无法播放磁带');
+    refreshTape(instance);
+  }, [refreshTape]);
+
+  const tapeRecord = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance || tapeExportingRef.current) return;
+    ++tapeRevision.current;
+    const result = instance.tapeRecord();
+    if (result === 0) mechanical.current?.play('record');
+    setTapeError(result === 0 ? '' : instance.getError() || '无法开始磁带录音');
+    refreshTape(instance);
+  }, [refreshTape]);
+
+  const tapeStop = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    const recording = instance.tapeIsRecording();
+    const result = instance.tapeStop();
+    if (result === 0) mechanical.current?.play('stop');
+    setTapeError(result === 0 ? '' : instance.getError() || '无法停止磁带机');
+    refreshTape(instance);
+    if (recording && result === 0) void tapeExport();
+  }, [refreshTape, tapeExport]);
+
+  const getTapePositionMs = useCallback(() => instanceRef.current?.tapePosition() ?? 0, []);
+
   const tapeRewind = useCallback(() => {
-    instanceRef.current?.tapeRewind();
-  }, []);
+    const instance = instanceRef.current;
+    if (!instance) return;
+    instance.tapeRewind();
+    mechanical.current?.play('rewind');
+    refreshTape(instance);
+  }, [refreshTape]);
 
   // ------------------------------------------------------------------
   // 帧缓冲访问（供 Canvas 渲染）
@@ -949,15 +1282,12 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   // 音量控制
   // ------------------------------------------------------------------
-  /** 当前音量（0~1）。静音时 GainNode 压 0，靠这个值恢复。 */
-  const volumeRef = useRef(0.5);
-
   const setVolume = useCallback((volume: number) => {
     const v = Math.max(0, Math.min(1, volume));
     // 记下当前音量：取消静音时要恢复到用户设过的值，不是写死的 0.5
     volumeRef.current = v;
     if (gainNodeRef.current) {
-      gainNodeRef.current.gain.value = v;
+      gainNodeRef.current.gain.value = mutedRef.current ? 0 : v;
     }
   }, []);
 
@@ -967,14 +1297,10 @@ export function useEmulator() {
      的链路，压 GainNode 就够了，不用改核心。 */
   const [muted, setMutedState] = useState(false);
   const toggleMute = useCallback(() => {
-    setMutedState((prev) => {
-      const next = !prev;
-      if (gainNodeRef.current) {
-        // 静音存到一个备份里，恢复时用；不静音就写回音量条的值
-        gainNodeRef.current.gain.value = next ? 0 : volumeRef.current;
-      }
-      return next;
-    });
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    if (gainNodeRef.current) gainNodeRef.current.gain.value = next ? 0 : volumeRef.current;
+    setMutedState(next);
   }, []);
 
   /* ---- 截图 ----
@@ -1023,12 +1349,13 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   useEffect(() => {
     return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
+      localModemRef.current?.close();
+      localModemRef.current = null;
+      stopClock();
       if (scriptProcessorRef.current) {
         scriptProcessorRef.current.disconnect();
       }
+      mechanical.current = null;
       if (gainNodeRef.current) {
         gainNodeRef.current.disconnect();
       }
@@ -1043,14 +1370,17 @@ export function useEmulator() {
         instanceRef.current = null;
       }
     };
-  }, []);
+  }, [stopClock]);
 
   return {
+    diskOffer, cancelDiskOffer, writeSoftwareDisk, createDownloadBlank,
+    hasLocalModem, localModemEnabled, localModemStatus, modemCanRecover, toggleLocalModem, modemEndpoint, setModemEndpoint, modemSignalsRef,
     state,
     loadRom,
     powerOn,
     powerOff,
     reset,
+    releaseInput,
     pause,
     resume,
     pressButton,
@@ -1066,6 +1396,8 @@ export function useEmulator() {
     floppyStates,
     floppyMotorRef,
     floppyInsert,
+    builtinFloppies,
+    floppyInsertBuiltin,
     floppyInsertBlank,
     floppySetWriteProtected,
     floppyEject,
@@ -1080,10 +1412,16 @@ export function useEmulator() {
     printerSetModel,
     printerSetPaper,
     // 磁带机
-    tapeLoaded,
-    tapePlaying,
+    tape,
     tapeLoad,
+    tapePlay,
+    tapeRecord,
+    tapeStop,
     tapeRewind,
+    getTapePositionMs,
+    tapeExport,
+    tapeExporting,
+    tapeError,
     // 帧率模式（'native' 原生场频 / '60' 锁 60Hz）
     frameRateMode,
     setFrameRateMode: changeFrameRateMode,

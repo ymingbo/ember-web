@@ -59,15 +59,15 @@
  * ================================================================== */
 
 :root {
-  --bg-base: #0d1117;
-  --bg-surface: #161b22;
-  --bg-inset: #21262d;
-  --border: #30363d;
-  --border-strong: #484f58;
-  --text-bright: #e6edf3;
-  --text-primary: #c9d1d9;
-  --text-muted: #8b949e;
-  --text-dim: #6e7681;
+  --bg-base: #181d24;
+  --bg-surface: #232a32;
+  --bg-inset: #222931;
+  --border: #414a54;
+  --border-strong: #57616c;
+  --text-bright: #ecf1f6;
+  --text-primary: #d8dfe6;
+  --text-muted: #a3adb7;
+  --text-dim: #8a94a0;
   --accent: #58a6ff;
   --accent-strong: #1f6feb;
   --accent-hover: #388bfd;
@@ -82,7 +82,7 @@
   --power-off-icon: #4a5568;
   --power-off-sub: #586069;
   --tag-learn-bg: #3d2b00;
-  --bg-surface-a72: rgba(22, 27, 34, 0.72);
+  --bg-surface-a72: rgba(32, 39, 48, 0.72);
   --bg-surface-a78: rgba(22, 27, 34, 0.78);
   --bg-surface-a55: rgba(22, 27, 34, 0.55);
   --text-muted-a28: rgba(139, 148, 158, 0.28);
@@ -98,14 +98,14 @@
      凸起 = 键帽/面板；凹陷 = 凹槽/屏幕舱/滑块槽。
      这两个组合原来散落在每条按钮的 box-shadow 里，现在收敛成变量，
      改一处全站生效。数值参考真实注塑件的边缘高光与底部暗沉。 */
-  --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -2px 0 rgba(0, 0, 0, 0.55);
+  --bevel: inset 0 1px rgba(255,255,255,.13), inset 0 -2px rgba(6,10,14,.44);
   --debevel: inset 0 2px 7px rgba(0, 0, 0, 0.62), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   /* 键帽：上亮下暗的竖向渐变 + 底边厚边，模拟机械键的行程 */
-  --key-bg: linear-gradient(180deg, #43494f, #31363b);
-  --key-bg-hover: linear-gradient(180deg, #4d545b, #383e44);
-  --key-bg-active: linear-gradient(180deg, #31363b, #252a2e);
-  --key-border: #1b1f23;
-  --key-edge: #101315;
+  --key-bg: linear-gradient(180deg,#4e575f,#383f48);
+  --key-bg-hover: linear-gradient(180deg,#5a646f,#404a54);
+  --key-bg-active: linear-gradient(180deg,#39414a,#2b3239);
+  --key-border: #272d34;
+  --key-edge: #1b2026;
   --key-ink: var(--text-primary);
   /* 语义色：一色一义，不交叉复用 */
   --sem-power: #ffb020;   /* 电源 / 待机 */
@@ -113,7 +113,7 @@
   --sem-danger: #e5484d;  /* 危险动作 */
   --sem-focus: #7dcfdd;   /* 选中 / 焦点 */
   /* 蚀刻字：面板上印上去的丝印文字 */
-  --etch: #8b9198;
+  --etch: #a9b3bc;
   /* ---- 品牌标题的 80s 霓虹配色（2026-12-10 先生选定 E 方案）----
      不是随便挑的青色，是「合成波 / 80 年代街机招牌」那套经典撞色：
        主体色  青蓝 #00e5ff，像通电的霓虹管
@@ -129,7 +129,7 @@
   --brand-neon-shadow: #ff2d95;
   --brand-neon-glow: rgba(0, 229, 255, 0.5);
   /* 面板与机箱之间的接缝：比 border 更暗，两条面板相邻时能看出分界 */
-  --seam-line: #22262b;
+  --seam-line: #393f49;
 }
 /* ==========================================================================
    Ember FC 界面样式
@@ -200,12 +200,23 @@ body {
   position: relative;
   /* 整页铺点阵：三条栏都做成悬浮卡片浮在这层之上，
      栏与栏之间的缝里能透出点阵，浮起来的关系才成立。 */
-  background-color: #22262b;
-  background-image: radial-gradient(#0e1114 1.1px, transparent 1.2px);
+  background-color: #2e343c;
+  background-image:
+    radial-gradient(#1b2127 1.1px, transparent 1.2px),
+    linear-gradient(145deg, #343c44 0%, #2e353d 44%, #292f38 100%);
   background-size: 5px 5px;
 }
 
 /* ------------------------------------------------------------------ 顶栏 */
+
+/* 顶栏、侧栏和底栏共用同一套机箱配色。 */
+.topbar, .sidebar, .bottombar {
+  background-color: #202730;
+  background-image: linear-gradient(118deg, rgba(81, 211, 237, 0.07), transparent 63%);
+  border: 1px solid #39414a;
+  border-top-color: #49545f;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.06), 0 2px 4px #0a0e15b8, 0 7px 19px #0e141a58;
+}
 
 .topbar {
   flex: 0 0 auto;
@@ -223,28 +234,6 @@ body {
      单层投影在深色底上几乎看不出「浮起来」，两层才有实体厚度。 */
   margin: 8px 8px 0;
   border-radius: 8px;
-  /* 和底栏同一套平底样式。
-     原来是渐变底（顶部 rgba(58,64,70) 压到 rgba(32,36,42)）+ 顶部 1px 高光边
-     + 双层外投影，看起来是一块**凸起来的铭牌**。用户要求「跟底栏一样平」——
-     底栏用的是单色 rgba(22,27,34,0.97)、无渐变、无顶高光，
-     这里照它写，两块卡片就是同一种贴面。 */
-  background: rgba(22, 27, 34, 0.97);
-  /* 铭牌底上叠一道极淡的青蓝斜向扫光（2026-12-10）：
-     只在左上角落一点点冷蓝，让顶栏从「纯灰卡片」变成「有光照的金属铭牌」，
-     和右上的霓虹标题呼应。透明度压得很低（0.05 → 0），不能看出是渐变，
-     只能感觉到这块板子冷一点。 */
-  background-image: linear-gradient(
-    118deg,
-    rgba(0, 229, 255, 0.05) 0%,
-    rgba(0, 229, 255, 0.014) 34%,
-    transparent 62%
-  );
-  border: 1px solid var(--seam-line);
-  border-top-color: rgba(255, 255, 255, 0.06);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.05) inset,
-    0 2px 4px rgba(0, 0, 0, 0.55),
-    0 8px 20px rgba(0, 0, 0, 0.45);
   /* 顶栏是 flex 容器，宽度由 padding 决定，box-sizing 保证不额外撑宽 */
   box-sizing: border-box;
   /* 压在面板（抽屉 z-index:20）**之上**。
@@ -1042,23 +1031,7 @@ body {
      高度用 margin 而不是改 flex，避免影响内部滚动区计算。 */
   margin: 8px 8px 8px 0;
   border-radius: 8px;
-  background: rgba(22, 27, 34, 0.97);
-  /* 铭牌底上叠一道极淡的青蓝斜向扫光（2026-12-10）：
-     只在左上角落一点点冷蓝，让顶栏从「纯灰卡片」变成「有光照的金属铭牌」，
-     和右上的霓虹标题呼应。透明度压得很低（0.05 → 0），不能看出是渐变，
-     只能感觉到这块板子冷一点。 */
-  background-image: linear-gradient(
-    118deg,
-    rgba(0, 229, 255, 0.05) 0%,
-    rgba(0, 229, 255, 0.014) 34%,
-    transparent 62%
-  );
-  border: 1px solid var(--seam-line);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.06) inset,
-    0 -1px 0 rgba(0, 0, 0, 0.5) inset,
-    0 2px 4px rgba(0, 0, 0, 0.55),
-    0 8px 20px rgba(0, 0, 0, 0.45);
+
 }
 
 /* 桌面端是常驻侧栏，没有抽屉，容器和面板按钮都不出现。 */
@@ -1084,8 +1057,9 @@ body {
    圆角从 8px 收到 2px —— 注塑件上的面板是方的，圆角大了就变成网页卡片。
    bevel 让上边缘有一道高光、下边缘有一道暗沉，像真的镶在机箱里。 */
 .panel {
-  background: var(--bg-surface);
-  border: 1px solid var(--seam-line);
+  background: var(--bg-surface) linear-gradient(180deg, #282f39, #222a33);
+  border: 1px solid #353f46;
+  border-top-color: #46515a;
   border-radius: 2px;
   box-shadow: var(--bevel);
   padding: 9px 11px 11px;
@@ -1104,7 +1078,7 @@ body {
   color: var(--etch);
   letter-spacing: 1.6px;
   text-transform: uppercase;
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.85), 0 -1px 0 rgba(255, 255, 255, 0.05);
+  text-shadow: 0 1px #181e25;
 }
 
 .panel-title::after {
@@ -1125,6 +1099,19 @@ body {
 
 .panel-row:last-child {
   margin-bottom: 0;
+}
+
+.machine-controls .panel-row {
+  display: grid;
+  gap: 5px;
+}
+
+.machine-control-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.machine-state-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.machine-controls .btn { padding-inline: 4px; }
+
+@media (pointer: coarse), (max-width: 768px) {
+  .machine-controls .btn { min-height: 44px; }
 }
 
 /* 当前 ROM 那一行：来源标签 + 文件名。
@@ -1841,6 +1828,12 @@ input[type='range'] {
   cursor: pointer;
 }
 
+.machine-select, .panel .periph-select {
+  background-color: #1d262c;
+  border-color: #4a5964;
+  color: #e7edf4;
+}
+
 .periph-select:disabled {
   color: var(--text-muted);
   opacity: 0.6;
@@ -1881,23 +1874,6 @@ input[type='range'] {
   /* 悬浮卡片，和顶栏同一套：圆角 + 四周留缝 + 双层投影 */
   margin: 0 8px 8px;
   border-radius: 8px;
-  background: rgba(22, 27, 34, 0.97);
-  /* 铭牌底上叠一道极淡的青蓝斜向扫光（2026-12-10）：
-     只在左上角落一点点冷蓝，让顶栏从「纯灰卡片」变成「有光照的金属铭牌」，
-     和右上的霓虹标题呼应。透明度压得很低（0.05 → 0），不能看出是渐变，
-     只能感觉到这块板子冷一点。 */
-  background-image: linear-gradient(
-    118deg,
-    rgba(0, 229, 255, 0.05) 0%,
-    rgba(0, 229, 255, 0.014) 34%,
-    transparent 62%
-  );
-  border: 1px solid var(--seam-line);
-  border-top-color: rgba(255, 255, 255, 0.06);
-  box-shadow:
-    0 -1px 0 rgba(255, 255, 255, 0.05) inset,
-    0 -2px 4px rgba(0, 0, 0, 0.55),
-    0 -8px 20px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   white-space: nowrap;
   /* 压在抽屉（z-index:20）**之上**：面板收起时向下滑，必然经过底栏这一行，
@@ -1936,9 +1912,26 @@ input[type='range'] {
 .pad-wrap {
   display: flex;
   justify-content: flex-start;
-  width: 100%;
+  width: 318px;
+  max-width: 100%;
   padding: 4px 0;
   transform-origin: center center;
+}
+
+.pad-number {
+  position: absolute;
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 24px;
+  padding: 1px 5px;
+  border: 1px solid #8d402e;
+  border-radius: 4px;
+  color: #fff2db;
+  background: #8d402e;
+  font: 700 13px/17px system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
 }
 
 /* 手机端居中：判据用指针类型而不是宽度 ——
@@ -1952,6 +1945,7 @@ input[type='range'] {
 @media (max-width: 360px) {
   /* 机身 318 + 底栏左右内边距 20 = 338，超出视口就按比例缩 */
   .pad-wrap {
+    justify-content: center;
     transform: scale(0.92);
   }
 }
@@ -2377,10 +2371,7 @@ html:not([data-kb-capable="1"]) .topbar-kb {
      手柄在窄屏会 .pad-wrap scale(0.92/0.86)，实际高度会变，写死就会裁掉或留白。
      max-height 给一个足够大的上限，实际高度由内容撑开。
 
-     上限取 240px（不是刚好 131px）：390px 手机实测 131px，平板/横屏/缩放大屏
-     上手柄更高。给足余量才能不裁切。代价是 max-height 从 0 → 240 的插值里，
-     前 45% 的时间高度被实际内容卡在 131 不动，观感上前半段「先停一下再动」——
-     所以位移交给 .touch-bar-inner 的 translateY 来主导，高度只负责让位。 */
+     给两只手柄上下排列时留足高度，位移动画由 .touch-bar-inner 负责。 */
   max-height: 0;
   padding-top: 0;
   padding-bottom: 0;
@@ -2397,7 +2388,7 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 }
 
 .touch-bar.open {
-  max-height: 240px;
+  max-height: 270px;
   padding-top: 8px;
   padding-bottom: 6px;
   border-top-color: var(--border);
@@ -2408,11 +2399,18 @@ html:not([data-kb-capable="1"]) .topbar-kb {
    touch-bar 高度动画负责「让出空间」，这一层的 translateY 负责「滑」，
    两件事分开做 —— 只改高度会像抽屉拉开，只改位移会盖住画面。 */
 .touch-bar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
   transform: translateY(100%);
   opacity: 0;
   transition:
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 160ms ease;
+}
+
+@media (pointer: coarse) {
+  .touch-bar-inner { justify-content: center; }
 }
 
 .touch-bar.open .touch-bar-inner {
@@ -2721,6 +2719,17 @@ html:not([data-kb-capable="1"]) .topbar-kb {
    面板上不显示盘名（盘名在面板外的标题后面）。
    ========================================================================== */
 
+.fd-builtin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  font-size: 12px;
+}
+.fd-builtin select { width: 100%; min-width: 0; }
+.fd-builtin div[role='status'] { grid-column: 1 / -1; }
+
 .fd {
   position: relative;
   aspect-ratio: 4.4 / 1;
@@ -2728,16 +2737,17 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   box-sizing: border-box;
   padding: 0;
   margin-bottom: 6px;
-  border-radius: 2px;
-  /* 深灰塑料：上亮下暗，模拟顶光 */
-  background: linear-gradient(180deg, #4a4d52 0%, #3d4045 38%, #32353a 100%);
-  border: 1px solid #1c1e21;
-  border-bottom-color: #141618;
+  border-radius: 6px 6px 4px 4px;
+  /* 米色塑料外壳，与调制解调器、打印机、磁带机同一套配色：
+     顶面受光亮、下沿压深，边线用卡其色描，底部压一层深影。 */
+  background: linear-gradient(180deg, #dbd0b2 0%, #c4b99c 42%, #b1a78e 100%);
+  border: 1px solid #877f6a;
+  border-bottom-color: #6f6754;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
-    0 2px 5px rgba(0, 0, 0, 0.55);
-  color: #cfd6dd;
+    inset 0 1px #f3e7c5,
+    inset 0 -1px rgba(0, 0, 0, 0.18),
+    0 3px 5px #0009;
+  color: #3b3327;
   font-family: var(--font-ui, -apple-system, 'PingFang SC', sans-serif);
   overflow: hidden;
 }
@@ -2856,6 +2866,14 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     0 2px 5px rgba(0, 0, 0, 0.75);
 }
 
+.fd-disc[data-source="builtin"] {
+  background: linear-gradient(180deg, #9fc8ec 0%, #699acb 18%, #436b9b 53%, #25466b 100%);
+}
+
+.fd-disc[data-source="file"] {
+  background: linear-gradient(180deg, #ecca8c 0%, #d5a458 18%, #a87535 53%, #69451f 100%);
+}
+
 /* 盘片左端：露出一小截面（真机盘片插进去能看到边缘厚度） */
 .fd-disc::before {
   content: '';
@@ -2884,6 +2902,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   position: absolute;
   left: calc(7.7% + 85.9% * 0.3333);
   width: calc(85.9% * 0.3334);
+  /* 槽口外壳保持延伸到面板底部，这是真机外观的一部分。
+     它会盖住下方区域，所以三个按键改到外壳右侧的空白处。 */
   top: 5.9%;
   height: 88%;
   pointer-events: none;
@@ -2900,21 +2920,20 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   top: 0;
   /* 到槽口上沿（面板 22.5%）为止：(22.5-7.4)/84.9 = 17.8% */
   height: 17.8%;
-  /* 纵向光照：内弧面 —— 只有最顶上一条受光（亮），
-     往下绝大部分都是背光暗面。所以亮色只占前 ~15%，
-     之后迅速压暗并保持暗调。 */
+  /* 纵向光照：这是米色外壳上抬起的弧面，不是黑色的槽口本身。
+     顶部受光最亮（与外壳顶同色），往下逐渐转为背光，最底一道是它与槽口相接处的暗缝。 */
   background:
     linear-gradient(
       180deg,
-      #939ea8 0%,
-      #7e8891 8%,
-      #5f6971 16%,
-      #424a51 26%,
-      #333a41 40%,
-      #272d33 56%,
-      #1c2126 74%,
-      #12161a 90%,
-      #0c0f12 100%
+      #e2d7ba 0%,
+      #dbd0b2 8%,
+      #d2c7a8 16%,
+      #c8bd9f 26%,
+      #bfb496 40%,
+      #b7ac8f 56%,
+      #aea385 74%,
+      #9c9276 90%,
+      #3a3428 100%
     ),
     /* 横向：左右边缘压暗，做出圆柱侧壁的转折（窄条上略强） */
     linear-gradient(
@@ -2939,17 +2958,17 @@ html:not([data-kb-capable="1"]) .topbar-kb {
      相对容器：(40.3-7.4)/84.9 = 38.8% */
   top: 38.8%;
   bottom: 0;
-  /* 纵向光照：下段是从槽口往面板底边走，
-     所以顶部（贴槽口）最暗，往下逐渐变亮。 */
+  /* 纵向光照：下段是弧面从槽口往面板底边走，
+     贴槽口处压暗（承接槽口的暗），往下逐渐回到外壳面色。 */
   background:
     linear-gradient(
       180deg,
-      #14181c 0%,
-      #20262b 14%,
-      #2e353b 34%,
-      #414a52 58%,
-      #565f68 82%,
-      #6b747d 100%
+      #3a3428 0%,
+      #6d6553 14%,
+      #8d8471 34%,
+      #a89d84 58%,
+      #bcb197 82%,
+      #cdc2a4 100%
     ),
     /* 横向侧壁：同样只做轻微压暗 */
     linear-gradient(
@@ -2962,12 +2981,12 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     );
 }
 
-/* 弧面左右侧壁：一条极暗的竖边，强化圆柱转折 */
+/* 弧面左右侧壁：一条略暗的竖边，强化圆柱转折（米色面上不能太重） */
 .fd-slot-mid::before,
 .fd-slot-mid::after {
   box-shadow:
-    inset 1px 0 1px rgba(0, 0, 0, 0.55),
-    inset -1px 0 1px rgba(0, 0, 0, 0.55);
+    inset 1px 0 1px rgba(0, 0, 0, 0.28),
+    inset -1px 0 1px rgba(0, 0, 0, 0.28);
 }
 
 
@@ -3044,6 +3063,7 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 }
 
 /* ---- LED ---- */
+/* 指示灯：米色面板上的凹槽，灭时是暗橄榄绿，亮时是日光绿。 */
 .fd-led {
   position: absolute;
   left: 23.6%;
@@ -3051,10 +3071,11 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   top: 75.6%;
   height: 7.4%;
   border-radius: 0.5px;
-  background: linear-gradient(180deg, #34353a, #242528);
+  border: 1px solid #4c5443;
+  background: linear-gradient(180deg, #41483b, #333a2e);
   box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 0.85),
-    0 1px 0 rgba(255, 255, 255, 0.5);
+    inset 0 1px 2px #121410,
+    0 1px #e8dfc4;
   transition: background 0.06s linear, box-shadow 0.06s linear;
 }
 
@@ -3067,23 +3088,26 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
-/* ---- 右下角两个按钮（深灰键帽）---- */
+/* ---- 右下角两个按钮（米色键帽，与外壳同色系、略深一档）---- */
 .fd-insert,
 .fd-blank {
   position: absolute;
+  z-index: 5;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  top: 58%;
-  height: 26%;
-  width: 13.5%;
-  padding: 0 4px;
+  /* 按键排到槽口外壳右侧的空位，避开延伸到面板底部的中段。
+     尺寸同时缩小一档，三个键在同一排内留出间隔。 */
+  top: 61.5%;
+  height: 22%;
+  width: 10.5%;
+  padding: 0 2px;
   border-radius: 1px;
-  border: 1px solid #15171a;
-  border-bottom-color: #0c0d0f;
+  border: 1px solid #6f6754;
+  border-bottom-color: #5c5545;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 1px 1px rgba(0, 0, 0, 0.5);
+    inset 0 1px #f3e7c5,
+    0 1px 1px rgba(0, 0, 0, 0.25);
   cursor: pointer;
   font: 700 clamp(8px, 2.2vw, 9px)/1.35 ui-monospace, 'SFMono-Regular', Consolas, monospace;
   letter-spacing: 0;
@@ -3091,23 +3115,23 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 }
 
 .fd-insert {
-  right: 17%;
-  color: #b8c4cf;
-  background: linear-gradient(180deg, #565a60 0%, #464a50 52%, #3a3e44 100%);
+  right: 12.5%;
+  color: #4a4030;
+  background: linear-gradient(180deg, #d3c8aa 0%, #c2b79a 52%, #b3a98e 100%);
 }
 
 .fd-blank {
-  right: 2%;
-  color: #93a0ab;
-  background: linear-gradient(180deg, #4d5157 0%, #3f4349 100%);
+  right: 1.5%;
+  color: #5b5142;
+  background: linear-gradient(180deg, #cbc0a2 0%, #bcb195 100%);
 }
 
 .fd-insert:hover {
-  background: linear-gradient(180deg, #62666d 0%, #51555b 52%, #444850 100%);
+  background: linear-gradient(180deg, #ded3b5 0%, #cdc2a3 52%, #beb498 100%);
 }
 
 .fd-blank:hover:not(:disabled) {
-  background: linear-gradient(180deg, #595d64 0%, #4a4e55 100%);
+  background: linear-gradient(180deg, #d6cbad 0%, #c7bc9e 100%);
 }
 
 .fd-insert:active {
@@ -3134,19 +3158,22 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 /* ---- 保存键：盘被改过才出现 ---- */
 .fd-save {
   position: absolute;
-  right: 33%;
-  top: 58%;
-  height: 26%;
-  padding: 0 5px;
+  /* 与「弹出」「新盘」同一排，位于两者左侧，避开槽口外壳中段。
+     面板宽 256px 时中段右缘在 166px，「存」从 177px 起，留 11px 间隙。 */
+  right: 24%;
+  top: 61.5%;
+  z-index: 5;
+  height: 22%;
+  padding: 0 3px;
   display: inline-flex;
   align-items: center;
   border-radius: 1px;
-  border: 1px solid #15171a;
-  background: linear-gradient(180deg, #4a4234 0%, #3a342a 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  border: 1px solid #6f6754;
+  background: linear-gradient(180deg, #cfc4a6 0%, #b3a98e 100%);
+  box-shadow: inset 0 1px #f3e7c5, 0 1px rgba(0, 0, 0, 0.18);
   cursor: pointer;
   font: 700 clamp(8px, 2.2vw, 9px)/1.35 ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  color: #e0b96a;
+  color: #5c4a2a;
 }
 
 .fd-save:active {
@@ -3165,3 +3192,30 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   white-space: nowrap;
   vertical-align: middle;
 }
+
+/* 裕兴软件下载：整盘写入必须单独确认。 */
+.software-disk {
+  width: min(410px, calc(100% - 28px));
+  margin: auto;
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 18px;
+  color: var(--text-primary);
+  background: linear-gradient(155deg, #303c47, #202730);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: var(--bevel), 0 12px 45px #0009;
+  font: 14px/1.6 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.software-disk::backdrop { background: #070a10ad; }
+.software-disk-header { color: #8adbd9; letter-spacing: .1em; font-size: 12px; }
+.software-disk h2 { font-size: 20px; margin: 7px 0; }
+.software-disk p { margin: 6px 0; white-space: pre-wrap; }
+.software-disk details { font-size: 12px; color: var(--text-muted); }
+.software-disk summary { cursor: pointer; }
+.software-disk-drive { margin: 15px 0; padding: 12px; background: #151d26; border-radius: 5px; }
+.software-disk progress { display: block; width: 100%; margin: 8px 0; accent-color: #77d1ba; }
+.software-disk [role=alert] { color: #ffb998; }
+.software-disk-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.software-disk-actions button { min-height: 36px; padding: 5px 12px; }

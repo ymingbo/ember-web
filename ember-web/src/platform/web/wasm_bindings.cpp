@@ -63,6 +63,7 @@ class EmberWasm {
   void powerOn() { if (emu_) ember_power_on(emu_); }
   void powerOff() { if (emu_) ember_power_off(emu_); }
   void reset() { if (emu_) ember_reset(emu_); }
+  void releaseInput() { ember_release_input(emu_); }
   void pause() { if (emu_) ember_pause(emu_); }
   void resume() { if (emu_) ember_resume(emu_); }
   bool isRunning() const { return emu_ && ember_is_running(emu_) != 0; }
@@ -123,6 +124,17 @@ class EmberWasm {
     if (!emu_) return -1;
     return ember_send_mouse(emu_, kind, x, y, dx, dy, buttons, wheel);
   }
+  bool hasYuxingModem() const { return ember_has_yuxing_modem(emu_) != 0; }
+  void modemEnable(bool enabled) { ember_modem_enable(emu_, enabled); }
+  int modemTakeSent() { return ember_modem_take_sent(emu_); }
+  bool modemReceive(uint8_t value) { return ember_modem_receive(emu_, value) != 0; }
+  bool modemReceiveCall(const val& bytes) {
+    uint8_t data[128];
+    const auto size = bytes["length"].as<size_t>();
+    if (size == 0 || size > sizeof(data)) return false;
+    val(typed_memory_view(size, data)).call<void>("set", bytes);
+    return ember_modem_receive_call(emu_, data, size) != 0;
+  }
   bool hasMouse() const { return emu_ && ember_has_mouse(emu_) != 0; }
   // ====================================================================
   // 软驱
@@ -136,6 +148,9 @@ class EmberWasm {
     const auto* data = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(dataAddr));
     return ember_floppy_insert(emu_, index, data, size,
                                writeProtected ? 1 : 0, name.c_str());
+  }
+  int floppyWriteBlank(unsigned index, WasmAddress dataAddr, size_t size) {
+    return ember_floppy_write_blank(emu_, index, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(dataAddr)), size);
   }
   int floppyEject(unsigned index) {
     return emu_ ? ember_floppy_eject(emu_, index) : -1;
@@ -197,6 +212,12 @@ class EmberWasm {
   bool printerPageSaved() const {
     return emu_ && ember_printer_page_saved(emu_) != 0;
   }
+  /** 打印头在当前纸上已走的距离（像素），驱动网页的走纸动效。 */
+  uint32_t printerActivity() const { return ember_printer_activity(emu_); }
+  uint32_t floppyWrites(unsigned index) const { return ember_floppy_writes(emu_, index); }
+  int printerHeadOffset() const {
+    return emu_ ? ember_printer_head_offset(emu_) : 0;
+  }
   /** 退纸：输出纸上全部内容，之后从新一张纸的页首打印。 */
   void printerFlushPage() {
     if (emu_) ember_printer_flush_page(emu_);
@@ -217,7 +238,19 @@ class EmberWasm {
     const auto* data = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(dataAddr));
     return ember_tape_load(emu_, data, size);
   }
+  int tapePlay() { return ember_tape_play(emu_); }
+  int tapeRecord() { return ember_tape_record(emu_); }
+  int tapeStop() { return ember_tape_stop(emu_); }
+  bool tapeIsLoaded() const { return ember_tape_is_loaded(emu_) != 0; }
+  bool tapeIsRecording() const { return ember_tape_is_recording(emu_) != 0; }
+  WasmAddress tapeGetRecording() {
+    const int16_t* data = ember_tape_get_recording(emu_, &lastTapeRecordingSamples);
+    return data ? static_cast<WasmAddress>(reinterpret_cast<uintptr_t>(data)) : 0;
+  }
+  unsigned tapeRecordingSampleRate() const { return ember_tape_recording_rate(); }
   void tapeRewind() { if (emu_) ember_tape_rewind(emu_); }
+  int tapePosition() { return emu_ ? ember_tape_position(emu_) : 0; }
+  int tapeDuration() { return emu_ ? ember_tape_duration(emu_) : 0; }
   bool tapeIsPlaying() const { return emu_ && ember_tape_is_playing(emu_) != 0; }
 
   /* 存档：主机与卡带的完整可变状态。尺寸写在 lastStateSize 里
@@ -252,6 +285,7 @@ class EmberWasm {
   unsigned lastPageW{0};
   unsigned lastPageH{0};
   size_t lastPageSize{0};
+  size_t lastTapeRecordingSamples{0};
 
  private:
   EmberEmulator* emu_{nullptr};
@@ -270,6 +304,7 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       .function("powerOn", &EmberWasm::powerOn)
       .function("powerOff", &EmberWasm::powerOff)
       .function("reset", &EmberWasm::reset)
+      .function("releaseInput", &EmberWasm::releaseInput)
       .function("pause", &EmberWasm::pause)
       .function("resume", &EmberWasm::resume)
       .function("isRunning", &EmberWasm::isRunning)
@@ -295,9 +330,15 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       // 鼠标
       .function("sendMouse", &EmberWasm::sendMouse)
       .function("hasMouse", &EmberWasm::hasMouse)
+      .function("hasYuxingModem", &EmberWasm::hasYuxingModem)
+      .function("modemEnable", &EmberWasm::modemEnable)
+      .function("modemTakeSent", &EmberWasm::modemTakeSent)
+      .function("modemReceive", &EmberWasm::modemReceive)
+      .function("modemReceiveCall", &EmberWasm::modemReceiveCall)
       // 软驱
       .function("floppyDriveCount", &EmberWasm::floppyDriveCount)
       .function("floppyInsert", &EmberWasm::floppyInsert)
+      .function("floppyWriteBlank", &EmberWasm::floppyWriteBlank)
       .function("floppyEject", &EmberWasm::floppyEject)
       .function("floppyInserted", &EmberWasm::floppyInserted)
       .function("floppyModified", &EmberWasm::floppyModified)
@@ -316,6 +357,9 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       .function("printerGetLastPage", &EmberWasm::printerGetLastPage)
       .function("printerPageHasContent", &EmberWasm::printerPageHasContent)
       .function("printerPageSaved", &EmberWasm::printerPageSaved)
+      .function("printerHeadOffset", &EmberWasm::printerHeadOffset)
+      .function("printerActivity", &EmberWasm::printerActivity)
+      .function("floppyWrites", &EmberWasm::floppyWrites)
       .function("printerFlushPage", &EmberWasm::printerFlushPage)
       .function("printerGetModel", &EmberWasm::printerGetModel)
       .function("printerSetModel", &EmberWasm::printerSetModel)
@@ -328,7 +372,17 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       // 磁带机
       .function("hasTape", &EmberWasm::hasTape)
       .function("tapeLoad", &EmberWasm::tapeLoad)
+      .function("tapePlay", &EmberWasm::tapePlay)
+      .function("tapeRecord", &EmberWasm::tapeRecord)
+      .function("tapeStop", &EmberWasm::tapeStop)
+      .function("tapeIsLoaded", &EmberWasm::tapeIsLoaded)
+      .function("tapeIsRecording", &EmberWasm::tapeIsRecording)
+      .function("tapeGetRecording", &EmberWasm::tapeGetRecording)
+      .function("tapeRecordingSampleRate", &EmberWasm::tapeRecordingSampleRate)
+      .property("lastTapeRecordingSamples", &EmberWasm::lastTapeRecordingSamples)
       .function("tapeRewind", &EmberWasm::tapeRewind)
+      .function("tapePosition", &EmberWasm::tapePosition)
+      .function("tapeDuration", &EmberWasm::tapeDuration)
       .function("tapeIsPlaying", &EmberWasm::tapeIsPlaying);
 
   // 手柄按键常量

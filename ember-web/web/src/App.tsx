@@ -1,6 +1,9 @@
+import { SoftwareDiskDialog } from './components/SoftwareDiskDialog';
+import { NetworkModem } from './components/NetworkModem';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmulator } from './hooks/useEmulator';
-import { EmulatorCanvas, type RenderMode } from './components/EmulatorCanvas';
+import { EmulatorCanvas } from './components/EmulatorCanvas';
+import { renderModeLabels, screenColors, type RenderMode, type ScreenColor } from './render/displayEffects';
 import { KeyboardController } from './components/KeyboardController';
 import { OnScreenController } from './components/OnScreenController';
 import { PeripheralPanel } from './components/PeripheralPanel';
@@ -105,7 +108,7 @@ const RELEASE_VERSION: string = '1.4.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.16.30';
+export const WORK_VERSION: string = '3.16.98';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -162,7 +165,8 @@ export interface MachineEntry {
  */
 const FALLBACK_ROMS: MachineEntry[] = [
   { file: 'yuxing_new1.nes', label: '裕兴 超级学习机 1 号', group: '学习机', desc: '裕兴 超级学习机 1 号' },
-  { file: 'yuxing_v9.2-f.rom', label: '裕兴 V9.2 · F型卡', group: '学习机', desc: '裕兴学习机' },
+  { file: 'yuxing_v9.2-f.rom', machine: 'yuxingf', label: '裕兴 V9.2 · F型卡', group: '学习机', desc: '裕兴学习机' },
+  { file: 'yuxing_v9.0-98.rom', machine: 'yuxing98', label: '裕兴 V9.0 · 98型卡', group: '学习机', desc: '裕兴学习机' },
   { file: 'bbg98_bios.rom', label: '步步高 98 型', group: '学习机', desc: '步步高 98 型' },
   { file: 'bbg1_bios.rom', label: '步步高 软驱一号', group: '学习机', desc: '步步高 软驱一号（128K 版）' },
   { file: 'suporv40.nes', label: '小霸王 电脑学习卡 V4.0', group: '学习机', desc: '小霸王 电脑学习卡 V4.0' },
@@ -222,6 +226,22 @@ const STATUS_TEXT: Record<string, string> = {
   error: '出错',
 };
 
+function readDisplayPreference(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storeDisplayPreference(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage may be unavailable. The controls still work for this page.
+  }
+}
+
 export default function App() {
   /* 页面高度跟随可视区（软键盘弹出时收缩），必须最先执行 */
   useViewportHeight();
@@ -232,6 +252,7 @@ export default function App() {
     powerOn,
     powerOff,
     reset,
+    releaseInput,
     pause,
     resume,
     pressButton,
@@ -248,20 +269,29 @@ export default function App() {
     floppyStates,
     floppyMotorRef,
     floppyInsert,
+    builtinFloppies,
+    floppyInsertBuiltin,
     floppyInsertBlank,
     floppySetWriteProtected,
     floppyEject,
-    floppySaveImage,
+    floppySaveImage, diskOffer, cancelDiskOffer, writeSoftwareDisk, createDownloadBlank,
+    hasLocalModem, localModemEnabled, localModemStatus, modemCanRecover, toggleLocalModem, modemEndpoint, setModemEndpoint, modemSignalsRef,
     printerPages,
     printerPageRevision,
     getPrinterLastPage,
     printerFlushPage,
     printerSetModel,
     printerSetPaper,
-    tapeLoaded,
-    tapePlaying,
+    tape,
     tapeLoad,
+    tapePlay,
+    tapeRecord,
+    tapeStop,
     tapeRewind,
+    getTapePositionMs,
+    tapeExport,
+    tapeExporting,
+    tapeError,
     saveState,
     loadState,
   } = useEmulator();
@@ -310,14 +340,24 @@ export default function App() {
 
   /* 主题：默认跟随系统，用户点顶栏图标后记住选择 */
 
-  const [renderMode, setRenderMode] = useState<RenderMode>('webgl');
+  const [renderMode, setRenderMode] = useState<RenderMode>(() => {
+    const preferred = readDisplayPreference('ember-web.renderMode');
+    return preferred && Object.prototype.hasOwnProperty.call(renderModeLabels, preferred)
+      ? preferred as RenderMode
+      : 'webgl';
+  });
+  const [screenColor, setScreenColor] = useState<ScreenColor>(() => {
+    const saved = readDisplayPreference('ember-web.screenColor');
+    if (saved === 'color' || saved === 'green' || saved === 'gray') return saved;
+    return readDisplayPreference('ember-web.greenScreen') === 'on' ? 'green' : 'color';
+  });
+  const modeInfo = renderModeLabels[renderMode];
   /* 画面平滑：默认开启双线性插值。
      照 ember win32 的 display.filter 设置（screen-window.cpp:326），
      但那边默认是 pixel。这里默认 smooth —— 关掉锐化和玻璃反光后
      画面偏硬，双线性能补一点柔和感，观感更接近 CRT。
      这一项只作用于 3D 电视模式，Canvas2D 走 putImageData 不经过着色器。 */
   const smooth = true;
-  const [modeInfo, setModeInfo] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   /* 提示是「警告」还是「错误」。存档不支持这类只是说明限制，不是故障，配色不同。
      两者都允许手动关闭，并且 5 秒后自动消失 —— 之前复用同一个 state 又没人清，
@@ -380,6 +420,22 @@ export default function App() {
      Esc/Tab/方向键不适用 —— 它们是瞬时动作键，保持按住只会让系统连续收键。 */
   const [heldModifiers, setHeldModifiers] = useState<Record<string, boolean>>({});
 
+  /* 鼠标是否被模拟器捕获。
+     捕获后整个页面进入「游戏输入独占」：键盘控制器会吞掉浏览器自己的快捷键，
+     否则按 Tab 会跳走焦点、按空格会滚页面、按 F5 直接刷新 —— 游戏里根本没法操作。
+     失焦时一并解除，避免切回来还停在独占态。 */
+  const [mouseCaptured, setMouseCaptured] = useState(false);
+
+
+  useEffect(() => {
+    const handleBlur = () => {
+      releaseInput();
+      setHeldModifiers(current => Object.keys(current).length ? {} : current);
+      setMouseCaptured(false);
+    };
+    window.addEventListener('blur', handleBlur);
+    return () => window.removeEventListener('blur', handleBlur);
+  }, [releaseInput]);
 
   const toggleModifier = useCallback(
     (code: string) => {
@@ -679,29 +735,26 @@ export default function App() {
      存档字节块放内存里，不落盘 —— 刷新页面即失效，要长期留着得另外做下载功能。
      读档要求主机与卡带和存档时是同一种，换过机型就得重新存。 */
   const handleSaveState = useCallback(() => {
-    const data = saveState();
-    if (!data) {
-      /* 上游到 0.10.7 只有 FC 卡带机型实现了存档，学习机（裕兴、步步高、
-         小霸王、邦谷、金字塔、中华学习机、苹果）都还没实现，会抛
-         hardware.stateUnsupported。这不是移植缺漏，是上游的功能边界。 */
-      showNotice('此机型不支持存档', 'warn');
-      return;
+    try {
+      savedStateRef.current = saveState();
+      setHasSavedState(true);
+      uiSfx.relay();
+      showNotice('已存档', 'ok');
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : '存档失败', 'warn');
     }
-    savedStateRef.current = data;
-    setHasSavedState(true);
-    uiSfx.relay();
-    showNotice('已存档', 'ok');
   }, [saveState, showNotice]);
 
   const handleLoadState = useCallback(() => {
     const data = savedStateRef.current;
     if (!data) return;
-    if (!loadState(data)) {
-      showNotice('读档失败：卡带不匹配', 'error');
-      return;
+    try {
+      loadState(data);
+      uiSfx.relay();
+      showNotice('已恢复存档', 'ok');
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : '读档失败', 'warn');
     }
-    uiSfx.relay();
-    showNotice('已恢复存档', 'ok');
   }, [loadState, showNotice]);
 
   /* 下拉框选择：选中内置机型就加载并开机。
@@ -751,11 +804,7 @@ export default function App() {
     [state.status, powerOn, powerOff, volume, handleVolumeChange],
   );
 
-  const handleModeInfo = useCallback((m: RenderMode, info: string) => {
-    // WebGL 起不来时会回报 canvas2d，把界面上的选择同步过去
-    setRenderMode((cur) => (m !== cur ? m : cur));
-    setModeInfo(info);
-  }, []);
+  const handleRenderFallback = useCallback(() => setRenderMode('canvas2d'), []);
 
   /* 渲染器的报错信息来自底层，长度不可控（WebGL 编译失败的日志能上千字）。
      截断到 60 字，保证提示条不撑开成一大片。 */
@@ -855,15 +904,10 @@ export default function App() {
               <span className="fps-lbl">帧率</span>
             </span>
           )}
-          {modeInfo && (
-            <span className="mode-badge" title={modeInfo}>
-              <span className="lbl-full">{modeInfo}</span>
-              <span className="lbl-icon" aria-hidden="true">
-                {/* 3D 电视模型 → 电视图标；平面 → 方块图标 */}
-                {modeInfo.includes('3D') ? '▣' : '▢'}
-              </span>
-            </span>
-          )}
+          <span className="mode-badge" title={modeInfo}>
+            <span className="lbl-full">{modeInfo}</span>
+            <span className="lbl-icon" aria-hidden="true">{renderMode === 'webgl' ? '▣' : '▢'}</span>
+          </span>
           {/* 虚拟键盘开关：只在学习机机型出现（FC 卡带没有键盘）。
               放在顶栏而不是底部——底部会占掉画面高度，正是「键盘把画面
               顶出屏幕」的来源。
@@ -1000,8 +1044,10 @@ export default function App() {
             height={240}
             mouseEnabled={state.hasMouse}
             onMouseEvent={sendMouse}
+            onMouseCapturedChange={setMouseCaptured}
             mode={renderMode}
-            onModeInfo={handleModeInfo}
+            screenColor={screenColor}
+            onFallback={handleRenderFallback}
             onModeError={handleModeError}
             powered={running}
             smooth={smooth}
@@ -1020,92 +1066,88 @@ export default function App() {
           <div className="panel">
             <h3 className="panel-title">渲染</h3>
             <div className="panel-row">
-              <button
-                className="btn btn-compact"
-                onClick={() => setRenderMode((m) => (m === 'webgl' ? 'canvas2d' : 'webgl'))}
-                title="在 3D 电视模型与平面画面之间切换"
+              <select
+                className="periph-select"
+                aria-label="画面渲染模式"
+                value={renderMode}
+                onChange={(event) => {
+                  const next = event.currentTarget.value as RenderMode;
+                  setRenderMode(next);
+                  storeDisplayPreference('ember-web.renderMode', next);
+                }}
               >
-                {renderMode === 'webgl' ? '3D 电视' : 'Canvas2D'}
-              </button>
+                {Object.entries(renderModeLabels).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="panel-row">
+              <select
+                className="periph-select"
+                aria-label="画面色彩"
+                title="画面色彩"
+                value={screenColor}
+                onChange={(event) => {
+                  const next = event.currentTarget.value as ScreenColor;
+                  setScreenColor(next);
+                  storeDisplayPreference('ember-web.screenColor', next);
+                }}
+              >
+                {Object.entries(screenColors).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
               <button
+                type="button"
                 className="btn btn-compact"
                 onClick={() => setFrameRateMode(frameRateMode === '60' ? 'native' : '60')}
                 title={
                   frameRateMode === '60'
-                    ? '当前锁 60Hz，PAL 机型（裕兴/步步高/小霸王）会比真机快 20%'
-                    : '当前按机型原生场频运行（PAL 50Hz）。点一下锁 60Hz，画面更顺滑，但 ROM 会快 20%'
+                    ? '当前强制 60 Hz，原生 50 Hz 的机型会加速运行。点击恢复原生场频。'
+                    : '当前按机型原生场频运行。点击强制 60 Hz。'
                 }
               >
-                {frameRateMode === '60' ? '60Hz' : '50Hz'}
+                {frameRateMode === '60' ? '强制 60 Hz' : '原生场频'}
               </button>
             </div>
           </div>
 
-          <div className="panel">
+          <div className="panel machine-controls">
             <h3 className="panel-title">控制</h3>
-            <div className="panel-row">
-              {/* 开机 / 关机 / 复位：按下就说明要操作机器了，
-                  面板若正盖在画面上就让开（判据见 collapseDrawerIfCoveringScreen）。
-                  不遮挡的布局（桌面侧栏并排）什么都不做。 */}
-              {/* 开机按钮用自身颜色指示整台机器的状态（见 app.css 的 .power-btn）：
-                   灰蓝  没有 ROM，按不了
-                   蓝    已加载、可以开机
-                   绿    已开机、正在跑
-                   暗绿  已开机但暂停
-                 比「永远蓝」有用：这排按钮里只有它常驻代表运行状态。 */}
+            <div className="panel-row machine-control-row">
               <button
                 className={`btn power-btn ${powerBtnStateClass}`}
                 onClick={() => {
-                  /* 按住不放时继电器音已经在 pointerdown 里响过一次，
-                     这里补一声「吸合」的尾音，和真机开机时继电器两次动作对应 */
                   uiSfx.relay();
-                  powerOn();
+                  if (running) powerOff();
+                  else powerOn();
                   collapseDrawerIfCoveringScreen();
                 }}
-                disabled={state.status === 'idle' || state.status === 'loading'}
+                disabled={!running && state.status !== 'ready'}
               >
-                开机
+                {running ? '关机' : '开机'}
               </button>
               <button
                 className="btn"
-                onClick={() => {
-                  uiSfx.relay();
-                  powerOff();
-                  collapseDrawerIfCoveringScreen();
-                }}
-                disabled={state.status === 'idle'}
+                onClick={state.status === 'paused' ? resume : pause}
+                disabled={!running}
               >
-                关机
+                {state.status === 'paused' ? '继续' : '暂停'}
               </button>
-            </div>
-            <div className="panel-row">
               <button
                 className="btn"
                 onClick={() => {
                   uiSfx.relay();
                   reset();
-                  /* 存档不清 —— 复位没有换机型/卡带，存档依然对得上，
-                     用户复位后想读回之前存的进度是合理用法。 */
+                  setHeldModifiers({});
                   collapseDrawerIfCoveringScreen();
                 }}
                 disabled={!running}
               >
                 复位
               </button>
-              {/* 不做状态高亮：状态已经由上面开机按钮的颜色表达了，
-                  这里再抢一个主色反而两边打架。有功能就能点，没功能就灰着。 */}
-              <button
-                className="btn"
-                onClick={state.status === 'paused' ? resume : pause}
-                disabled={state.status !== 'running' && state.status !== 'paused'}
-              >
-                {state.status === 'paused' ? '继续' : '暂停'}
-              </button>
             </div>
-            {/* 即时存档：存的是主机与卡带的完整可变状态（时钟、CPU、PPU、APU、各片 RAM、卡带），
-                不含磁带机与软驱 —— 那两个是独立设备，上游的存档约定如此。
-                存下来的字节块放内存里，刷新页面就没了；要长期保存得靠浏览器下载。 */}
-            <div className="panel-row">
+            <div className="panel-row machine-state-row">
               <button className="btn" onClick={handleSaveState} disabled={!running}>
                 存档
               </button>
@@ -1253,12 +1295,25 @@ export default function App() {
             </div>
           </div>
 
+          {hasLocalModem && (
+            <NetworkModem powered={localModemEnabled} running={running} onPower={toggleLocalModem}
+              endpoint={modemEndpoint} onEndpoint={setModemEndpoint} status={localModemStatus}
+              signals={modemSignalsRef} onRecover={running && modemCanRecover ? () => {
+                if (!window.confirm('复位会清除裕兴当前运行状态。确定退出等待？')) return;
+                reset();
+                setHeldModifiers({});
+                collapseDrawerIfCoveringScreen();
+              } : undefined} />
+          )}
+
           {hasAnyPeripheral && (
             <PeripheralPanel
               floppyDriveCount={state.floppyDriveCount}
               floppyStates={floppyStates}
               floppyMotorRef={floppyMotorRef}
               onFloppyInsert={floppyInsert}
+              builtinFloppies={builtinFloppies}
+              onFloppyInsertBuiltin={floppyInsertBuiltin}
               onFloppyInsertBlank={floppyInsertBlank}
               onFloppyEject={floppyEject}
               onFloppySave={floppySaveImage}
@@ -1271,14 +1326,22 @@ export default function App() {
               printerPaper={state.printerPaper}
               printerPageHasContent={state.printerPageHasContent}
               printerPageSaved={state.printerPageSaved}
+              paperHeadOffset={state.paperHeadOffset}
               onPrinterFlush={printerFlushPage}
               onPrinterSetModel={printerSetModel}
               onPrinterSetPaper={printerSetPaper}
               hasTape={state.hasTape}
-              tapeLoaded={tapeLoaded}
-              tapePlaying={tapePlaying}
+              tape={tape}
+              tapeReady={running}
+              tapeExporting={tapeExporting}
+              tapeError={tapeError}
               onTapeLoad={tapeLoad}
+              onTapePlay={tapePlay}
+              onTapeRecord={tapeRecord}
+              onTapeStop={tapeStop}
               onTapeRewind={tapeRewind}
+              getTapePositionMs={getTapePositionMs}
+              onTapeExport={tapeExport}
             />
           )}
 
@@ -1342,7 +1405,10 @@ export default function App() {
           aria-hidden={!showTouchControls}
         >
           <div className="touch-bar-inner">
-            <OnScreenController port={1} onButtonDown={pressButton} onButtonUp={releaseButton} />
+            <OnScreenController port={1} enabled={showTouchControls && running}
+              onButtonDown={pressButton} onButtonUp={releaseButton} />
+            <OnScreenController port={2} enabled={showTouchControls && running}
+              onButtonDown={pressButton} onButtonUp={releaseButton} />
           </div>
         </div>
 
@@ -1446,6 +1512,7 @@ export default function App() {
           ) : (
             <span>方向键 移动 · Z = A · X = B · Shift = Select · Enter = Start</span>
           )}
+          {showTouchControls && <span>2 号手柄 · WASD 移动 · J = A · K = B · U = Select · I = Start</span>}
           {state.hasMouse && <span className="hint-mouse">鼠标直接在画面上操作</span>}
           {/* 面板展开入口：原来是一条独立的把手条贴在底栏上方，
               面板从它下面滑出来时会穿过底栏和把手，视觉上很乱。
@@ -1470,25 +1537,31 @@ export default function App() {
         port={1}
         onButtonDown={pressButton}
         onButtonUp={releaseButton}
-        enabled={running}
+        enabled={running && !diskOffer}
         learningMachineMode={state.isLearningMachine}
         onSendKey={sendKey}
+        exclusive={mouseCaptured}
       />
       <KeyboardController
         port={2}
         onButtonDown={pressButton}
         onButtonUp={releaseButton}
-        enabled={running}
+        enabled={running && !diskOffer}
+        exclusive={mouseCaptured}
       />
 
       {/* 手机虚拟键盘：隐藏 textarea 锚住系统输入法，
           打出来的字符翻译成 KeyboardEvent.code 送进模拟器。 */}
       <VirtualKeyboard
         ref={vkbRef}
-        enabled={imeOpen && showVirtualKeyboard && running}
+        enabled={imeOpen && showVirtualKeyboard && running && !diskOffer}
         onSendKey={sendKey}
         hasKeyboard={state.isLearningMachine}
       />
+
+      {diskOffer && <SoftwareDiskDialog key={diskOffer.sha256} item={diskOffer} drive={floppyStates[0]}
+        close={cancelDiskOffer} createBlank={createDownloadBlank} writeDisk={writeSoftwareDisk}
+        save={() => floppySaveImage(0)} releaseInput={releaseInput} />}
 
       <AboutDialog
         open={showAbout}

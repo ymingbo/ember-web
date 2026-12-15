@@ -49,6 +49,7 @@ hw::FloppyFormat StandardFloppyDrive::formatFor(std::size_t imageSize) {
 
 void StandardFloppyDrive::writeByte(std::size_t offset, std::uint8_t value) {
   if (!inserted_ || offset >= image_.size()) return;
+  ++writeCount_;
   image_[offset] = value;
   const bool wasClean = dirty_.empty();
   if (wasClean) {
@@ -69,6 +70,7 @@ void StandardFloppyDrive::applyExternalChange(std::size_t offset, std::span<cons
 void StandardFloppyDrive::writeFromHost(std::size_t offset, std::span<const std::uint8_t> bytes) {
   if (!inserted_ || bytes.empty() || offset > image_.size() || bytes.size() > image_.size() - offset) return;
   std::copy(bytes.begin(), bytes.end(), image_.begin() + static_cast<std::ptrdiff_t>(offset));
+  ++writeCount_;
   ++hostChanges_;
   changed_ = true;
   const std::size_t end = offset + bytes.size();

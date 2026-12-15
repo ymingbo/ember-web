@@ -1,8 +1,9 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { PadButton } from '../types/ember';
 
 interface OnScreenControllerProps {
   port: 1 | 2;
+  enabled: boolean;
   onButtonDown: (port: 1 | 2, button: PadButton) => void;
   onButtonUp: (port: 1 | 2, button: PadButton) => void;
 }
@@ -34,6 +35,7 @@ const ROUND_KEY = 36;
 
 export function OnScreenController({
   port,
+  enabled,
   onButtonDown,
   onButtonUp,
 }: OnScreenControllerProps) {
@@ -42,11 +44,24 @@ export function OnScreenController({
      的按键状态错乱。 */
   const heldRef = useRef<Set<PadButton>>(new Set());
 
+  useEffect(() => {
+    if (!enabled) return;
+    const releaseAll = () => {
+      for (const button of heldRef.current) onButtonUp(port, button);
+      heldRef.current.clear();
+    };
+    window.addEventListener('blur', releaseAll);
+    return () => {
+      window.removeEventListener('blur', releaseAll);
+      releaseAll();
+    };
+  }, [enabled, onButtonUp, port]);
+
   const press = useCallback(
     (button: PadButton) => (e: React.PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      if (heldRef.current.has(button)) return;
+      if (!enabled || heldRef.current.has(button)) return;
       heldRef.current.add(button);
       /* 捕获指针：手指滑出手柄范围后仍能收到 pointerup */
       try {
@@ -57,7 +72,7 @@ export function OnScreenController({
       }
       onButtonDown(port, button);
     },
-    [port, onButtonDown],
+    [enabled, port, onButtonDown],
   );
 
   const release = useCallback(
@@ -76,6 +91,8 @@ export function OnScreenController({
     onPointerDown: press(button),
     onPointerUp: release(button),
     onPointerCancel: release(button),
+    onLostPointerCapture: release(button),
+    disabled: !enabled,
   });
 
   /* 十字键单个**方形**键。四键同款：方底、圆角、按下变亮并轻微下沉，
@@ -100,7 +117,7 @@ export function OnScreenController({
       反复调仍然观感不对，用户明确放弃箭头。） */
 
   return (
-    <div className="pad-wrap">
+    <div className="pad-wrap" role="group" aria-label={`${port} 号手柄`}>
       {/* ---- 机身 ---- */}
       <div
         className="relative flex items-center select-none"
@@ -116,6 +133,7 @@ export function OnScreenController({
              宽 = 十字 76 + 14 + SEL/START 98 + 14 + A/B 88 + padding 28
              高 = 108：A/B 圆键要贴到十字键下键那条水平线上，
                    36px 的圆键比 76px 的十字键更靠下，机身必须留够高度 */
+          position: 'relative',
           display: 'flex',
           flexDirection: 'row',
           alignItems: 'center',
@@ -139,6 +157,8 @@ export function OnScreenController({
             '0 3px 10px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.65)',
         }}
       >
+        <span className="pad-number" aria-hidden="true">{port}</span>
+
         {/* ---- 十字键：四个**方形**键按十字排列 ---- */}
         {/* 用户指定要方形键，不要连体十字底板。
             布局：3x3 网格只占四边中格 + 中心一格留空，

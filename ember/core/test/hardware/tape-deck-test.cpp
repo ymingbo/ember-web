@@ -723,4 +723,49 @@ TEST(TapeDeckLive, TheOutputClosesWhenTheDeckIsUnbound) {
   EXPECT_TRUE(bench.deck.liveOutputConfigured());
 }
 
+
+class SilentSource final : public hw::TapeSource {
+ public:
+  explicit SilentSource(std::size_t frames) : frames_(frames) {}
+  std::size_t read(std::int16_t* interleaved, std::size_t frames) override {
+    std::size_t count = 0;
+    while (count < frames && cursor_ < frames_) {
+      interleaved[count * 2] = 0;
+      interleaved[count * 2 + 1] = 0;
+      ++count;
+      ++cursor_;
+    }
+    return count;
+  }
+  void rewind() override { cursor_ = 0; }
+  void seek(std::uint64_t frame) override { cursor_ = frame; }
+  [[nodiscard]] double durationSeconds() const override { return static_cast<double>(frames_) / SAMPLE_RATE; }
+  [[nodiscard]] bool stereo() const override { return false; }
+
+ private:
+  std::size_t frames_;
+  std::size_t cursor_{0};
+};
+
+/* 【Web 移植补丁】网页靠 positionSeconds/durationSeconds 画卷轴转角与两侧带卷大小，
+   所以这两个值必须真的跟走带走；倒带后位置要回到 0，卷轴才会反向回卷。 */
+TEST(TapeDeckWebReels, PositionTracksPlaybackAndRewindReturnsToZero) {
+  DeckBench bench;
+  constexpr std::size_t kFrames = 96'000;
+  bench.deck.load(std::make_unique<SilentSource>(kFrames), "one-second.wav");
+
+  EXPECT_NEAR(bench.deck.durationSeconds(), 1.0, 1e-9) << "时长必须等于源的长度";
+  EXPECT_DOUBLE_EQ(bench.deck.positionSeconds(), 0.0);
+
+  bench.deck.play();
+  bench.advanceFrames(static_cast<std::int64_t>(kFrames / 2));
+  EXPECT_NEAR(bench.deck.positionSeconds(), 0.5, 0.05) << "播放时位置应随时间推进";
+
+  bench.advanceFrames(static_cast<std::int64_t>(kFrames / 2));
+  EXPECT_NEAR(bench.deck.positionSeconds(), 1.0, 0.05) << "走满一秒应到带尾";
+
+  bench.deck.seek(0.0);
+  EXPECT_DOUBLE_EQ(bench.deck.positionSeconds(), 0.0) << "倒带后位置必须回到 0";
+}
+
 }  // namespace

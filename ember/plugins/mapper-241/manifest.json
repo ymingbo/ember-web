@@ -33,7 +33,8 @@
     { "mapper": 241, "crc32Prg": "CC330906", "profile": "reduced" },
     { "mapper": 241, "crc32Prg": "E406218A", "profile": "reduced" },
     { "mapper": 241, "crc32Prg": "E475D89A", "profile": "ext" },
-    { "mapper": 241, "crc32Prg": "E90A6AEB", "profile": "reduced" }
+    { "mapper": 241, "crc32Prg": "E90A6AEB", "profile": "reduced" },
+    { "mapper": 241, "crc32Prg": "D5D6EAC4", "profile": "reduced-lpc" }
   ],
   "profiles": {
     "full": { "timing": { "region": "dendy" }, "ports": [{ "id": "keyboard", "device": "keyboard-subor" }] },
