@@ -10,6 +10,10 @@ interface EmulatorCanvasProps {
   height?: number;
   /** 是否启用鼠标输入（学习机/支持鼠标的机型） */
   mouseEnabled?: boolean;
+  /** 捕获时锁定 Esc：开启 = 捕获即全屏 + keyboard.lock('Escape')，
+      双击右键退出；关闭 = 仅捕获指针，按 Esc 由浏览器退出（传统行为）。
+      移动端不支持 Pointer Lock，此开关不生效（上层在触屏设备上隐藏）。 */
+  lockEscapeOnCapture?: boolean;
   /**
    * 鼠标捕获状态变化。捕获期间整个页面进入「游戏输入独占」，
    * 上层据此让键盘控制器吞掉浏览器快捷键 —— 见 KeyboardController 的 exclusive。
@@ -61,11 +65,20 @@ interface EmulatorCanvasProps {
  * 鼠标
  *   坐标按 canvas 的实际显示尺寸换算回 256x240 帧空间，缩放不影响精度。
  */
+
+/* Keyboard Lock API（Chromium 68+）：全屏时锁定指定键，锁住后 keydown 直接
+   到页面、UA 不再处理 —— 这是「Esc 不退出 Pointer Lock」的唯一标准手段。
+   Firefox/Safari 没有：特性检测为空函数，行为退化为浏览器默认（Esc 可退出）。 */
+interface LockableKeyboard { lock?: (keys?: string[]) => void; unlock?: () => void }
+const keyboardApi = (): LockableKeyboard | undefined =>
+  (navigator as Navigator & { keyboard?: LockableKeyboard }).keyboard;
+
 export function EmulatorCanvas({
   getFramebuffer,
   width = 256,
   height = 240,
   mouseEnabled = false,
+  lockEscapeOnCapture = false,
   onMouseCapturedChange,
   onMouseEvent,
   mode = 'webgl',
@@ -94,15 +107,18 @@ export function EmulatorCanvas({
      浏览器对应的是 Pointer Lock：锁定后指针隐藏、系统只给 movementX/movementY，
      是同一套语义。用法见上游 help/manual/input.md：
        1. 点画面第一次点击只用来捕获，不送给机器
-       2. 捕获后指针隐藏，移动和按键送给机器
-       3. 双击右键释放
-       4. 画面右下角提示「点击捕获鼠标，双击右键释放」，4 秒后消失
+       2. 捕获后指针隐藏，移动和按键送给机器；同时进入全屏并锁住 Esc
+       3. 双击右键释放（退出捕获并退出全屏）；Esc 被锁定不会退出
+       4. 画面右下角提示「已捕获并全屏 · 双击右键退出」，4 秒后消失
      ------------------------------------------------------------------ */
   const [mouseCaptured, setMouseCaptured] = useState(false);
   /* 双击右键释放的判定窗口，取 400ms —— 和上游 kDoubleRightClick 一致。 */
   const DOUBLE_RIGHT_MS = 400;
   const lastRightDownRef = useRef(0);
   const rightArmedRef = useRef(false);
+  /* 主动释放标记：releaseMouse 置位，pointerlockchange 消费后清零。
+     区分「双击右键主动退出」和「Esc 被浏览器强制退出」——后者要连全屏兜底退出。 */
+  const releasingRef = useRef(false);
   /* 捕获提示：上游是画面右下角一个提示框，4 秒后自动消失，复位后再显示。
      文本照抄上游 help/manual/input.md。 */
   const [captureHint, setCaptureHint] = useState(false);
@@ -168,16 +184,10 @@ export function EmulatorCanvas({
        aspect-ratio + 100% → 两个方向抢高度，比例约束被忽略
      这里的算法最直接：宽取 min(容器宽, 容器高×4/3)，高由宽反推。
      ------------------------------------------------------------------ */
-  const fitSize = useCallback(() => {
+  /* 按可用宽高适配画布显示尺寸与绘制缓冲 —— fitSize（随容器）与全屏适配共用。 */
+  const fitViewport = useCallback((availW: number, availH: number) => {
     const canvas = canvasRef.current;
-    const box = canvas?.parentElement;
-    if (!canvas || !box) return;
-    // 减去 .screen-area 的内边距，避免贴边
-    const cs = getComputedStyle(box);
-    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const availW = Math.max(1, box.clientWidth - padX);
-    const availH = Math.max(1, box.clientHeight - padY);
+    if (!canvas) return;
     /* 画布比例完全照 fceux-web：292:240，不再坚持 4:3。
 
        来源（em-fceux video.cpp:50-62 注释原文）：
@@ -238,6 +248,17 @@ export function EmulatorCanvas({
       if (idleDrawnRef.current) kickRenderRef.current?.();
     }
   }, [getFramebuffer, renderPath]);
+
+  /* 按容器实际可用区域适配（减去 .screen-area 的内边距，避免贴边）。 */
+  const fitSize = useCallback(() => {
+    const canvas = canvasRef.current;
+    const box = canvas?.parentElement;
+    if (!canvas || !box) return;
+    const cs = getComputedStyle(box);
+    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    fitViewport(Math.max(1, box.clientWidth - padX), Math.max(1, box.clientHeight - padY));
+  }, [fitViewport]);
 
   // ------------------------------------------------------------------
   // 鼠标坐标：屏幕像素 → 256x240 帧像素
@@ -312,31 +333,85 @@ export function EmulatorCanvas({
        2. 机器侧 syncFrame() 每帧把累积量钳到 ±127（8 位有符号），
           一次提交超过 127 的部分会被削掉。所以提交时按 100 一档拆分。
      绝对坐标 x/y 仍按帧坐标给（用于按下判定），位移用物理像素。 */
-  /** 进入捕获：把系统光标锁进画面并隐藏，之后只收相对位移。 */
+  /** 进入捕获：把系统光标锁进画面并隐藏，之后只收相对位移。
+
+     同时锁 Esc。浏览器硬规则：非全屏下按 Esc 退出 Pointer Lock 是 UA 强制
+     行为，JS 的 preventDefault 拦不住；唯一标准手段
+     navigator.keyboard.lock(['Escape']) 只在整个页面处于全屏时生效。
+     所以「Esc 不退出、只能双击右键退出」必须以全屏为前提。
+
+     顺序敏感（实测踩坑）：必须**先 requestPointerLock 再 requestFullscreen**。
+     Chromium 的 requestFullscreen 会消耗 transient activation，全屏先发起的话
+     同一手势里紧接着的 requestPointerLock 会报「A user gesture is required」，
+     结果全屏了却没捕获。反过来指针锁先拿手势，全屏紧随其后就能双双成功。 */
   const captureMouse = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || !mouseEnabled) return;
-    /* requestPointerLock 在不同浏览器签名不一：新版返回 Promise，老版返回 void。
+    /* 开关关闭：只捕获指针，不进全屏 —— Esc 由浏览器退出（传统行为）。 */
+    if (!lockEscapeOnCapture) {
+      try {
+        const r = (canvas.requestPointerLock as (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void)({ unadjustedMovement: true });
+        if (r && typeof (r as Promise<void>).catch === 'function') {
+          (r as Promise<void>).catch(() => {
+            try { (canvas.requestPointerLock as () => Promise<void> | void)(); } catch { /* 忽略 */ }
+          });
+        }
+      } catch {
+        try { (canvas.requestPointerLock as () => Promise<void> | void)(); } catch { /* 忽略 */ }
+      }
+      return;
+    }
+    /* 开关开启：指针锁先请求；全屏必须等指针锁 Promise 成功后再发起。
        unadjustedMovement 用来关掉系统鼠标加速 —— 加速会让指针和手的位移不成比例，
        正好是「指针追不上」的另一半原因。不支持就当没有，不能让它抛异常。 */
     type LockWithOptions = (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
-    const fn = canvas.requestPointerLock as unknown as LockWithOptions;
-    const fallback = () => {
-      try { (canvas.requestPointerLock as () => Promise<void> | void)(); } catch { /* 老浏览器不支持就算了 */ }
+    /* 全屏：只在指针锁建立后调用（见上方时序说明）。 */
+    const startFullscreen = () => {
+      try {
+        if (!document.fullscreenElement && typeof canvas.requestFullscreen === 'function') {
+          const fs = canvas.requestFullscreen() as unknown as Promise<void> | undefined;
+          if (fs && typeof fs.catch === 'function') fs.catch((err) => {
+            if (import.meta.env.DEV) console.warn('[capture] fullscreen 被拒：', err?.message ?? err);
+          });
+        }
+      } catch { /* 全屏失败就退化：Esc 仍按浏览器默认行为 */
+      }
     };
+    const fn = canvas.requestPointerLock as unknown as LockWithOptions;
     try {
+      /* 指针锁先请求；全屏必须等指针锁 Promise 成功后再发起 ——
+         requestFullscreen 会消耗 transient activation，若 lock 还在挂起就同步
+         发起全屏，全屏把手势吃掉，指针锁随即报「A user gesture is required」
+         （实测踩坑）。等 lock 建立后再进全屏，两个都能成。 */
       const r = fn.call(canvas, { unadjustedMovement: true });
-      if (r && typeof (r as Promise<void>).catch === 'function') {
-        (r as Promise<void>).catch(fallback);   // 不支持 unadjustedMovement 时退回普通锁定
+      if (r && typeof (r as Promise<void>).then === 'function') {
+        (r as Promise<void>).then(startFullscreen, () => {
+          /* 不支持 unadjustedMovement：退回普通指针锁，成功后同样进全屏。 */
+          try {
+            const r2 = (canvas.requestPointerLock as () => Promise<void> | void)();
+            if (r2 && typeof (r2 as Promise<void>).then === 'function') {
+              (r2 as Promise<void>).then(startFullscreen, () => {});
+            } else {
+              startFullscreen();
+            }
+          } catch { /* lock 失败就不进全屏，行为保持未捕获态 */ }
+        });
+      } else {
+        startFullscreen();   // 老浏览器同步锁定
       }
     } catch {
-      fallback();
+      /* lock 调用本身抛异常：不进全屏，保持未捕获态 */
     }
-  }, [mouseEnabled]);
+  }, [mouseEnabled, lockEscapeOnCapture]);
 
-  /** 退出捕获。 */
+  /** 退出捕获（双击右键走这里）：解除 Esc 锁定、退出指针捕获、退出全屏。
+     releasingRef 标记「主动退出」，pointerlockchange 里据此区分
+     主动退出与 Esc 强制退出（后者要连全屏一起兜底退出）。 */
   const releaseMouse = useCallback(() => {
+    releasingRef.current = true;
+    try { keyboardApi()?.unlock?.(); } catch { /* 不支持 keyboard API 就跳过 */ }
     if (document.pointerLockElement) document.exitPointerLock();
+    if (document.fullscreenElement) void document.exitFullscreen();
   }, []);
 
   const handleMouseMove = useCallback(
@@ -1036,8 +1111,16 @@ export function EmulatorCanvas({
         setCaptureHint(true);
         if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
         hintTimerRef.current = window.setTimeout(() => setCaptureHint(false), 4000);
+        /* 全屏下锁住 Esc：锁住后 UA 不再强制退出 Pointer Lock，Esc 的 keydown
+           直接到达页面，由 exclusive 键盘拦截吞掉。非全屏/不支持时调用无效果，
+           行为退化为浏览器默认。开关关闭时不锁，Esc 走浏览器退出。 */
+        if (lockEscapeOnCapture) {
+          try { keyboardApi()?.lock?.(['Escape']); } catch { /* 忽略 */ }
+        }
       }
       if (!locked) {
+        const wasReleasing = releasingRef.current;
+        releasingRef.current = false;
         /* 解锁时清掉上一次的位置，下次点击重新按真实坐标算。 */
         lastMousePosRef.current = null;
         rightArmedRef.current = false;
@@ -1046,6 +1129,9 @@ export function EmulatorCanvas({
              坐标给画面中心，只是占位，LEAVE 不带位移。 */
           onMouseEvent(MouseEventKind.LEAVE, width / 2, height / 2, 0, 0, 0, 0);
         }
+        /* Esc 强制退出（非主动释放）时浏览器只解 Pointer Lock、全屏还在 ——
+           把全屏也一并退掉，让页面完整回到正常态，不留「无指针捕获的全屏」。 */
+        if (!wasReleasing && document.fullscreenElement) void document.exitFullscreen();
       }
     };
     document.addEventListener('pointerlockchange', onChange);
@@ -1053,7 +1139,25 @@ export function EmulatorCanvas({
       document.removeEventListener('pointerlockchange', onChange);
       if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
     };
-  }, [mouseEnabled, onMouseEvent, width, height, onMouseCapturedChange]);
+  }, [mouseEnabled, lockEscapeOnCapture, onMouseEvent, width, height, onMouseCapturedChange]);
+
+  /* 全屏联动：进入全屏按整屏重新适配画布；退出全屏恢复容器适配。
+     用户若用浏览器 UI（如 F11 之外的途径）直接退全屏而指针仍捕获，
+     一并释放捕获，保证「全屏 ⇔ 捕获」状态一致。 */
+  useEffect(() => {
+    const onFsChange = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      if (document.fullscreenElement) {
+        fitViewport(window.innerWidth, window.innerHeight);
+      } else {
+        fitSize();
+        if (document.pointerLockElement) releaseMouse();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [fitViewport, fitSize, releaseMouse]);
 
   useEffect(() => {
     const sync = () => {
@@ -1138,7 +1242,7 @@ export function EmulatorCanvas({
             borderRadius: `${screenBox.radius}px`,
           }}
         >
-          <div className="capture-hint-box">双击右键释放鼠标</div>
+          <div className="capture-hint-box">{lockEscapeOnCapture ? '已捕获并全屏 · 双击右键退出' : '双击右键或 Esc 退出'}</div>
         </div>
       )}
 

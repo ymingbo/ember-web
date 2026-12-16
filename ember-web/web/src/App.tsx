@@ -108,7 +108,7 @@ const RELEASE_VERSION: string = '1.5.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.16.98';
+export const WORK_VERSION: string = '3.17.2';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -425,6 +425,16 @@ export default function App() {
      否则按 Tab 会跳走焦点、按空格会滚页面、按 F5 直接刷新 —— 游戏里根本没法操作。
      失焦时一并解除，避免切回来还停在独占态。 */
   const [mouseCaptured, setMouseCaptured] = useState(false);
+  /* 捕获时锁定 Esc（捕获即全屏）。默认关闭 —— 行为与历史版本一致（Esc 退出捕获），
+     开启后捕获会自动进入全屏并锁住 Esc，双击右键退出。触屏设备上 Pointer Lock
+     不可用，开关只在桌面（非触屏）显示。 */
+  const [escLockOn, setEscLockOn] = useState(
+    () => readDisplayPreference('ember-web.escLock') === 'true',
+  );
+  const toggleEscLock = useCallback((next: boolean) => {
+    setEscLockOn(next);
+    storeDisplayPreference('ember-web.escLock', next ? 'true' : 'false');
+  }, []);
 
 
   useEffect(() => {
@@ -1043,6 +1053,7 @@ export default function App() {
             width={256}
             height={240}
             mouseEnabled={state.hasMouse}
+            lockEscapeOnCapture={escLockOn}
             onMouseEvent={sendMouse}
             onMouseCapturedChange={setMouseCaptured}
             mode={renderMode}
@@ -1063,6 +1074,8 @@ export default function App() {
           className={drawerOpen ? 'sidebar open' : 'sidebar'}
         >
           <div className="sidebar-body" ref={panelBodyRef}>
+          {/* 渲染：两个下拉共用一行；场频按钮与 Esc 锁定开关共用第二行。
+              开关完整说明放悬浮提示（title），面板内只留最短文案。 */}
           <div className="panel">
             <h3 className="panel-title">渲染</h3>
             <div className="panel-row">
@@ -1080,8 +1093,6 @@ export default function App() {
                   <option key={key} value={key}>{label}</option>
                 ))}
               </select>
-            </div>
-            <div className="panel-row">
               <select
                 className="periph-select"
                 aria-label="画面色彩"
@@ -1097,6 +1108,8 @@ export default function App() {
                   <option key={key} value={key}>{label}</option>
                 ))}
               </select>
+            </div>
+            <div className="panel-row">
               <button
                 type="button"
                 className="btn btn-compact"
@@ -1109,6 +1122,21 @@ export default function App() {
               >
                 {frameRateMode === '60' ? '强制 60 Hz' : '原生场频'}
               </button>
+              {state.hasMouse && !kbCapable && (
+                <label
+                  className="switch"
+                  title={escLockOn
+                    ? '已开启：捕获鼠标会自动进入全屏，按 Esc 不退出，双击右键退出捕获并回到页面。点击关闭。'
+                    : '已关闭：按 Esc 退出捕获。开启后捕获鼠标会自动进入全屏并锁住 Esc，双击右键退出。'}
+                >
+                  <input
+                    type="checkbox"
+                    checked={escLockOn}
+                    onChange={(event) => toggleEscLock(event.currentTarget.checked)}
+                  />
+                  锁定 Esc
+                </label>
+              )}
             </div>
           </div>
 
