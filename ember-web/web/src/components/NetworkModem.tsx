@@ -68,6 +68,25 @@ export function NetworkModem({ running, powered, onPower, endpoint, onEndpoint, 
         </div>
       </div>
       <div className="modem-status" role="status">{status || '调制解调器电源已关闭'}</div>
+      {(() => {
+        /* 复活站入口：由拨号地址推导同源首页（ws→http / wss→https），自建服务端也适用。
+           地址无效或刚打开（未拨号）时不显示，避免给出打不开的链接。 */
+        let site: URL | null = null;
+        try {
+          const u = new URL(endpoint);
+          if (u.protocol === 'ws:' || u.protocol === 'wss:') {
+            site = new URL('/', u);
+            site.protocol = u.protocol === 'wss:' ? 'https:' : 'http:';
+          }
+        } catch { site = null; }
+        if (!site) return null;
+        return (
+          <a className="modem-portal" href={site.href} target="_blank" rel="noreferrer"
+            title="打开复活站首页：注册账号、查看公告、网页版邮箱与论坛">
+            ◈ 裕兴瀛海威时空复活站
+          </a>
+        );
+      })()}
       {onRecover && <button className="btn btn-compact" type="button" onClick={onRecover}>复位并退出等待</button>}
       <label className="modem-label" htmlFor="ihw-endpoint">请输入裕兴瀛海威时空复活站的 WebSocket 地址</label>
       <input ref={addressInput} className="modem-endpoint" id="ihw-endpoint" type="url" value={endpoint}

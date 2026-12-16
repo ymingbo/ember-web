@@ -189,7 +189,17 @@ export function useEmulator() {
   const [diskOffer, setDiskOffer] = useState<DiskOffer | null>(null);
   const diskOfferRef = useRef<DiskOffer | null>(null);
   const [modemCanRecover, setModemCanRecover] = useState(false);
-  const [modemEndpoint, setModemEndpoint] = useState('');
+  /* 拨号地址：默认官方复活站（可改，改动持久化）。进裕兴 98/F 型机时
+     网络模块自动加载 Modem 电源（见下方 hasLocalModem 联动），无需手动开电。 */
+  const DEFAULT_MODEM_ENDPOINT = 'wss://hy.ymingbo.cn:8764/ws';
+  const [modemEndpoint, setModemEndpoint] = useState(() => {
+    try { return localStorage.getItem('ember-web.modemEndpoint') || DEFAULT_MODEM_ENDPOINT; }
+    catch { return DEFAULT_MODEM_ENDPOINT; }
+  });
+  const updateModemEndpoint = useCallback((value: string) => {
+    setModemEndpoint(value);
+    try { localStorage.setItem('ember-web.modemEndpoint', value); } catch { /* 私有模式忽略 */ }
+  }, []);
   const closeLocalModem = useCallback(() => {
     localModemRef.current?.close();
     localModemRef.current = null;
@@ -1374,7 +1384,7 @@ export function useEmulator() {
 
   return {
     diskOffer, cancelDiskOffer, writeSoftwareDisk, createDownloadBlank,
-    hasLocalModem, localModemEnabled, localModemStatus, modemCanRecover, toggleLocalModem, modemEndpoint, setModemEndpoint, modemSignalsRef,
+    hasLocalModem, localModemEnabled, localModemStatus, modemCanRecover, toggleLocalModem, modemEndpoint, setModemEndpoint: updateModemEndpoint, modemSignalsRef,
     state,
     loadRom,
     powerOn,
