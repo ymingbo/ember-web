@@ -191,7 +191,7 @@ export function useEmulator() {
   const [modemCanRecover, setModemCanRecover] = useState(false);
   /* 拨号地址：默认官方复活站（可改，改动持久化）。进裕兴 98/F 型机时
      网络模块自动加载 Modem 电源（见下方 hasLocalModem 联动），无需手动开电。 */
-  const DEFAULT_MODEM_ENDPOINT = 'wss://hy.ymingbo.cn:8764/ws';
+  const DEFAULT_MODEM_ENDPOINT = 'wss://ms.ymingbo.cn:8764/ws';
   const [modemEndpoint, setModemEndpoint] = useState(() => {
     try { return localStorage.getItem('ember-web.modemEndpoint') || DEFAULT_MODEM_ENDPOINT; }
     catch { return DEFAULT_MODEM_ENDPOINT; }
