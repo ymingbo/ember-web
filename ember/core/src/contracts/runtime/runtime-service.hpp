@@ -360,6 +360,19 @@ class RuntimeService {
   virtual void inputDevicesChanged() = 0;
 
   /**
+   * 换一个端口接的设备（端口与设备的名字见 hardware/port-devices.hpp）：
+   * 记入机型的端口配置（之后重新装配主机也按它），有主机时立即让主机接上新设备，
+   * 手柄口的占用、鼠标的有无变化时发 stateChanged（reason 为 inputChanged）。没有主机时只记下。
+   */
+  virtual void setPortDevice(const std::string& port, const std::string& device) = 0;
+
+  /**
+   * 运行服务里记着的端口配置（与当前主机的接法一致：读档会把端口接回存档里的设备）；没有给过端口配置时为空。
+   * 可在任意线程调用。
+   */
+  [[nodiscard]] virtual hardware::PortConfig portConfig() = 0;
+
+  /**
    * 设置开机与复位后是否把最初的几帧显示为黑色：只影响交给帧输出（界面显示）
    * 的帧，机器的帧缓冲、截图与调试事件仍是真实内容；
    * 在下一次上电或复位时起作用。
@@ -381,7 +394,7 @@ class RuntimeService {
   virtual std::shared_future<RunOutcome> startRun(RunQuota quota) = 0;
 
   /**
-   * 设置运行速度：只影响自由运行，不是 100% 或不限速时不输出声音；不保存。
+   * 设置运行速度：只影响自由运行，声音按速度加快或放慢，不限速时不输出声音；不保存。
    * @return 设置之后的速度。
    */
   virtual SpeedSetting setSpeed(SpeedSetting speed) = 0;

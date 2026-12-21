@@ -28,6 +28,10 @@ constexpr std::uint8_t DUTY_TABLE[4] = {0b01000000, 0b01100000, 0b01111000, 0b10
 constexpr std::uint16_t NOISE_PERIODS[16] = {4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778};
 /** 帧序列每一步的 CPU 周期数（PAL 4 步，约 50 Hz）。 */
 constexpr std::int64_t FRAME_STEP_CYCLES = 8314;
+/** 11 位周期的上限；正向扫频的目标周期超过它时方波静音。 */
+constexpr int MAX_PULSE_PERIOD = 0x7FF;
+/** 方波周期小于它时静音。 */
+constexpr unsigned MIN_PULSE_PERIOD = 8;
 /** DAC 满量程在混音里的幅度。 */
 constexpr double DAC_SCALE = 0.5;
 /** 最多保留的采样数（约 1 秒）。 */
@@ -35,7 +39,7 @@ constexpr std::size_t MAX_PENDING_SAMPLES = PsgUm6576::SAMPLE_RATE;
 
 }  // namespace
 
-PsgUm6576::PsgUm6576(const hw::Clock& clock, hw::ClockDomain cpuDomain, double cpuHz) : clock_(clock), cpuDomain_(cpuDomain), sampler_(cpuHz, SAMPLE_RATE), voiceSampler_(cpuHz, SAMPLE_RATE), dacSampler_(cpuHz, SAMPLE_RATE), dacRetimer_(cpuHz) {
+PsgUm6576::PsgUm6576(const hw::Clock& clock, hw::ClockDomain cpuDomain, double cpuHz) : clock_(clock), cpuDomain_(cpuDomain), sampler_(cpuHz, SAMPLE_RATE), voiceSampler_(cpuHz, SAMPLE_RATE), dacSampler_(cpuHz, SAMPLE_RATE) {
   if (cpuDomain_.ticksPerCycle < 1 || cpuHz <= 0) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "PSG 的时钟参数必须大于 0");
   reset(true);
 }
@@ -46,6 +50,12 @@ void PsgUm6576::reset(bool /*power*/) {
   pulsePeriod_.fill(0);
   pulseTimer_.fill(0);
   pulseSequence_.fill(0);
+  sweepEnabled_.fill(false);
+  sweepNegate_.fill(false);
+  sweepReload_.fill(false);
+  sweepPeriod_.fill(0);
+  sweepShift_.fill(0);
+  sweepDivider_.fill(0);
   trianglePeriod_ = 0;
   triangleTimer_ = 0;
   triangleSequence_ = 0;
@@ -79,7 +89,6 @@ void PsgUm6576::reset(bool /*power*/) {
   dacSampler_.reset(cycle_);
   dacFilter_.reset();
   dacPending_.clear();
-  dacRetimer_.reset();
 }
 
 hw::BusRead PsgUm6576::peek(std::uint16_t address) {
@@ -115,6 +124,13 @@ void PsgUm6576::write(std::uint16_t address, std::uint8_t value) {
         halt_[index] = (value & 0x20) != 0;
         envelopeConstant_[index] = (value & 0x10) != 0;
         envelopePeriod_[index] = value & 0x0F;
+        break;
+      case 1:
+        sweepEnabled_[index] = (value & 0x80) != 0;
+        sweepPeriod_[index] = static_cast<std::uint8_t>((value >> 4) & 7);
+        sweepNegate_[index] = (value & 0x08) != 0;
+        sweepShift_[index] = static_cast<std::uint8_t>(value & 7);
+        sweepReload_[index] = true;
         break;
       case 2:
         pulsePeriod_[index] = static_cast<std::uint16_t>((pulsePeriod_[index] & 0x700) | value);
@@ -176,7 +192,7 @@ void PsgUm6576::catchUp(hw::MasterTime now) {
 
 void PsgUm6576::setDacLevel(std::uint8_t level) {
   catchUp(clock_.now());
-  dacRetimer_.push(cycle_, level);
+  applyDacLevel(level);
 }
 
 void PsgUm6576::applyDacLevel(std::uint8_t level) {
@@ -216,10 +232,34 @@ void PsgUm6576::clockQuarter() {
   if (!linearControl_) linearReload_ = false;
 }
 
+int PsgUm6576::sweepTarget(unsigned channel) const {
+  const int period = pulsePeriod_[channel];
+  const int delta = period >> sweepShift_[channel];
+  // 方波 1 的负向扫频用反码，比方波 2 多减 1。
+  return sweepNegate_[channel] ? period - delta - (channel == 0 ? 1 : 0) : period + delta;
+}
+
+bool PsgUm6576::sweepMuted(unsigned channel) const {
+  return pulsePeriod_[channel] < MIN_PULSE_PERIOD || (!sweepNegate_[channel] && sweepTarget(channel) > MAX_PULSE_PERIOD);
+}
+
+void PsgUm6576::clockSweep(unsigned channel) {
+  const bool dividerZero = sweepDivider_[channel] == 0;
+  if (dividerZero && sweepEnabled_[channel] && sweepShift_[channel] > 0 && !sweepMuted(channel)) pulsePeriod_[channel] = static_cast<std::uint16_t>(sweepTarget(channel));
+  if (dividerZero || sweepReload_[channel]) {
+    sweepDivider_[channel] = sweepPeriod_[channel];
+    sweepReload_[channel] = false;
+  } else {
+    --sweepDivider_[channel];
+  }
+}
+
 void PsgUm6576::clockHalf() {
   for (unsigned channel = 0; channel < 4; ++channel) {
     if (!halt_[channel] && lengths_[channel] > 0) --lengths_[channel];
   }
+  clockSweep(0);
+  clockSweep(1);
 }
 
 void PsgUm6576::frameStep() {
@@ -231,7 +271,7 @@ void PsgUm6576::frameStep() {
 double PsgUm6576::mix() const {
   double pulse = 0;
   for (unsigned index = 0; index < 2; ++index) {
-    if (lengths_[index] == 0 || pulsePeriod_[index] < 8) continue;
+    if (lengths_[index] == 0 || sweepMuted(index)) continue;
     if (((DUTY_TABLE[duty_[index]] >> (7 - pulseSequence_[index])) & 1U) == 0) continue;
     pulse += envelopeConstant_[index] ? envelopePeriod_[index] : envelopeDecay_[index];
   }
@@ -245,8 +285,6 @@ double PsgUm6576::mix() const {
 }
 
 void PsgUm6576::stepCycle() {
-  std::uint8_t dacValue = 0;
-  if (dacRetimer_.poll(cycle_, dacValue)) applyDacLevel(dacValue);
   // 方波的定时器每两个 CPU 周期走一步。
   if ((cycle_ & 1) == 0) {
     for (unsigned index = 0; index < 2; ++index) {
@@ -335,6 +373,12 @@ void PsgUm6576::saveState(hw::StateWriter& out) const {
   for (const std::uint16_t value : pulsePeriod_) out.u16(value);
   for (const int value : pulseTimer_) out.i32(value);
   for (const unsigned value : pulseSequence_) out.u32(value);
+  for (const bool value : sweepEnabled_) out.boolean(value);
+  for (const bool value : sweepNegate_) out.boolean(value);
+  for (const bool value : sweepReload_) out.boolean(value);
+  out.bytes(sweepPeriod_);
+  out.bytes(sweepShift_);
+  out.bytes(sweepDivider_);
   out.u16(trianglePeriod_);
   out.i32(triangleTimer_);
   out.u32(triangleSequence_);
@@ -364,7 +408,6 @@ void PsgUm6576::saveState(hw::StateWriter& out) const {
   voiceFilter_.saveState(out);
   saveSampler(out, dacSampler_);
   dacFilter_.saveState(out);
-  dacRetimer_.saveState(out);
 }
 
 void PsgUm6576::loadState(hw::StateReader& in) {
@@ -374,6 +417,12 @@ void PsgUm6576::loadState(hw::StateReader& in) {
   for (std::uint16_t& value : pulsePeriod_) value = in.u16();
   for (int& value : pulseTimer_) value = in.i32();
   for (unsigned& value : pulseSequence_) value = in.u32();
+  for (bool& value : sweepEnabled_) value = in.boolean();
+  for (bool& value : sweepNegate_) value = in.boolean();
+  for (bool& value : sweepReload_) value = in.boolean();
+  in.bytes(sweepPeriod_);
+  in.bytes(sweepShift_);
+  in.bytes(sweepDivider_);
   trianglePeriod_ = in.u16();
   triangleTimer_ = in.i32();
   triangleSequence_ = in.u32();
@@ -403,10 +452,11 @@ void PsgUm6576::loadState(hw::StateReader& in) {
   voiceFilter_.loadState(in);
   loadSampler(in, dacSampler_);
   dacFilter_.loadState(in);
-  dacRetimer_.loadState(in);
   const bool dutyValid = std::all_of(duty_.begin(), duty_.end(), [](std::uint8_t value) { return value < 4; });
   const bool sequenceValid = std::all_of(pulseSequence_.begin(), pulseSequence_.end(), [](unsigned value) { return value < 8; });
-  if (!dutyValid || !sequenceValid || triangleSequence_ >= 32 || frameStepIndex_ >= 4) throw hw::StateReader::corrupt("PSG 的序列位置超出范围");
+  const bool sweepValid = std::all_of(sweepPeriod_.begin(), sweepPeriod_.end(), [](std::uint8_t value) { return value < 8; }) && std::all_of(sweepShift_.begin(), sweepShift_.end(), [](std::uint8_t value) { return value < 8; }) &&
+                          std::all_of(sweepDivider_.begin(), sweepDivider_.end(), [](std::uint8_t value) { return value < 8; });
+  if (!dutyValid || !sequenceValid || !sweepValid || triangleSequence_ >= 32 || frameStepIndex_ >= 4) throw hw::StateReader::corrupt("PSG 的序列位置超出范围");
   pending_.clear();
   voicePending_.clear();
   dacPending_.clear();

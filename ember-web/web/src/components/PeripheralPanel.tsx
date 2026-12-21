@@ -1,3 +1,4 @@
+import { createPrinterPdf, downloadPrint, drawPrinterPage } from './printerExport';
 import { useRef, useState, useEffect } from 'react';
 import type { BuiltinFloppy, FloppyDriveState, PrinterPageInfo } from '../types/ember';
 import { FloppyDrive } from './FloppyDrive';
@@ -60,7 +61,7 @@ interface PeripheralPanelProps {
   hasPrinter: boolean;
   printerPages: number;
   printerPageRevision: number;
-  onGetPrinterPage: () => PrinterPageInfo | null;
+  onGetPrinterPage: (index: number) => PrinterPageInfo | null;
   /** 打印机型号：0 不接、1 九针、2 二十四针 */
   printerModel: number;
   /** 纸张：0 窄行、1 宽行 */
@@ -87,6 +88,7 @@ interface PeripheralPanelProps {
   onTapeRewind: () => void;
   getTapePositionMs: () => number;
   onTapeExport: () => Promise<void>;
+  visibleSection?: 'all' | 'floppy' | 'tape' | 'printer';
 }
 
 /**
@@ -140,6 +142,7 @@ export function PeripheralPanel({
   getTapePositionMs,
   onTapeExport,
   paperHeadOffset = 0,
+  visibleSection = 'all',
 }: PeripheralPanelProps) {
   const tapeInputRef = useRef<HTMLInputElement>(null);
   const tapeMachineRef = useRef<HTMLDivElement>(null);
@@ -168,13 +171,64 @@ export function PeripheralPanel({
 
   const [tapeLoading, setTapeLoading] = useState(false);
   const tapeBusy = tapeLoading || tape.recording || tapeExporting;
+  const showFloppy = visibleSection === 'all' || visibleSection === 'floppy';
+  const showTape = visibleSection === 'all' || visibleSection === 'tape';
+  const showPrinter = visibleSection === 'all' || visibleSection === 'printer';
   const tapeMoving = tape.playing || tape.recording;
   const [leftReel, rightReel] = reelSizes(tape.positionMs, tape.durationMs);
   const [showPrinterView, setShowPrinterView] = useState(false);
   const printerCanvasRef = useRef<HTMLCanvasElement>(null);
 
+  const [selectedPrintPage, setSelectedPrintPage] = useState<number | null>(null);
+  const [printError, setPrintError] = useState('');
+  const printIndex = Math.min(selectedPrintPage ?? printerPages - 1, printerPages - 1);
+  useEffect(() => {
+    if (printerPages === 0) {
+      setShowPrinterView(false);
+      setSelectedPrintPage(null);
+      setPrintError('');
+    }
+  }, [printerPages]);
+  useEffect(() => {
+    const canvas = printerCanvasRef.current;
+    if (!hasPrinter || !showPrinterView || !canvas || printIndex < 0) return;
+    try {
+      const page = onGetPrinterPage(printIndex);
+      if (!page) throw new Error('无法读取打印页');
+      drawPrinterPage(canvas, page);
+      setPrintError('');
+    } catch (error) {
+      canvas.width = 0;
+      canvas.height = 0;
+      setPrintError((error as Error).message);
+    }
+  }, [hasPrinter, showPrinterView, printIndex, onGetPrinterPage, printerPageRevision]);
+
+  const savePrintPng = () => {
+    const canvas = printerCanvasRef.current;
+    if (!canvas?.width) return;
+    const number = printIndex + 1;
+    canvas.toBlob(blob => {
+      if (blob) downloadPrint(blob, `-p${number}.png`);
+      else setPrintError('保存 PNG 失败');
+    }, 'image/png');
+  };
+  const savePrintPdf = () => {
+    try {
+      const pages = Array.from({ length: printerPages }, (_, index) => {
+        const page = onGetPrinterPage(index);
+        if (!page) throw new Error(`无法读取第 ${index + 1} 页`);
+        return page;
+      });
+      downloadPrint(createPrinterPdf(pages), '.pdf');
+      setPrintError('');
+    } catch (error) {
+      setPrintError((error as Error).message);
+    }
+  };
+
   // 没有任何外设就不显示
-  if (floppyDriveCount === 0 && !hasPrinter && !hasTape) {
+  if ((visibleSection === 'floppy' && floppyDriveCount === 0) || (visibleSection === 'printer' && !hasPrinter) || (visibleSection === 'tape' && !hasTape) || (visibleSection === 'all' && floppyDriveCount === 0 && !hasPrinter && !hasTape)) {
     return null;
   }
 
@@ -211,53 +265,14 @@ export function PeripheralPanel({
   // ------------------------------------------------------------------
   // 打印机渲染
   // ------------------------------------------------------------------
-  useEffect(() => {
-    if (!showPrinterView || !printerCanvasRef.current || printerPages === 0) return;
-
-    const page = onGetPrinterPage();
-    if (!page?.data || page.width === 0 || page.height === 0) return;
-
-    const canvas = printerCanvasRef.current;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    canvas.width = page.width;
-    canvas.height = page.height;
-
-    // 1 位位图渲染：每行按字节补齐，高位在左
-    const bytesPerRow = Math.ceil(page.width / 8);
-    const imgData = ctx.createImageData(page.width, page.height);
-
-    for (let y = 0; y < page.height; y++) {
-      const rowOffset = y * bytesPerRow;
-      for (let x = 0; x < page.width; x++) {
-        const byteIdx = rowOffset + Math.floor(x / 8);
-        const bitIdx = 7 - (x % 8); // 高位在左
-        const pixel = (page.data[byteIdx] >> bitIdx) & 1;
-        const pxOffset = (y * page.width + x) * 4;
-        // 白底黑字
-        const color = pixel === 0 ? 255 : 0;
-        imgData.data[pxOffset] = color;
-        imgData.data[pxOffset + 1] = color;
-        imgData.data[pxOffset + 2] = color;
-        imgData.data[pxOffset + 3] = 255;
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-  }, [showPrinterView, printerPages, onGetPrinterPage, printerPageRevision]);
 
   return (
     <div className="periph-panel">
-      <h3 className="periph-title">
-        外设控制
-      </h3>
-
       {/* 软驱 —— 每个驱动器一块独立的拟物面板（米白塑料 + 金属滑门） */}
-      {floppyDriveCount > 0 && (
+      {showFloppy && floppyDriveCount > 0 && (
         <div className="periph-group">
-          <div className="periph-label">
-            💾 软驱（{floppyDriveCount} 个）
+          <div className="periph-head">
+            <h3 className="panel-title">软驱（{floppyDriveCount} 个）</h3>
             {/* 只有单驱动器时在标题后显示盘名 —— 多个驱动器分不清是哪个的 */}
             {floppyDriveCount === 1 && floppyStates[0]?.inserted ? (
               <span className="periph-label-file" title={floppyStates[0].name}>
@@ -303,10 +318,10 @@ export function PeripheralPanel({
       )}
 
       {(hasPrinter || hasTape) && <div className="peripheral-hardware">
-        {hasPrinter && (
+        {showPrinter && hasPrinter && (
           <section className="periph-group printer-device" aria-label="打印机">
             <div className="periph-head">
-              <span className="periph-label">打印机</span>
+              <h3 className="panel-title">打印机</h3>
               <span className="periph-meta">已输出 {printerPages} 页</span>
             </div>
             <div className="printer-machine">
@@ -336,9 +351,12 @@ export function PeripheralPanel({
                   </select></label>
                 </div>
                 <div className="hardware-keys">
-                  <button type="button" className="hardware-key" onClick={() => setShowPrinterView(v => !v)}
+                  <button type="button" className="hardware-key" onClick={() => {
+                    if (!showPrinterView) setSelectedPrintPage(null);
+                    setShowPrinterView(!showPrinterView);
+                  }}
                     disabled={printerPages === 0} aria-pressed={showPrinterView}>
-                    {showPrinterView ? '隐藏打印预览' : '查看最后一页'}
+                    {showPrinterView ? '隐藏打印预览' : '查看打印记录'}
                   </button>
                   <button type="button" className="hardware-key hardware-key-accent" onClick={onPrinterFlush}
                     disabled={!printerPageHasContent} title={printerPageHasContent ? '输出当前纸张' : '当前纸上还没有内容'}>
@@ -349,16 +367,30 @@ export function PeripheralPanel({
             </div>
             {printerPageSaved && <div className="periph-note">纸已停在撕纸位置，继续打印会接在同一张纸上</div>}
             {showPrinterView && printerPages > 0 && (
-              <div className="periph-printview">
-                <canvas ref={printerCanvasRef} style={{ display: 'block', imageRendering: 'pixelated' }} />
-              </div>
+              <>
+                <div className="printer-page-nav">
+                  <button type="button" className="hardware-key" disabled={printIndex <= 0}
+                    onClick={() => setSelectedPrintPage(printIndex - 1)}>上一页</button>
+                  <span className="periph-note">第 {printIndex + 1} / {printerPages} 页</span>
+                  <button type="button" className="hardware-key" disabled={printIndex + 1 >= printerPages}
+                    onClick={() => setSelectedPrintPage(printIndex + 1)}>下一页</button>
+                </div>
+                <div className="periph-printview">
+                  <canvas ref={printerCanvasRef} aria-label="打印纸预览" />
+                </div>
+                <div className="printer-save-actions">
+                  <button type="button" className="hardware-key" disabled={!!printError} onClick={savePrintPng}>保存本页 PNG</button>
+                  <button type="button" className="hardware-key" onClick={savePrintPdf}>保存全部为 PDF</button>
+                </div>
+                {printError && <div className="periph-note" role="alert">{printError}</div>}
+              </>
             )}
           </section>
         )}
-        {hasTape && (
+        {showTape && hasTape && (
           <section className="periph-group tape-device" aria-label="磁带机">
             <div className="periph-head">
-              <span className="periph-label">磁带机</span>
+              <h3 className="panel-title">磁带机</h3>
               <span className="periph-meta">
                 {tapeLoading ? '载入中' : tapeExporting ? '导出中' : tape.recording ? '录音中' :
                   tape.playing ? '播放中' : tape.loaded ? '已载入' : '未载入'}

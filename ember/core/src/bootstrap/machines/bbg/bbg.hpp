@@ -43,6 +43,7 @@
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/machine.hpp"
+#include "contracts/hardware/pclink-host.hpp"
 #include "contracts/hardware/parallel-port.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
 #include "logic/hardware/bus/mapped-bus.hpp"
@@ -91,7 +92,8 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
    * @throws shared::CoreError hardware.invalidArgument：BIOS 大小不对。
    */
   BbgMachine(const BbgVariant& variant, std::vector<std::uint8_t> bios, contracts::hardware::PrinterOutput* printerOutput = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr);
+             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr,
+             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB = nullptr, contracts::hardware::PcLinkHost* pcLinkHost = nullptr);
   ~BbgMachine() override;
 
   BbgMachine(const BbgMachine&) = delete;
@@ -109,7 +111,7 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
-  [[nodiscard]] unsigned padPortCount() const override { return 1; }
+  [[nodiscard]] unsigned padPortCount() const override { return static_cast<unsigned>(joypads_.size()); }
   void input(const contracts::hardware::InputEvent& event) override;
   /** 步步高的键盘属于机器。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return true; }
@@ -206,7 +208,7 @@ class BbgMachine final : public contracts::hardware::Machine, private contracts:
   logic::hardware::Ppu2c02 ppu_;
   logic::hardware::Dma2a03 dma_;
   logic::hardware::Pad2a03 pad_;
-  logic::hardware::Joypad joypad_;
+  std::array<logic::hardware::Joypad, logic::hardware::Pad2a03::PORT_COUNT> joypads_;
   logic::hardware::KeyboardSubor keyboard_{logic::hardware::KeyboardSubor::KeyTable::Bbg};
   logic::hardware::MouseBbg mouse_;
   /** 手柄口与 APU 的帧计数器共用 $4016-$4017。 */

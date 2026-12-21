@@ -275,6 +275,10 @@ export function useEmulator() {
     setPrinterOutput({ pages: instance.printerPagesOutput(), revision });
   }, []);
 
+  /* 手柄口数量：1 = 单口机型，2 = 双口（裕兴、FC、金字塔、SB-2000）。
+     触屏手柄一次只显示当前选中的那一个（照安卓版），双口时才给切换按钮。 */
+  const [padPortCount, setPadPortCount] = useState(1);
+
   const [tape, setTape] = useState({ loaded: false, playing: false, recording: false, saved: false,
     positionMs: 0, durationMs: 0 });
   const [tapeExporting, setTapeExporting] = useState(false);
@@ -330,8 +334,8 @@ export function useEmulator() {
        于是「换 ROM 后盘还在、但名字没了」—— 界面和核心对不上。
 
        注意：换 ROM 时核心**不会**丢掉盘片（machine 重建，软驱里的镜像跟着机器走），
-       用户明确要求「盘没弹出就一直保留，切 ROM 不影响软盘状态」，
-       所以这里只从核心读真实值，绝不主动清空。
+       2026-12-16 策略更新（先生指示）：切机型时清空软驱并提醒未保存修改
+       （见 ejectAllForMachineSwitch），本函数仍只从核心读真实值。
 
        名字与大小只在前端留着（核心不存名字），按下标从旧状态带过来；
        大小拿不到时问核心的 lastImageSize（floppyGetImage 会写它），
@@ -692,8 +696,10 @@ export function useEmulator() {
       ++tapeRevision.current;
       setTapeError('');
       refreshTape(instance);
-      lastPrinterRevisionRef.current = 0;
-      setPrinterOutput({ pages: 0, revision: 0 });
+      lastPrinterRevisionRef.current = instance.printerPageRevision();
+      setPrinterOutput({ pages: 0, revision: lastPrinterRevisionRef.current });
+      mechanical.current?.resetPrinter(instance.printerActivity());
+      setPadPortCount(Math.max(1, instance.padPortCount()));
 
       setState((s) => ({
         ...s,
@@ -841,6 +847,80 @@ export function useEmulator() {
   }, []);
 
   // ------------------------------------------------------------------
+  // 金手指
+  // ------------------------------------------------------------------
+  const addGameGenie = useCallback((code: string): boolean => {
+    const instance = instanceRef.current;
+    if (!instance) return false;
+    return instance.addGameGenie(code) === 0;
+  }, []);
+
+  const clearCheats = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    instance.clearCheats();
+  }, []);
+
+  const cheatCount = useCallback((): number => {
+    const instance = instanceRef.current;
+    return instance ? instance.cheatCount() : 0;
+  }, []);
+
+  // ------------------------------------------------------------------
+  // 扩展槽
+  // ------------------------------------------------------------------
+  const hasSlots = useCallback((): boolean => {
+    const instance = instanceRef.current;
+    return instance ? instance.hasSlots() : false;
+  }, []);
+
+  const listSlots = useCallback((): string => {
+    const instance = instanceRef.current;
+    return instance ? instance.listSlots() : '[]';
+  }, []);
+
+  const insertCard = useCallback((slot: number, card: string): boolean => {
+    const instance = instanceRef.current;
+    if (!instance) return false;
+    return instance.insertCard(slot, card) === 0;
+  }, []);
+
+  const insertCardFile = useCallback((slot: number, file: string): boolean => {
+    const instance = instanceRef.current;
+    if (!instance) return false;
+    return instance.insertCardFile(slot, file) === 0;
+  }, []);
+
+  const removeCard = useCallback((slot: number): boolean => {
+    const instance = instanceRef.current;
+    if (!instance) return false;
+    return instance.removeCard(slot) === 0;
+  }, []);
+
+  const reassembleMachine = useCallback((): boolean => {
+    const instance = instanceRef.current;
+    if (!instance) return false;
+    return instance.reassembleMachine() === 0;
+  }, []);
+
+  const listCardRoms = useCallback((): string => {
+    const instance = instanceRef.current;
+    return instance ? instance.listCardRoms() : '[]';
+  }, []);
+
+  const importCardRom = useCallback((fileName: string, bytes: Uint8Array): boolean => {
+    const instance = instanceRef.current;
+    const Module = getModule();
+    if (!instance || !Module) return false;
+    const address = instance.allocBuffer(bytes.length);
+    if (address === 0) return false;
+    Module.HEAPU8.set(bytes, address);
+    const result = instance.importCardRom(fileName, address, bytes.length);
+    instance.freeBuffer(address);
+    return result === 0;
+  }, []);
+
+  // ------------------------------------------------------------------
   // 鼠标输入
   // ------------------------------------------------------------------
   const sendMouse = useCallback((
@@ -966,6 +1046,9 @@ export function useEmulator() {
     if (index === 0 && localModemRef.current?.writingDisk) return false;
     const instance = instanceRef.current;
     if (!instance) return false;
+    /* 软驱马达在转（读盘/写盘/寻道中）时不能退盘 —— 先生指示：
+       读盘和写盘的时候都不能弹，磁头还在盘片上，弹出等于运行中拔盘。 */
+    if (instance.floppyMotorRunning(index)) return false;
 
     const result = instance.floppyEject(index);
     if (result === 0) {
@@ -993,6 +1076,39 @@ export function useEmulator() {
         (instance.floppyInserted(0) && instance.floppyWriteProtected(0))) return false;
     return floppyInsertBlank(0, DISK_BYTES, 'blank-disk.img');
   }, [floppyInsertBlank]);
+
+  /* 换机型时清空软驱（先生指示，替代旧的「切 ROM 不影响软盘状态」策略）。
+     返回 false = 用户取消或写盘中止，调用方应中止换机型。
+     有未保存修改（modified）的盘先弹确认，提示可先导出保存；确认后全部退盘。 */
+  const ejectAllForMachineSwitch = useCallback((): boolean => {
+    if (floppyStatesRef.current.some(d => d?.inserted) && localModemRef.current?.writingDisk) {
+      return false;   // 正在写盘（联网下载镜像），不允许换机型
+    }
+    const inst = instanceRef.current;
+    if (inst && floppyStatesRef.current.some((d, i) => d?.inserted && inst.floppyMotorRunning(i))) {
+      return false;   // 软驱马达在转（读盘/写盘/寻道），不允许换机型
+    }
+    const drives = floppyStatesRef.current;
+    let warned = false;
+    for (let i = 0; i < drives.length; i++) {
+      const d = drives[i];
+      if (!d?.inserted) continue;
+      if (d.modified && !warned) {
+        const label = d.name || '未命名盘';
+        const driveLabel = i === 0 ? 'A' : i === 1 ? 'B' : String(i + 1);
+        const ok = window.confirm(
+          `软驱 ${driveLabel} 里的「${label}」有未保存的修改，切换机型后会丢失。\n\n` +
+          `可先到软驱面板导出保存，再切换。\n确定不保存并切换机型吗？`,
+        );
+        if (!ok) return false;
+        warned = true;   // 提醒一次即可，逐盘问太啰嗦
+      }
+    }
+    for (let i = 0; i < drives.length; i++) {
+      if (drives[i]?.inserted) floppyEject(i);
+    }
+    return true;
+  }, [floppyEject]);
 
   const cancelDiskOffer = useCallback(() => {
     localModemRef.current?.cancelDisk();
@@ -1097,13 +1213,13 @@ export function useEmulator() {
   // ------------------------------------------------------------------
   // 打印机
   // ------------------------------------------------------------------
-  const getPrinterLastPage = useCallback((): PrinterPageInfo | null => {
+  const getPrinterPage = useCallback((index: number): PrinterPageInfo | null => {
     const instance = instanceRef.current;
     const Module = getModule();
     if (!instance || !Module) return null;
 
     // 尺寸从三个属性读，不走出参
-    const addr = instance.printerGetLastPage();
+    const addr = instance.printerGetPage(index);
     const size = instance.lastPageSize;
     if (addr === 0 || size === 0) return null;
 
@@ -1116,6 +1232,23 @@ export function useEmulator() {
       data,
     };
   }, []);
+
+  const hasPrinterOutput = useCallback(() => {
+    const instance = instanceRef.current;
+    return !!instance && (instance.printerPagesOutput() > 0 || instance.printerPageHasContent());
+  }, []);
+
+  const getPrinterPagesForSwitch = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance) return [];
+    if (instance.printerPageHasContent()) instance.printerFlushPage();
+    refreshPrinterOutput(instance);
+    return Array.from({ length: instance.printerPagesOutput() }, (_, index) => {
+      const page = getPrinterPage(index);
+      if (!page) throw new Error(`无法读取第 ${index + 1} 页`);
+      return page;
+    });
+  }, [getPrinterPage, refreshPrinterOutput]);
 
   /* 退纸：把纸上全部内容输出（含越过撕纸孔落在下一张上的部分），
      之后从新一张纸的页首打印。核心内部会递增页数，所以退完立刻把页数同步过来，
@@ -1395,11 +1528,24 @@ export function useEmulator() {
     resume,
     pressButton,
     releaseButton,
+    padPortCount,
     getFramebuffer,
     setVolume,
     // ---- 外设 ----
     // 键盘
     sendKey,
+    addGameGenie,
+    clearCheats,
+    cheatCount,
+    // 扩展槽
+    hasSlots,
+    listSlots,
+    insertCard,
+    insertCardFile,
+    removeCard,
+    reassembleMachine,
+    listCardRoms,
+    importCardRom,
     // 鼠标
     sendMouse,
     // 软驱
@@ -1411,13 +1557,17 @@ export function useEmulator() {
     floppyInsertBlank,
     floppySetWriteProtected,
     floppyEject,
+    ejectAllForMachineSwitch,
+    modemWritingDisk: () => localModemRef.current?.writingDisk === true,
     floppySaveImage,
     saveState,
     loadState,
     // 打印机
     printerPages,
     printerPageRevision,
-    getPrinterLastPage,
+    getPrinterPage,
+    hasPrinterOutput,
+    getPrinterPagesForSwitch,
     printerFlushPage,
     printerSetModel,
     printerSetPaper,

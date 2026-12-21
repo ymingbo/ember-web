@@ -33,8 +33,10 @@
 
 #include "bootstrap/machines/apple2e/apple2e-board.hpp"
 #include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
+#include "bootstrap/hardware/port-devices.hpp"
+#include "bootstrap/machines/common/apple-slots.hpp"
 #include "bootstrap/machines/common/z80-card.hpp"
-#include "bootstrap/machines/common/ram-card.hpp"
+#include "contracts/hardware/slot-cards.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/machine.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
@@ -80,6 +82,8 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   static constexpr contracts::hardware::MasterTime MASTER_TICKS_PER_LINE = CYCLES_PER_LINE * CPU_TICKS_PER_CYCLE + LINE_STRETCH_TICKS;
   /** 软驱盘片上一个位的时间：4 个 CPU 周期（主时钟周期数，带小数）。 */
   static constexpr double DISK_BIT_TICKS = 4.0 * CPU_TICKS_PER_CYCLE;
+  /** Z80 卡每个 T 状态占的主时钟拍数：7（约 2.045 MHz，6502 的 2 倍）。 */
+  static constexpr contracts::hardware::MasterTime Z80_TICKS_PER_TSTATE = 7;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 14'318'180;
 
@@ -91,16 +95,14 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
    * @param floppyActivity 软驱马达开关变化时通知它，必须活到主机销毁；为空时不通知。
    * @param floppyDrive 软驱 A：独立于主机的设备，由外面创建并在多台主机之间共用，主机创建时接入、
    * 销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
-   * @param printerOutput 槽 1 打印机接口卡接的打印机，打印出的页交给它，必须活到主机销毁；
-   * 为空时不接打印机。
-   * @param withZ80Card 是否插 Z80 卡（槽 4）。
-   * @param withRamCard 是否插汉卡（槽 4，128K 内存卡）。
+   * @param printerOutput 打印机接口卡接的打印机，打印出的页交给它，必须活到主机销毁；为空时不接打印机。
+   * @param cards 扩展槽里插的卡（槽 1-7，每槽至多一张），默认是槽 1 打印机接口卡与槽 6 Disk II 接口卡。
    * @param floppyDriveB 软驱 B（同一块软驱接口卡的驱动器 2）：用法同 floppyDrive，为空时主机自己带一个（测试用）。
-   * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
+   * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对，或槽位里有这个机型插不了的卡。
    */
   explicit Apple2eMachine(Apple2eVariant variant, std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-                          std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr, bool withZ80Card = false,
-                          bool withRamCard = false, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB = nullptr);
+                          std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr,
+                          const contracts::hardware::SlotCardConfig& cards = defaultAppleCards(), std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB = nullptr);
   ~Apple2eMachine() override;
 
   Apple2eMachine(const Apple2eMachine&) = delete;
@@ -118,6 +120,7 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
+  void setPortDevice(std::string_view port, std::string_view device) override;
   [[nodiscard]] unsigned padPortCount() const override { return 1; }
   void input(const contracts::hardware::InputEvent& event) override;
   /** 苹果 IIe 的键盘属于机器。 */
@@ -139,6 +142,7 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   /* 测试与调试用 */
   [[nodiscard]] Apple2eBoard& board() { return board_; }
   [[nodiscard]] const Apple2eBoard& board() const { return board_; }
+  [[nodiscard]] AppleSlots& slots() { return slots_; }
   [[nodiscard]] logic::hardware::KeyboardApple2& keyboard() { return keyboard_; }
   [[nodiscard]] logic::hardware::Disk2& disk() { return disk_; }
   [[nodiscard]] logic::hardware::VideoApple2& video() { return video_; }
@@ -201,16 +205,16 @@ class Apple2eMachine final : public contracts::hardware::Machine, private contra
   std::unique_ptr<logic::hardware::PrinterEscp> printer_;
   contracts::hardware::ParallelPort& parallel_;
   logic::hardware::Disk2 disk_;
+  /** 扩展槽：槽 1-7 里的卡。 */
+  AppleSlots slots_;
   Apple2eBoard board_;
   logic::hardware::VideoApple2 video_;
   logic::hardware::Cpu6502 cpu_;
-  /** Z80 协处理卡（槽 4）；装卡时才有。 */
-  std::optional<Z80Card> z80Card_;
-  /** 汉卡（槽 4）；装卡时才有。 */
-  std::optional<RamCard128> ramCard_;
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
+  /** 端口现在接着的设备：游戏接口（手柄口 1）接手柄，并口（打印卡）接打印机。 */
+  hardware::PortDevices ports_;
   bool poweredOn_{false};
 
   /** 按活动 CPU 推进主时钟：Z80 活动时跑卡，否则跑 6502。 */

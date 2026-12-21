@@ -16,6 +16,10 @@ DATA_FILES = (
       for suffix in ('', '-journal', '-wal', '-shm')),
     *(f'{key}.gb2312' for key in DOCUMENTS),
 )
+# 软件库数据库在 /data/software/ 子目录（3.16.75 起）。容器换机/迁移后属主
+# 不是 10001 会让容器用户打不开 → 界面报「软件库暂时不可用」。
+SOFTWARE_DIR = 'software'
+SOFTWARE_FILES = tuple(f'software.sqlite3{suffix}' for suffix in ('', '-journal', '-wal', '-shm'))
 
 
 def prepare_permissions(fd: int, metadata: os.stat_result, owner_mode: int, path: Path):
@@ -34,6 +38,26 @@ def prepare_permissions(fd: int, metadata: os.stat_result, owner_mode: int, path
 def prepare_data_mount():
     directory = os.open(DATA_MOUNT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        # 软件库子目录及其数据库文件归属 10001（迁移后属主不对 → 「软件库暂时不可用」）
+        try:
+            sub_fd = os.open(SOFTWARE_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+        except FileNotFoundError:
+            sub_fd = None
+        if sub_fd is not None:
+            try:
+                prepare_permissions(sub_fd, os.fstat(sub_fd), 0o700, DATA_MOUNT / SOFTWARE_DIR)
+                for name in SOFTWARE_FILES:
+                    try:
+                        fd = os.open(f'{SOFTWARE_DIR}/{name}', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                     dir_fd=directory)
+                    except FileNotFoundError:
+                        continue
+                    try:
+                        prepare_permissions(fd, os.fstat(fd), 0o600, DATA_MOUNT / SOFTWARE_DIR / name)
+                    finally:
+                        os.close(fd)
+            finally:
+                os.close(sub_fd)
         for name in DATA_FILES:
             try:
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)

@@ -1,12 +1,68 @@
 [
   {
-    "file": "YuXing.img",
-    "label": "裕兴中文上网软件",
-    "category": "上网软件",
+    "file": "apple2/dos33.dsk",
+    "label": "Apple DOS 3.3 系统盘",
+    "category": "系统",
+    "size": 143360,
+    "machines": [
+      "apple2",
+      "apple2plus",
+      "apple2e",
+      "apple2ee"
+    ],
+    "source": "reference/floppy-images/apple2/Apple II/操作系统与系统盘/DOS 3.3 系统盘.DSK",
+    "blob": "d10d896100709411ec04ce1d1f604f039005d937"
+  },
+  {
+    "file": "bung/drpcjr-dos.ima",
+    "label": "Dr.PC Jr. DOS",
+    "category": "系统",
     "size": 1474560,
     "machines": [
-      "yuxing98",
-      "yuxingf"
+      "bung"
+    ],
+    "source": "reference/floppy-images/bung/DrPCJrDOS.IMA",
+    "blob": "b16333ae35b32d4dabddc7f312630c0ec95dddad"
+  },
+  {
+    "file": "sb2000/sb2000-demo.img",
+    "label": "SB-2000 系统演示",
+    "category": "系统",
+    "size": 1474560,
+    "machines": [
+      "sb2000"
+    ],
+    "source": "reference/floppy-images/sb2000/FLPPY00-系统演示.img",
+    "blob": "69e9aa643d594096261e3aa1795f26fdecc3d584"
+  },
+  {
+    "file": "bbg/bbg-system-03.img",
+    "label": "步步高系统盘 03",
+    "category": "系统",
+    "size": 1474560,
+    "machines": [
+      "bbg98",
+      "bbg1"
+    ]
+  },
+  {
+    "file": "bbg/bbg-system-04.img",
+    "label": "步步高系统盘 04",
+    "category": "系统",
+    "size": 1474560,
+    "machines": [
+      "bbg98",
+      "bbg1"
+    ]
+  },
+  {
+    "file": "bbg/demo.img",
+    "label": "demo",
+    "category": "系统",
+    "size": 1474560,
+    "machines": [
+      "bbg98",
+      "bbg1"
     ]
   },
   {
@@ -24,20 +80,20 @@
     "blob": "06604d61546687613c3b98886ae5f2ad7d658b91"
   },
   {
-    "file": "yuxing/home-subtitler-d.ima",
-    "label": "家庭字幕机（D 型）",
-    "category": "工具",
-    "size": 1474560,
+    "file": "yuxing/dos-bc.img",
+    "label": "学 DOS（原盘注明 B/C 型专用）",
+    "category": "学习",
+    "size": 737280,
     "machines": [
-      "yuxingd"
+      "yuxingc"
     ],
-    "source": "reference/floppy-images/yuxing/工具软件/家庭字幕机（D型）.IMA",
-    "blob": "d9a432cd3b6ba710bca6460fba46c42478f67046"
+    "source": "reference/floppy-images/yuxing/学习软件/学DOS（B.C型专用）.IMG",
+    "blob": "8bb1f0d75543ede02700529850e29bf99d199395"
   },
   {
-    "file": "yuxing/assembler.ima",
-    "label": "裕兴汇编语言",
-    "category": "工具",
+    "file": "yuxing/english-pictures.img",
+    "label": "看图学英语",
+    "category": "学习",
     "size": 1474560,
     "machines": [
       "yuxingc",
@@ -45,8 +101,161 @@
       "yuxing98",
       "yuxingf"
     ],
-    "source": "reference/floppy-images/yuxing/工具软件/裕兴汇编语言.IMA",
-    "blob": "3e01cc46fada9cc385a82067a583b3c0d5b95236"
+    "source": "reference/floppy-images/yuxing/学习软件/看图学英语.IMG",
+    "blob": "edbe08eaa553ce9f2e07ba8329dc6d6ffdfa997d"
+  },
+  {
+    "file": "yuxing/internet.ima",
+    "label": "跟我学 Internet",
+    "category": "学习",
+    "size": 1474560,
+    "machines": [
+      "yuxingc",
+      "yuxingd",
+      "yuxing98",
+      "yuxingf"
+    ],
+    "source": "reference/floppy-images/yuxing/学习软件/跟我学Internet.ima",
+    "blob": "b8dbab3cf859c032537e546fcef243255e2a6193",
+    "sourceSize": 534528
+  },
+  {
+    "file": "yuxing/win95-98.img",
+    "label": "跟我学 Windows 95（98 型专用）",
+    "category": "学习",
+    "size": 1474560,
+    "machines": [
+      "yuxing98"
+    ],
+    "source": "reference/floppy-images/yuxing/学习软件/跟我学WINDOWS95（98型专用）.IMG",
+    "blob": "c3a07d689c3590ce6e3d43dd29cb88d225563a4e"
+  },
+  {
+    "file": "bbg/learn-dos.img",
+    "label": "轻轻松松学 DOS V2.0",
+    "category": "学习",
+    "size": 1474560,
+    "machines": [
+      "bbg98",
+      "bbg1"
+    ],
+    "source": "reference/floppy-images/bbg/学习类/004.IMG",
+    "blob": "6bce24971340eda857b3367754e32bf0d49f9fba"
+  },
+  {
+    "file": "bbg/game-11in1.img",
+    "label": "11 合 1 游戏盘",
+    "category": "游戏",
+    "size": 1474560,
+    "machines": [
+      "bbg98",
+      "bbg1"
+    ],
+    "source": "reference/floppy-images/bbg/游戏类/11IN1.IMG",
+    "blob": "458a994a4150e53dafc72a60db022e27795e99f7"
+  },
+  {
+    "file": "bung/drpcjr-games.img",
+    "label": "Dr.PC Jr. 游戏盘",
+    "category": "游戏",
+    "size": 1474560,
+    "machines": [
+      "bung"
+    ],
+    "source": "reference/floppy-images/bung/邦谷DrPCJr-Games.img",
+    "blob": "6204efc1cdd682d11c4c9da64bcacbb738b3c2dc"
+  },
+  {
+    "file": "bbg/gam01-98.img",
+    "label": "GAM01（98 型专用）",
+    "category": "游戏",
+    "size": 1474560,
+    "machines": [
+      "bbg98"
+    ],
+    "source": "reference/floppy-images/bbg/游戏类/98专用/GAM01.IMG",
+    "blob": "2faf370d75beef9625da8df215333354c645aae1"
+  },
+  {
+    "file": "bbg/game-010.img",
+    "label": "战场之狼（010）",
+    "category": "游戏",
+    "size": 1474560,
+    "machines": [
+      "bbg98",
+      "bbg1"
+    ],
+    "source": "reference/floppy-images/bbg/游戏类/010.IMG",
+    "blob": "70f503147fa16d21406ace8e06466cc97b7d8413"
+  },
+  {
+    "file": "yuxing/freecell-d.ima",
+    "label": "空心接龙（D 型，鼠标）",
+    "category": "游戏",
+    "size": 1474560,
+    "machines": [
+      "yuxingd"
+    ],
+    "source": "reference/floppy-images/yuxing/游戏软件/空心接龙(D型)(鼠标).ima",
+    "blob": "a089869dd7a4cc12155ceee74091ff84fa9b57e1",
+    "sourceSize": 331776
+  },
+  {
+    "file": "YuXing.img",
+    "label": "裕兴中文上网软件",
+    "category": "上网软件",
+    "size": 1474560,
+    "machines": [
+      "yuxing98",
+      "yuxingf"
+    ]
+  },
+  {
+    "file": "sb2000/sb2000-wps.img",
+    "label": "SB-2000 WPS 文字处理",
+    "category": "办公",
+    "size": 1474560,
+    "machines": [
+      "sb2000"
+    ],
+    "source": "reference/floppy-images/sb2000/FLPPY01-WPS文字处理系统.img",
+    "blob": "60a77239c75f486a20cf8016c2d8e8f728f51e57"
+  },
+  {
+    "file": "sb2000/sb2000-fbasic.img",
+    "label": "SB-2000 F-BASIC",
+    "category": "学习",
+    "size": 1474560,
+    "machines": [
+      "sb2000"
+    ]
+  },
+  {
+    "file": "sb2000/sb2000-english.img",
+    "label": "SB-2000 少儿英语",
+    "category": "学习",
+    "size": 1474560,
+    "machines": [
+      "sb2000"
+    ]
+  },
+  {
+    "file": "sb2000/sb2000-tangshi.img",
+    "label": "SB-2000 唐诗欣赏",
+    "category": "学习",
+    "size": 1474560,
+    "machines": [
+      "sb2000"
+    ]
+  },
+  {
+    "file": "sb2000/sb2000-paint.img",
+    "label": "SB-2000 画笔",
+    "category": "工具",
+    "size": 1474560,
+    "machines": [
+      "sb2000"
+    ]
   },
   {
     "file": "yuxing/wps97ii-fonts.ima",
@@ -77,9 +286,42 @@
     "blob": "51c5882e9a185e5059e5c2b6179c5daa16561c0d"
   },
   {
-    "file": "yuxing/internet.ima",
-    "label": "跟我学 Internet",
-    "category": "学习",
+    "file": "cec1/gwx6502hb.dsk",
+    "label": "GWX6502HB",
+    "category": "工具",
+    "size": 143360,
+    "machines": [
+      "cec1"
+    ],
+    "source": "reference/floppy-images/apple2/CEC-I/GWX6502HB.dsk",
+    "blob": "6067e4bcbcf9f2f2c9a56730c9a6a79131046377"
+  },
+  {
+    "file": "yuxing/home-subtitler-d.ima",
+    "label": "家庭字幕机（D 型）",
+    "category": "工具",
+    "size": 1474560,
+    "machines": [
+      "yuxingd"
+    ],
+    "source": "reference/floppy-images/yuxing/工具软件/家庭字幕机（D型）.IMA",
+    "blob": "d9a432cd3b6ba710bca6460fba46c42478f67046"
+  },
+  {
+    "file": "cec1/diskcopy.dsk",
+    "label": "磁盘复制（DISKCOPY）",
+    "category": "工具",
+    "size": 163840,
+    "machines": [
+      "cec1"
+    ],
+    "source": "reference/floppy-images/apple2/CEC-I/DISKCOPY.dsk",
+    "blob": "aa87932d46e0d1eea1b4539b7aa93b96f0e0f802"
+  },
+  {
+    "file": "yuxing/assembler.ima",
+    "label": "裕兴汇编语言",
+    "category": "工具",
     "size": 1474560,
     "machines": [
       "yuxingc",
@@ -87,124 +329,20 @@
       "yuxing98",
       "yuxingf"
     ],
-    "source": "reference/floppy-images/yuxing/学习软件/跟我学Internet.ima",
-    "blob": "b8dbab3cf859c032537e546fcef243255e2a6193",
-    "sourceSize": 534528
+    "source": "reference/floppy-images/yuxing/工具软件/裕兴汇编语言.IMA",
+    "blob": "3e01cc46fada9cc385a82067a583b3c0d5b95236"
   },
   {
-    "file": "yuxing/freecell-d.ima",
-    "label": "空心接龙（D 型，鼠标）",
-    "category": "游戏",
-    "size": 1474560,
+    "file": "pec9588/pyramid-blank.dsk",
+    "label": "金字塔空白磁盘镜像",
+    "category": "工具",
+    "size": 143360,
     "machines": [
-      "yuxingd"
+      "pec9588",
+      "pec586"
     ],
-    "source": "reference/floppy-images/yuxing/游戏软件/空心接龙(D型)(鼠标).ima",
-    "blob": "a089869dd7a4cc12155ceee74091ff84fa9b57e1",
-    "sourceSize": 331776
-  },
-  {
-    "file": "yuxing/win95-98.img",
-    "label": "跟我学 Windows 95（98 型专用）",
-    "category": "学习",
-    "size": 1474560,
-    "machines": [
-      "yuxing98"
-    ],
-    "source": "reference/floppy-images/yuxing/学习软件/跟我学WINDOWS95（98型专用）.IMG",
-    "blob": "c3a07d689c3590ce6e3d43dd29cb88d225563a4e"
-  },
-  {
-    "file": "yuxing/dos-bc.img",
-    "label": "学 DOS（原盘注明 B/C 型专用）",
-    "category": "学习",
-    "size": 737280,
-    "machines": [
-      "yuxingc"
-    ],
-    "source": "reference/floppy-images/yuxing/学习软件/学DOS（B.C型专用）.IMG",
-    "blob": "8bb1f0d75543ede02700529850e29bf99d199395"
-  },
-  {
-    "file": "bbg/bbgdos.img",
-    "label": "BBGDOS 系统盘",
-    "category": "系统",
-    "size": 1474560,
-    "machines": [
-      "bbg98",
-      "bbg1"
-    ],
-    "source": "reference/floppy-images/bbg/BBGDOS.IMG",
-    "blob": "b40b344e123dbfad261de50674782e39297b8812"
-  },
-  {
-    "file": "bbg/game-010.img",
-    "label": "战场之狼（010）",
-    "category": "游戏",
-    "size": 1474560,
-    "machines": [
-      "bbg98",
-      "bbg1"
-    ],
-    "source": "reference/floppy-images/bbg/游戏类/010.IMG",
-    "blob": "70f503147fa16d21406ace8e06466cc97b7d8413"
-  },
-  {
-    "file": "bbg/game-11in1.img",
-    "label": "11 合 1 游戏盘",
-    "category": "游戏",
-    "size": 1474560,
-    "machines": [
-      "bbg98",
-      "bbg1"
-    ],
-    "source": "reference/floppy-images/bbg/游戏类/11IN1.IMG",
-    "blob": "458a994a4150e53dafc72a60db022e27795e99f7"
-  },
-  {
-    "file": "bbg/gam01-98.img",
-    "label": "GAM01（98 型专用）",
-    "category": "游戏",
-    "size": 1474560,
-    "machines": [
-      "bbg98"
-    ],
-    "source": "reference/floppy-images/bbg/游戏类/98专用/GAM01.IMG",
-    "blob": "2faf370d75beef9625da8df215333354c645aae1"
-  },
-  {
-    "file": "bbg/learn-dos.img",
-    "label": "轻轻松松学 DOS V2.0",
-    "category": "学习",
-    "size": 1474560,
-    "machines": [
-      "bbg98",
-      "bbg1"
-    ],
-    "source": "reference/floppy-images/bbg/学习类/004.IMG",
-    "blob": "6bce24971340eda857b3367754e32bf0d49f9fba"
-  },
-  {
-    "file": "bung/drpcjr-dos.ima",
-    "label": "Dr.PC Jr. DOS",
-    "category": "系统",
-    "size": 1474560,
-    "machines": [
-      "bung"
-    ],
-    "source": "reference/floppy-images/bung/DrPCJrDOS.IMA",
-    "blob": "b16333ae35b32d4dabddc7f312630c0ec95dddad"
-  },
-  {
-    "file": "bung/drpcjr-games.img",
-    "label": "Dr.PC Jr. 游戏盘",
-    "category": "游戏",
-    "size": 1474560,
-    "machines": [
-      "bung"
-    ],
-    "source": "reference/floppy-images/bung/邦谷DrPCJr-Games.img",
-    "blob": "6204efc1cdd682d11c4c9da64bcacbb738b3c2dc"
+    "source": "reference/floppy-images/pec9588/新建磁盘镜像.dsk",
+    "blob": "775437abef3e27ebf0552ea89f70fa5a55d9eb5a"
   },
   {
     "file": "sb97/sb97-01.ima",
@@ -227,89 +365,5 @@
     ],
     "source": "reference/floppy-images/sb97/02.IMA",
     "blob": "2b958313ba40b459f7c4ec991e78a259480787da"
-  },
-  {
-    "file": "sb2000/sb2000-demo.img",
-    "label": "SB-2000 系统演示",
-    "category": "系统",
-    "size": 1474560,
-    "machines": [
-      "sb2000"
-    ],
-    "source": "reference/floppy-images/sb2000/FLPPY00-系统演示.img",
-    "blob": "69e9aa643d594096261e3aa1795f26fdecc3d584"
-  },
-  {
-    "file": "sb2000/sb2000-wps.img",
-    "label": "SB-2000 WPS 文字处理",
-    "category": "办公",
-    "size": 1474560,
-    "machines": [
-      "sb2000"
-    ],
-    "source": "reference/floppy-images/sb2000/FLPPY01-WPS文字处理系统.img",
-    "blob": "60a77239c75f486a20cf8016c2d8e8f728f51e57"
-  },
-  {
-    "file": "pec9588/pyramid-blank.dsk",
-    "label": "金字塔空白磁盘镜像",
-    "category": "工具",
-    "size": 143360,
-    "machines": [
-      "pec9588",
-      "pec586"
-    ],
-    "source": "reference/floppy-images/pec9588/新建磁盘镜像.dsk",
-    "blob": "775437abef3e27ebf0552ea89f70fa5a55d9eb5a"
-  },
-  {
-    "file": "apple2/dos33.dsk",
-    "label": "Apple DOS 3.3 系统盘",
-    "category": "系统",
-    "size": 143360,
-    "machines": [
-      "apple2",
-      "apple2plus",
-      "apple2e",
-      "apple2ee"
-    ],
-    "source": "reference/floppy-images/apple2/Apple II/操作系统与系统盘/DOS 3.3 系统盘.DSK",
-    "blob": "d10d896100709411ec04ce1d1f604f039005d937"
-  },
-  {
-    "file": "cec1/diskcopy.dsk",
-    "label": "磁盘复制（DISKCOPY）",
-    "category": "工具",
-    "size": 163840,
-    "machines": [
-      "cec1"
-    ],
-    "source": "reference/floppy-images/apple2/CEC-I/DISKCOPY.dsk",
-    "blob": "aa87932d46e0d1eea1b4539b7aa93b96f0e0f802"
-  },
-  {
-    "file": "cec1/gwx6502hb.dsk",
-    "label": "GWX6502HB",
-    "category": "工具",
-    "size": 143360,
-    "machines": [
-      "cec1"
-    ],
-    "source": "reference/floppy-images/apple2/CEC-I/GWX6502HB.dsk",
-    "blob": "6067e4bcbcf9f2f2c9a56730c9a6a79131046377"
-  },
-  {
-    "file": "yuxing/english-pictures.img",
-    "label": "看图学英语",
-    "category": "学习",
-    "size": 1474560,
-    "machines": [
-      "yuxingc",
-      "yuxingd",
-      "yuxing98",
-      "yuxingf"
-    ],
-    "source": "reference/floppy-images/yuxing/学习软件/看图学英语.IMG",
-    "blob": "edbe08eaa553ce9f2e07ba8329dc6d6ffdfa997d"
   }
 ]

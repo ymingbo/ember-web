@@ -36,6 +36,12 @@
  *       $5600-$56FF：接着 5.25 英寸软驱控制器时（只有 PEC-9588），整页是软驱控制器的 16 个寄存器，
  *         地址的低 4 位是寄存器号，每 16 字节镜像一次（磁盘操作系统用 $5610-$561F），
  *         见 logic/hardware/disk2/disk2.hpp；写入同时也存进 reg6；调试读不碰软驱控制器；
+ *       PEC-9388 与 PEC-9588 另有两个扩展槽（槽 2、槽 3）：reg0 位 4 为 1 时位 5 选槽 2、位 6 选槽 3，
+ *         卡占整个 $8000-$FFFF，按 reg0 位 2-0 选 32K 页，页号超出卡的大小时 2 的幂大小的卡按大小回绕、
+ *         其余的卡读最后一页；空槽读开放总线；PEC-9588 插着卡时名称表的镜像由卡决定：
+ *         reg0 位 3 为 1 是垂直镜像，为 0 是水平镜像；
+ *       PEC-9388 的保护芯片：写 $5400 页（reg 序号 4）按值的位 7、6、4 推进一个状态机，
+ *         读 $5000-$5FFF 时在位 2-0 给出应答，位 3 与位 5 是两个锁存，位 4、6、7 是开放总线；
  *       上电后寄存器为 0，存储清零。
  * ------------------------------------------------------------------------
  */
@@ -45,10 +51,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/parallel-port.hpp"
+#include "contracts/hardware/slot-cards.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "logic/hardware/disk2/disk2.hpp"
 #include "logic/hardware/mapper-chips/bitmap-text/bitmap-text.hpp"
@@ -59,18 +69,26 @@ namespace ember::bootstrap {
 class PyramidBoard final {
  public:
   /** 主板型号：决定程序窗口的规则。 */
-  enum class Model : std::uint8_t { Pec9588, Pec586 };
+  enum class Model : std::uint8_t { Pec9588, Pec586, Pec9388 };
+
+  /** 扩展槽的个数（槽 2 与槽 3）。 */
+  static constexpr std::size_t SLOT_COUNT = 2;
+  /** ROM 卡的页大小（字节）：卡按 32K 一页读。 */
+  static constexpr std::size_t CARD_BANK_SIZE = 32 * 1024;
+  /** 能插进扩展槽的 ROM 卡的最大大小：不超过 4MB。 */
+  static constexpr std::size_t CARD_MAX_SIZE = 4 * 1024 * 1024;
 
   /** 程序 ROM 的容量（字节）。 */
   static constexpr std::size_t ROM_SIZE = 512 * 1024;
   /** 一个 8K 页的大小。 */
-  static constexpr std::size_t WINDOW_PAGE_SIZE = 8 * 1024;
+  /* 不叫 PAGE_SIZE：Emscripten 的 bits/limits.h 把 PAGE_SIZE 定义成宏。 */
+  static constexpr std::size_t BANK_PAGE_SIZE = 8 * 1024;
   /** ROM 的 8K 页数。 */
-  static constexpr std::size_t PAGE_COUNT = ROM_SIZE / WINDOW_PAGE_SIZE;
+  static constexpr std::size_t PAGE_COUNT = ROM_SIZE / BANK_PAGE_SIZE;
   /** 程序窗口的页数（$8000-$FFFF）。 */
   static constexpr std::size_t WINDOW_COUNT = 4;
   /** 启动映像的容量（字节）。 */
-  static constexpr std::size_t BOOT_IMAGE_SIZE = WINDOW_PAGE_SIZE * WINDOW_COUNT;
+  static constexpr std::size_t BOOT_IMAGE_SIZE = BANK_PAGE_SIZE * WINDOW_COUNT;
   /** 工作 RAM 的容量（字节），在 $6000-$7FFF。 */
   static constexpr std::size_t WORK_RAM_SIZE = 8 * 1024;
   /** 字符 RAM 的容量（字节）。 */
@@ -82,9 +100,22 @@ class PyramidBoard final {
 
   /** CPU 地址对应的存储位置。 */
   struct CpuLocation {
-    enum class Kind : std::uint8_t { None, Register, Rom, BootImage, WorkRam };
+    enum class Kind : std::uint8_t { None, Register, Rom, BootImage, WorkRam, SlotCard, OpenBus };
     Kind kind{Kind::None};
     std::size_t offset{0};
+    /** 槽里的卡（SlotCard）：0 是槽 2，1 是槽 3。 */
+    unsigned card{0};
+  };
+
+  /** 一个扩展槽里的 ROM 卡。 */
+  struct SlotRom {
+    bool present{false};
+    /** 卡文件名（卡目录里的 .rom 文件）。 */
+    std::string file;
+    /** 文件内容的 CRC-32。 */
+    std::uint32_t crc{0};
+    /** 卡的内容，补 $FF 到 32K 的整数倍。 */
+    std::vector<std::uint8_t> rom;
   };
 
   /**
@@ -94,9 +125,12 @@ class PyramidBoard final {
    * @param printer 并口打印机，必须活到主板销毁；为空时没有接打印机：数据丢弃、就绪线读 0。
    * @param disk2 5.25 英寸软驱控制器，必须活到主板销毁；
    *   为空时没有接软驱：$5600-$56FF 读到开放总线。
-   * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
+   * @param cards 扩展槽配置：槽 2、槽 3 里的 ROM 卡（只有 PEC-9388 与 PEC-9588 有扩展槽，其余型号忽略）；
+   *   cards.source 用来在读档时把存档里记下的卡换回来。
+   * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对，或卡不合格。
    */
-  PyramidBoard(Model model, std::vector<std::uint8_t> rom, contracts::hardware::TapeLine& tape, contracts::hardware::ParallelPort* printer = nullptr, logic::hardware::Disk2* disk2 = nullptr);
+  PyramidBoard(Model model, std::vector<std::uint8_t> rom, contracts::hardware::TapeLine& tape, contracts::hardware::ParallelPort* printer = nullptr, logic::hardware::Disk2* disk2 = nullptr,
+               const contracts::hardware::SlotCardConfig& cards = {});
 
   PyramidBoard(const PyramidBoard&) = delete;
   PyramidBoard& operator=(const PyramidBoard&) = delete;
@@ -114,6 +148,18 @@ class PyramidBoard final {
 
   /* 调试与测试用 */
   [[nodiscard]] Model model() const { return model_; }
+  /** 这个型号有扩展槽（PEC-9388 与 PEC-9588）。 */
+  [[nodiscard]] bool hasSlots() const { return model_ != Model::Pec586; }
+  /** 是 PEC-9588 的系统汉字卡（磁带在 $4016）。 */
+  [[nodiscard]] bool systemCard() const { return systemCard_; }
+  /** 槽 index + 2 里的卡（index 为 0 或 1）。 */
+  [[nodiscard]] const SlotRom& slotCard(std::size_t index) const { return slots_[index]; }
+  /** 有卡占着 $8000-$FFFF。 */
+  [[nodiscard]] bool cardActive() const { return cardActive_; }
+  /** 保护芯片此刻的应答与两个锁存（只有 PEC-9388 有）。 */
+  [[nodiscard]] std::uint8_t chipAnswer() const { return chipAnswer_; }
+  [[nodiscard]] bool chipBit3() const { return chipBit3_; }
+  [[nodiscard]] bool chipBit5() const { return chipBit5_; }
   [[nodiscard]] const std::vector<std::uint8_t>& rom() const { return rom_; }
   [[nodiscard]] const std::array<std::uint8_t, BOOT_IMAGE_SIZE>& bootImage() const { return bootImage_; }
   [[nodiscard]] const std::vector<std::uint8_t>& workRam() const { return workRam_; }
@@ -126,7 +172,7 @@ class PyramidBoard final {
   [[nodiscard]] bool textMode() const { return text_.bitmapMode(); }
   /** 打印机就绪：接着打印机且打印机不忙。 */
   [[nodiscard]] bool printerReady() const { return printer_ != nullptr && printer_->busyN(); }
-  [[nodiscard]] bool horizontalMirroring() const { return (registers_[0] & MIRROR_MASK) == MIRROR_MASK; }
+  [[nodiscard]] bool horizontalMirroring() const { return cardActive_ && model_ == Model::Pec9588 ? (registers_[0] & 0x08) == 0 : (registers_[0] & MIRROR_MASK) == MIRROR_MASK; }
   /** CPU 地址当前对应的存储位置。 */
   [[nodiscard]] CpuLocation locate(std::uint16_t address) const;
   /** PPU 地址（$0000-$3EFF）当前对应的位置：图案区给字符 RAM 的偏移，名称表给显存偏移。 */
@@ -140,10 +186,14 @@ class PyramidBoard final {
   /** 位 3 与位 4 同时为 1 时名称表水平镜像。 */
   static constexpr std::uint8_t MIRROR_MASK = 0x18;
 
-  /** 程序窗口里的一个 8K 页指向 ROM 或启动映像的哪一页。 */
+  /** 程序窗口里的一个 8K 页指向 ROM、启动映像、扩展槽的卡或开放总线的哪一页。 */
   struct WindowPage {
     bool bootImage{false};
     std::size_t offset{0};
+    /** 指向槽 index + 2 里的卡（0 或 1）；-1 表示不是卡。 */
+    int card{-1};
+    /** 空槽：读开放总线。 */
+    bool open{false};
   };
 
   /** CPU 侧：$4020-$FFFF。 */
@@ -177,6 +227,12 @@ class PyramidBoard final {
   void applyRegisters();
   void applyWindows9588();
   void applyWindows586();
+  /** 把四个窗口设成槽 index + 2 的卡的第 bank 个 32K 页，空槽设成开放总线。 */
+  void mapSlot(std::size_t index, std::size_t bank);
+  /** 保护芯片：写 $54xx 推进状态机。 */
+  void chipWrite(std::uint8_t value);
+  /** 读档时按存档记下的卡换卡：与当前不同时从卡文件来源读回，内容的 CRC-32 必须相同。 */
+  void restoreSlot(std::size_t index, bool present, const std::string& file, std::uint32_t crc);
   /** 把窗口 first 与 first+1 设成 ROM 的一个 16K 块。 */
   void setRomBlock(std::size_t first, std::size_t block);
   void setRomPage(std::size_t window, std::size_t page);
@@ -189,6 +245,17 @@ class PyramidBoard final {
   contracts::hardware::TapeLine& tape_;
   contracts::hardware::ParallelPort* printer_;
   logic::hardware::Disk2* disk2_;
+  /** 读档时读卡文件的来源。 */
+  std::shared_ptr<const contracts::hardware::CardRomSource> cardSource_;
+  /** 是 PEC-9588 的系统汉字卡。 */
+  bool systemCard_{false};
+  std::array<SlotRom, SLOT_COUNT> slots_{};
+  bool cardActive_{false};
+  /** 保护芯片的状态：步数、应答、两个锁存。 */
+  std::uint8_t chipStep_{0};
+  std::uint8_t chipAnswer_{0};
+  bool chipBit3_{true};
+  bool chipBit5_{true};
 
   CpuSide cpuSide_{*this};
   VideoSide videoSide_{*this};

@@ -54,3 +54,18 @@ ihw-sample/
 ihw-sample-2026-12-10.tar.gz
 regression-w3.16.27/
 yuxing-images-catalog-20261215.zip
+
+# ---- 本次发布新增忽略（2026-12-21）----
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 本地临时/回收站
+trash/
+
+# 基准测试编译产物（保留源码）
+scripts/bench/build-*/
+scripts/bench/run/
+
+# 工作区内散落的本地测试包（正式包在 dist-packages/）
+ember-web/*.zip

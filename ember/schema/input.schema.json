@@ -124,16 +124,16 @@
       "errors": []
     },
     "mouse": {
-      "description": "鼠标事件，交给机器；坐标单位是标准帧（256x240）的像素，省略的数值按 0 处理。",
+      "description": "鼠标事件，交给机器。机器的鼠标是相对位移设备：移动光标必须给 dx、dy（逐步给，每步几个像素、间隔约一帧以上），只给 x、y 不会产生任何移动。位移与坐标单位是标准帧（256x240）的像素，省略的数值按 0 处理。",
       "debugOnly": true,
       "params": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["move", "down", "up", "wheel", "leave"], "description": "事件种类" },
-          "x": { "type": "number", "description": "指针在标准帧上的横坐标，可以超出画面范围" },
-          "y": { "type": "number", "description": "指针在标准帧上的纵坐标，可以超出画面范围" },
-          "dx": { "type": "number", "description": "相对上一次事件的横向位移" },
-          "dy": { "type": "number", "description": "相对上一次事件的纵向位移" },
+          "kind": { "type": "string", "enum": ["move", "down", "up", "wheel", "leave"], "description": "事件种类；move 移动光标要给 dx、dy，down、up 只改按键状态" },
+          "x": { "type": "number", "description": "指针在标准帧上的横坐标，仅供界面与 mapper 脚本参考，不驱动机器光标移动（移动用 dx）" },
+          "y": { "type": "number", "description": "指针在标准帧上的纵坐标，仅供界面与 mapper 脚本参考，不驱动机器光标移动（移动用 dy）" },
+          "dx": { "type": "number", "description": "横向位移（像素，右为正），机器光标按它移动；一次给大位移会被限幅，逐步给" },
+          "dy": { "type": "number", "description": "纵向位移（像素，下为正），机器光标按它移动；一次给大位移会被限幅，逐步给" },
           "buttons": { "type": "integer", "minimum": 0, "maximum": 7, "description": "当前按住的按键位：1 左键、2 右键、4 中键" },
           "wheel": { "type": "number", "description": "滚轮的滚动量，向下为正，只有 wheel 事件用" }
         },

@@ -13,7 +13,7 @@ class Forum:
         self.path = directory / ("board.sqlite3" if board else "forum.sqlite3") if directory else None
         if self.path:
             directory.mkdir(parents=True, exist_ok=True)
-            with closing(sqlite3.connect(self.path)) as db, db:
+            with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
                 db.execute("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, author TEXT NOT NULL, "
                            "title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
                 if not any(column[1] == "reply_to" for column in db.execute("PRAGMA table_info(posts)")):
@@ -24,7 +24,7 @@ class Forum:
     def posts(self):
         if self.path is None:
             return []
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute("SELECT posts.*, filename AS attachment_name, length(data) AS attachment_size "
                                                     "FROM posts LEFT JOIN post_attachments ON post_id = posts.id "
@@ -33,13 +33,13 @@ class Forum:
     def attachment(self, post_id):
         if self.path is None:
             return None
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
             return db.execute("SELECT filename, data FROM post_attachments JOIN posts ON posts.id = post_id "
                               "WHERE posts.id = ?", (post_id,)).fetchone()
 
     def attach(self, author, post_id, filename, data):
         filename = Mailbox.validate_attachment(filename, data)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             row = db.execute("INSERT OR IGNORE INTO post_attachments(post_id,filename,data) "
                              "SELECT id, ?, ? FROM posts WHERE id = ? AND author = ?",
                              (filename, data, post_id, author))
@@ -63,7 +63,7 @@ class Forum:
         if self.path is None:
             raise RuntimeError("论坛尚未配置持久化目录")
         created = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             if reply_to is not None and db.execute("SELECT 1 FROM posts WHERE id = ?", (reply_to,)).fetchone() is None:
                 raise ValueError("原帖已不存在")
             row = db.execute("INSERT INTO posts(author,title,body,created,reply_to) VALUES(?,?,?,?,?)",

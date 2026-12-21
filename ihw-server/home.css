@@ -145,17 +145,20 @@ dialog .muted, dialog [role='status'] { font-size: 13px; color: var(--muted); }
 .service-text, .mail-list { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--line); background: #fffaf0; }
 #internet-links { padding-left: 18px; }
 #internet-links button { text-align: start; color: var(--teal); background: none; border: none; text-decoration: underline; cursor: pointer; }
-.mail-tabs { display: flex; gap: 8px; }
 .mail-list { max-height: 42dvh; overflow: auto; margin: 10px 0; }
 .mail-list details + details { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 9px; }
 .mail-list p { margin: 6px 0 0; }
 
-#site-user { color: #f2cc8d; font-family: var(--mono); }
+#site-user {
+  /* 登录名可点开账号管理：与导航其他按钮同为透明底（浏览器默认白底配金色字太难读） */
+  background: transparent; border: 1px solid transparent; padding: 0;
+  color: #f2cc8d; font-family: var(--mono); cursor: pointer; font-size: 13px;
+}
+#site-user:hover { text-decoration: underline; text-underline-offset: 4px; }
 #site-status { color: var(--muted); margin: 12px 0 0; }
 .service-login { margin-top: 12px; }
 
 #world-dialog:has(#software-gallery:not([hidden])) { width: min(840px, calc(100% - 28px)); }
-#open-board { margin-top: 10px; }
 .disk-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; }
 .disk-filters label { min-width: 0; font-size: 14px; }
 #disk-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 12px; }
@@ -174,4 +177,40 @@ dialog .muted, dialog [role='status'] { font-size: 13px; color: var(--muted); }
   .disk-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
   .disk-filters label:first-child { grid-column: 1 / -1; }
   .disk-filters input, .disk-filters select { font-size: 16px; }
+}
+
+/* 注销账号：危险操作视觉（按钮 + 弹窗警告） */
+.nav-danger { color: #ffcbc1; border-color: #95655b; }
+.nav-danger:hover { border-color: #ffbcb2; color: #ffbcb2; }
+.danger-btn { background: #452c29; color: #ffcbc1; border-color: #95655b; }
+.danger-btn:hover { border-color: #ffbcb2; }
+#delete-warning { margin: 0 0 12px; line-height: 1.6; color: #ffd9d2; }
+
+
+.module-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.module-toolbar .btn { font-size: 13px; text-decoration: none; }
+.module-toolbar button[aria-pressed='true'] { background: #163f3e; outline: 2px solid #719782; outline-offset: -3px; }
+.btn:disabled { opacity: .55; cursor: default; }
+#forum-dialog, #mail-dialog, #internet-dialog { width: min(860px, calc(100% - 28px)); }
+.forum-layout, .mail-layout, .internet-content { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+#forum-posts, .forum-compose, .mail-layout > details, #internet-related { padding: 12px; border: 1px solid var(--line); background: #fffaf0; min-width: 0; }
+#forum-posts, .mail-list { max-height: 52dvh; overflow: auto; margin: 0; }
+#forum-posts details:first-child { padding-top: 0; }
+#forum-posts details:last-child { border-bottom: 0; padding-bottom: 0; }
+#forum-posts summary, .mail-layout summary { cursor: pointer; font-weight: 700; }
+#forum-author { margin-top: 0; }
+#internet-content:has(#internet-related[hidden]) { grid-template-columns: minmax(0, 1fr); }
+#internet-related h3 { margin: 0; font-size: 15px; }
+#internet-links { margin-bottom: 0; overflow-wrap: anywhere; }
+#internet-links button { padding-block: 4px; }
+#stock-text { overflow-x: auto; white-space: pre; }
+.chat-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.chat-controls .chat-recipient { grid-template-columns: auto minmax(0, 1fr); }
+.chat-controls .muted { grid-column: 1 / -1; }
+.disk-body summary { color: var(--teal); cursor: pointer; font-size: 12px; }
+@media (max-width: 600px) {
+  .service-dialog { padding: 12px; }
+  .forum-layout, .mail-layout, .internet-content, .chat-controls { grid-template-columns: minmax(0, 1fr); }
+  #forum-posts, .mail-list { max-height: 36dvh; }
+  .service-dialog input, .service-dialog select, .service-dialog textarea { font-size: 16px; }
 }

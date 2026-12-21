@@ -41,7 +41,7 @@ constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 /* ---------------------------------------------------------------- 装配 */
 
 CecMachine::CecMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
-                         hw::PrinterOutput* printerOutput, bool withZ80Card, bool withRamCard, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB, CecModel model)
+                         hw::PrinterOutput* printerOutput, const hw::SlotCardConfig& cards, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB, CecModel model)
     : cartridgeIrq_(irq_),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       floppyB_(floppyDriveB != nullptr ? std::move(floppyDriveB) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
@@ -50,7 +50,8 @@ CecMachine::CecMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::har
       printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, hardware::printerTimeoutTicks(MASTER_CLOCK_HZ)) : nullptr),
       parallel_(printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : static_cast<hw::ParallelPort&>(nullParallel_)),
       disk_(scheduler_, DISK_BIT_TICKS, DISK_MOTOR_OFF_TICKS, logic::hardware::disk2::appleFormatOf),
-      board_(std::move(rom), scheduler_, keyboard_, disk_, speaker_, *tapeDeck_, parallel_, CPU_TICKS_PER_CYCLE, model),
+      slots_(1, AppleCardContext{cpuBus_, scheduler_, parallel_, nullptr, nullptr, true, Z80_TICKS_PER_TSTATE}),
+      board_(std::move(rom), scheduler_, keyboard_, disk_, speaker_, *tapeDeck_, slots_, CPU_TICKS_PER_CYCLE, model),
       video_(scheduler_, board_, MASTER_TICKS_PER_LINE, LINE_STRETCH_TICKS),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
@@ -60,16 +61,11 @@ CecMachine::CecMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::har
   cpu_.setCycleTicks([this] { return scheduler_.now() % MASTER_TICKS_PER_LINE >= (CYCLES_PER_LINE - 1) * CPU_TICKS_PER_CYCLE ? CPU_TICKS_PER_CYCLE + LINE_STRETCH_TICKS : CPU_TICKS_PER_CYCLE; });
   board_.setVideo(video_);
   video_.setCharacterRom(cec_charset::TEXT_CHARSET);
-  if (withZ80Card) {
-    /* Z80 每个 T 状态占 7 个主时钟拍；CEC-I 的扩展槽是槽 1，卡挂 $C1xx 的写。 */
-    z80Card_.emplace(cpuBus_, scheduler_, 1, 7);
-    board_.setZ80Card(&*z80Card_);
-    cpu_.setYield([this] { return z80Card_->z80Active(); });
-  }
-  if (withRamCard) {
-    ramCard_.emplace(4);
-    board_.setRamCard(&*ramCard_);
-  }
+  slots_.apply(cards);
+  cpu_.setYield([this] {
+    const Z80Card* z80 = slots_.z80();
+    return z80 != nullptr && z80->z80Active();
+  });
   debug_.setVideoPosition([this] { return hw::VideoPosition{video_.frameCount(), video_.scanline(), 0}; });
   cpuBus_.mount(0x0000, 0xFFFF, board_);
   disk_.attachDrive(floppy_.get(), 0);
@@ -102,8 +98,7 @@ void CecMachine::powerOn() {
   board_.reset(true);
   disk_.reset(true);
   video_.reset(true);
-  if (z80Card_) z80Card_->reset();
-  if (ramCard_) ramCard_->powerOn();
+  slots_.powerOn();
   poweredOn_ = true;
   debug_.clearStopState();
   cpu_.reset(true);
@@ -123,8 +118,7 @@ void CecMachine::softReset() {
   board_.reset(false);
   disk_.reset(false);
   video_.reset(false);
-  if (z80Card_) z80Card_->reset();
-  if (ramCard_) ramCard_->reset();
+  slots_.reset();
   cpu_.reset(false);
   debug_.clearStopState();
 }
@@ -133,8 +127,8 @@ void CecMachine::advanceCpu(hw::MasterTime ticks) {
   const hw::MasterTime end = scheduler_.now() + ticks;
   while (scheduler_.now() < end) {
     const hw::MasterTime remain = end - scheduler_.now();
-    if (z80Card_ && z80Card_->z80Active()) {
-      z80Card_->runZ80(remain);
+    if (Z80Card* z80 = slots_.z80(); z80 != nullptr && z80->z80Active()) {
+      z80->runZ80(remain);
     } else {
       const hw::MasterTime cycles = (remain + CPU_TICKS_PER_CYCLE - 1) / CPU_TICKS_PER_CYCLE;
       cpu_.run(static_cast<std::uint32_t>(cycles));
@@ -152,8 +146,8 @@ void CecMachine::runFrame() {
   const std::uint64_t target = video_.frameCount() + 1;
   while (video_.frameCount() < target) {
     if (debug_.stopAtExecuteBreakpoint()) return;
-    if (z80Card_ && z80Card_->z80Active()) {
-      z80Card_->runZ80(MASTER_TICKS_PER_LINE);
+    if (Z80Card* z80 = slots_.z80(); z80 != nullptr && z80->z80Active()) {
+      z80->runZ80(MASTER_TICKS_PER_LINE);
       if (debug_.hasPendingHit()) return;
       continue;
     }
@@ -185,8 +179,6 @@ std::vector<std::uint8_t> CecMachine::saveState() const {
   out.text(std::string(CEC_STATE_MACHINE));
   out.i64(scheduler_.now());
   out.u64(scheduler_.nextEventId());
-  out.boolean(z80Card_.has_value());
-  out.boolean(ramCard_.has_value());
   saveFloppyIdentity(out, *floppy_);
   saveFloppyIdentity(out, *floppyB_);
   saveTapeIdentity(out, *tapeDeck_);
@@ -201,8 +193,7 @@ std::vector<std::uint8_t> CecMachine::saveState() const {
   board_.saveState(out);
   video_.saveState(out);
   cpu_.saveState(out);
-  if (z80Card_) z80Card_->saveState(out);
-  if (ramCard_) ramCard_->saveState(out);
+  slots_.saveState(out);
   return out.take();
 }
 
@@ -212,14 +203,10 @@ void CecMachine::loadState(std::span<const std::uint8_t> state) {
   if (in.text() != CEC_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是中华学习机的存档");
   const hw::MasterTime now = in.i64();
   const hw::EventId nextEventId = in.u64();
-  /* 插的卡必须与存档时一致；这些检查也在改动任何状态之前。 */
-  const bool withZ80Card = in.boolean();
-  const bool withRamCard = in.boolean();
-  if (withZ80Card != z80Card_.has_value() || withRamCard != ramCard_.has_value()) throw hw::StateReader::corrupt("Z80 卡或汉卡的插法与存档不同");
   checkFloppyIdentity(in, *floppy_, "软驱 A");
   checkFloppyIdentity(in, *floppyB_, "软驱 B");
   parallel_.reset();
-  board_.resetPrinter();
+  slots_.discardPrinterOutput();
   tapeDeck_->unbind(scheduler_);
   const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
   scheduler_.restoreClock(now, nextEventId);
@@ -234,8 +221,7 @@ void CecMachine::loadState(std::span<const std::uint8_t> state) {
   board_.loadState(in);
   video_.loadState(in);
   cpu_.loadState(in);
-  if (z80Card_) z80Card_->loadState(in);
-  if (ramCard_) ramCard_->loadState(in);
+  slots_.loadState(in);
   in.finish();
   tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
@@ -247,7 +233,15 @@ void CecMachine::loadState(std::span<const std::uint8_t> state) {
 
 void CecMachine::setButtons(unsigned port, std::uint8_t buttons) {
   if (port >= 1) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "中华学习机只有 1 个手柄口，编号为 0");
-  board_.setPaddles(buttons);
+  board_.setPaddles(ports_.padPlugged(0) ? buttons : 0);
+}
+
+/** 游戏接口上不是手柄时按键不再送进去；打印卡上没有打印机时打印卡读到没有打印机。 */
+void CecMachine::setPortDevice(std::string_view port, std::string_view device) {
+  if (port != hw::PORT_PAD1 && port != hw::PORT_PARALLEL) return;
+  ports_.set(port, device);
+  if (!ports_.padPlugged(0)) board_.setPaddles(0);
+  if (printer_ != nullptr) printer_->setConnected(ports_.has(hw::DEVICE_PRINTER));
 }
 
 /* ---------------------------------------------------------------- 输入 */
@@ -267,7 +261,7 @@ std::vector<hw::MemorySpace> CecMachine::memorySpaces() const {
       {"board.rom", "ROM 文件原样：U7（32K）、U35（32K），接了汉字字库时后面是 U33（128K）与 U34（128K），只读", board_.rom().size(), false},
       {"board.font", "内置汉字字库（256K，只读，没有接 U33、U34 时汉字程序读这份）", cec_font::FONT_SIZE, false},
   };
-  if (ramCard_) spaces.push_back({"board.ramCard", "汉卡的内存（128K，8 块×16K，上电预装字库）", RamCard128::MEMORY_SIZE, true});
+  slots_.appendSpaces(spaces);
   if (board_.hasAuxiliaryRam()) {
     spaces.push_back({"board.aux", "辅存（256K，四个 64K 的体，体号乘 64K 加 CPU 地址）", CecBoard::AUX_SIZE, true});
     spaces.push_back({"board.auxLanguageCard", "辅存的语言卡存储（16K，布局同 board.languageCard，不分体）", CecBoard::LANGUAGE_CARD_SIZE, true});
@@ -287,8 +281,6 @@ void CecMachine::readMemory(std::string_view space, std::uint32_t address, std::
     copyFrom(board_.ram());
   } else if (space == "board.languageCard") {
     copyFrom(board_.languageCard());
-  } else if (space == "board.ramCard" && ramCard_) {
-    copyFrom(ramCard_->memory());
   } else if (space == "board.aux" && board_.hasAuxiliaryRam()) {
     copyFrom(board_.aux());
   } else if (space == "board.auxLanguageCard" && board_.hasAuxiliaryRam()) {
@@ -298,6 +290,8 @@ void CecMachine::readMemory(std::string_view space, std::uint32_t address, std::
   } else if (space == "board.font") {
     checkRange(space, cec_font::FONT_SIZE, address, out.size());
     std::copy_n(cec_font::HANZI_FONT.begin() + address, out.size(), out.begin());
+  } else if (slots_.readSpace(space, address, out)) {
+    /* 槽里的卡的存储已经读出。 */
   } else {
     unknownSpace(space);
   }
@@ -317,8 +311,6 @@ void CecMachine::writeMemory(std::string_view space, std::uint32_t address, std:
     copyTo(board_.ram());
   } else if (space == "board.languageCard") {
     copyTo(board_.languageCard());
-  } else if (space == "board.ramCard" && ramCard_) {
-    copyTo(ramCard_->memory());
   } else if (space == "board.aux" && board_.hasAuxiliaryRam()) {
     copyTo(board_.aux());
   } else if (space == "board.auxLanguageCard" && board_.hasAuxiliaryRam()) {
@@ -327,6 +319,8 @@ void CecMachine::writeMemory(std::string_view space, std::uint32_t address, std:
     throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.rom 是只读的");
   } else if (space == "board.font") {
     throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.font 是只读的");
+  } else if (slots_.writeSpace(space, address, bytes)) {
+    /* 槽里的卡的存储已经写入。 */
   } else {
     unknownSpace(space);
   }
@@ -341,8 +335,8 @@ hw::AddressTarget CecMachine::resolve(std::string_view space, std::uint32_t addr
       return {"ram", "board.ram", where.offset, "主存"};
     case CecBoard::Location::Kind::LanguageCard:
       return {"ram", "board.languageCard", where.offset, "语言卡存储"};
-    case CecBoard::Location::Kind::RamCard:
-      return {"ram", "board.ramCard", where.offset, "汉卡内存"};
+    case CecBoard::Location::Kind::CardHigh:
+      return slots_.describeHigh(where.slot, static_cast<std::uint16_t>(address));
     case CecBoard::Location::Kind::AuxRam:
       return {"ram", "board.aux", where.offset, "辅存（当前选中的体）"};
     case CecBoard::Location::Kind::AuxLanguageCard:
@@ -350,11 +344,11 @@ hw::AddressTarget CecMachine::resolve(std::string_view space, std::uint32_t addr
     case CecBoard::Location::Kind::Rom:
       return {"rom", "board.rom", where.offset, "ROM（U7 低 16K 是 LOGO、高 16K 是监控与 CEC-BASIC，U35 低 16K 是汉字表、高 16K 是汉字程序与槽 ROM，U33 与 U34 是汉字字库）"};
     case CecBoard::Location::Kind::Register:
-      return {"register", "board.registers", where.offset, "软开关与 I/O（$C000-$C0FF 与打印机接口卡的状态寄存器）"};
+      return {"register", "board.registers", where.offset, "软开关与 I/O（$C000-$C0FF）"};
     case CecBoard::Location::Kind::Font:
       return {"rom", "board.font", where.offset, "内置汉字字库（没有接 U33、U34 时）"};
-    case CecBoard::Location::Kind::PrinterRom:
-      return {"none", "", 0, "打印机接口卡的驱动程序（槽 1）"};
+    case CecBoard::Location::Kind::CardRom:
+      return slots_.describeSlotRom(where.slot, where.offset);
     case CecBoard::Location::Kind::None:
       break;
   }
@@ -362,15 +356,16 @@ hw::AddressTarget CecMachine::resolve(std::string_view space, std::uint32_t addr
 }
 
 std::vector<std::string> CecMachine::stateModules() const {
-  if (z80Card_) return {"cpu", "z80", "board", "disk"};
+  if (slots_.z80() != nullptr) return {"cpu", "z80", "board", "disk"};
   return {"cpu", "board", "disk"};
 }
 
 std::vector<hw::StateField> CecMachine::readState(std::string_view module) const {
   if (module == "cpu") return debug_.readCpuState();
-  if (module == "z80" && z80Card_) {
-    const auto r = z80Card_->core().registers();
-    return {field("active", z80Card_->z80Active() ? 1 : 0, "Z80 是否活动（6502 挂起）"),
+  if (module == "z80" && slots_.z80() != nullptr) {
+    const Z80Card& z80Card = *slots_.z80();
+    const auto r = z80Card.core().registers();
+    return {field("active", z80Card.z80Active() ? 1 : 0, "Z80 是否活动（6502 挂起）"),
             field("pc", r.pc, "程序计数器"),
             field("sp", r.sp, "栈指针"),
             field("af", (r.a << 8) | r.f, "A 与标志"),
@@ -418,8 +413,9 @@ std::vector<hw::StateField> CecMachine::readState(std::string_view module) const
 
 void CecMachine::writeState(std::string_view module, std::span<const hw::StateField> fields) {
   if (module == "board" || module == "disk") throw shared::CoreError(hw::ERROR_INVALID_STATE, std::string(module) + " 的状态只读");
-  if (module == "z80" && z80Card_) {
-    auto r = z80Card_->core().registers();
+  if (module == "z80" && slots_.z80() != nullptr) {
+    Z80Card& z80Card = *slots_.z80();
+    auto r = z80Card.core().registers();
     for (const auto& f : fields) {
       const auto v = static_cast<std::uint16_t>(f.value);
       if (f.name == "pc") r.pc = v;
@@ -431,7 +427,7 @@ void CecMachine::writeState(std::string_view module, std::span<const hw::StateFi
       else if (f.name == "ix") r.ix = v;
       else if (f.name == "iy") r.iy = v;
     }
-    z80Card_->core().setRegisters(r);
+    z80Card.core().setRegisters(r);
     return;
   }
   if (module != "cpu") throw shared::CoreError(hw::ERROR_INVALID_STATE, "没有这个状态模块：" + std::string(module));
@@ -442,8 +438,8 @@ hw::StepResult CecMachine::step(hw::StepUnit unit, std::uint64_t count, bool sto
   if (!poweredOn_ || count == 0) return {};
   return debug_.step(unit, count, stopAtBreakpoints,
                      {[&] {
-                       if (z80Card_ && z80Card_->z80Active()) {
-                         z80Card_->runZ80(7);  /* 一个 T 状态的预算：恰好跑一条 Z80 指令 */
+                       if (Z80Card* z80 = slots_.z80(); z80 != nullptr && z80->z80Active()) {
+                         z80->runZ80(7);  /* 一个 T 状态的预算：恰好跑一条 Z80 指令 */
                        } else {
                          cpu_.run(1);
                        }

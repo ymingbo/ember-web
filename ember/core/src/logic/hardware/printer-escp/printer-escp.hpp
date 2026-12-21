@@ -104,18 +104,16 @@ class PrinterEscp final : public contracts::hardware::ParallelPort, public contr
   [[nodiscard]] bool error() const override { return false; }
   [[nodiscard]] bool busyN() const override { return attached(); }
   void reset() override;
-  [[nodiscard]] bool attached() const override { return output_.model() != contracts::hardware::PrinterModel::None; }
+  [[nodiscard]] bool attached() const override { return connected_ && output_.model() != contracts::hardware::PrinterModel::None; }
 
   /* PrinterControl */
   [[nodiscard]] bool pageHasContent() const override { return pageOpen_ && hasInk_; }
   [[nodiscard]] bool pageSaved() const override { return pageHasContent() && previewed_ && !dirty_; }
   [[nodiscard]] std::uint64_t pagesOutput() const override { return pagesOutput_; }
-  /* 【Web 移植补丁】见 PrinterControl::headOffsetPixels。 */
-  [[nodiscard]] int headOffsetPixels() const override { return pageOpen_ ? pen_.y : 0; }
-  [[nodiscard]] std::uint32_t printActivity() const override {
-    return (static_cast<std::uint32_t>(feedCount_) << 16) | dotCount_;
-  }
+  [[nodiscard]] std::uint32_t activity() const override { return activity_; }
   void flushPage() override;
+  void setConnected(bool connected) override;
+  [[nodiscard]] bool connected() const override { return connected_; }
 
   /* EventListener */
   void onEvent(contracts::hardware::MasterTime when, std::uint32_t tag) override;
@@ -199,8 +197,9 @@ class PrinterEscp final : public contracts::hardware::ParallelPort, public contr
   std::size_t paramLength_{0};
   Pen pen_;
   bool resetLine_{false};
+  /** 打印机是否接在主机的端口上。 */
+  bool connected_{true};
 
-  std::uint16_t dotCount_{0}, feedCount_{0};
   bool pageOpen_{false};
   bool autoLineFeed_{false};
   bool hasInk_{false};
@@ -209,6 +208,7 @@ class PrinterEscp final : public contracts::hardware::ParallelPort, public contr
   /** 这张纸已经在撕纸位置输出过。 */
   bool previewed_{false};
   std::uint64_t pagesOutput_{0};
+  std::uint32_t activity_{0};
   /** 页长（像素）与跳过撕纸孔时页底留出的距离（像素，0 表示不跳过）。 */
   int pageLength_{DEFAULT_PAGE_LENGTH};
   int skipPerforation_{0};

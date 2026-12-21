@@ -38,6 +38,14 @@ constexpr std::size_t OAM_SIZE = 256;
 constexpr std::size_t PALETTE_SIZE = 32;
 /** PEC-9588 的打印机就绪线：读 $4017 的位 2。 */
 constexpr std::uint8_t PRINTER_READY_BIT_9588 = 0x04;
+/** PEC-9388 读 $4017 时键盘驱动的位：位 1、4、6。 */
+constexpr std::uint8_t KEY_BITS_9388 = 0x52;
+/** PEC-9388 的 CPU 里 $AB（LXA #imm）的常数。 */
+constexpr std::uint8_t LXA_MAGIC_9388 = 0xEE;
+/** PEC-9388 读 $4016 的位 7 是磁带输入；系统汉字卡读位 2 是输入、写位 1 是输出。 */
+constexpr std::uint8_t TAPE_INPUT_BIT_9388 = 0x80;
+constexpr std::uint8_t TAPE_INPUT_BIT_SYSTEM_CARD = 0x04;
+constexpr std::uint8_t TAPE_OUTPUT_BIT_SYSTEM_CARD = 0x02;
 
 /** 调色板的存储下标：$3F10、$3F14、$3F18、$3F1C 镜像 $3F00、$3F04、$3F08、$3F0C。 */
 std::size_t paletteSlot(std::uint32_t address) {
@@ -45,6 +53,13 @@ std::size_t paletteSlot(std::uint32_t address) {
   if ((index & 0x13U) == 0x10U) index &= ~std::size_t{0x10U};
   return index;
 }
+
+/** 槽 index + 2 里的 ROM 卡在调试里的空间名：board.slot2、board.slot3。 */
+std::string slotSpace(std::size_t index) { return "board.slot" + std::to_string(index + 2); }
+
+bool isSlotSpace(std::string_view space) { return space == "board.slot2" || space == "board.slot3"; }
+
+std::size_t slotIndexOf(std::string_view space) { return space == "board.slot2" ? 0 : 1; }
 
 }  /* namespace */
 
@@ -55,10 +70,28 @@ hw::BusRead PyramidMachine::PrinterReadyLine::read(std::uint16_t address) {
   return ready ? hw::driveBus(PRINTER_READY_BIT_9588, PRINTER_READY_BIT_9588) : hw::releaseBus();
 }
 
+void PyramidMachine::Pec9388KeyLines::write(std::uint16_t address, std::uint8_t value) {
+  if (address == hardware::PORT_4016_ADDRESS) keyboard_.write(value);
+}
+
+hw::BusRead PyramidMachine::Pec9388KeyLines::read(std::uint16_t address) {
+  if (address != hardware::PORT_4017_ADDRESS) return hw::releaseBus();
+  return hw::driveBus(keyboard_.read() != 0 ? KEY_BITS_9388 : std::uint8_t{0}, KEY_BITS_9388);
+}
+
+void PyramidMachine::TapeLine4016::write(std::uint16_t address, std::uint8_t value) {
+  if (address == hardware::PORT_4016_ADDRESS && outputMask_ != 0) tape_.drive((value & outputMask_) != 0);
+}
+
+hw::BusRead PyramidMachine::TapeLine4016::read(std::uint16_t address) {
+  if (address != hardware::PORT_4016_ADDRESS || inputMask_ == 0) return hw::releaseBus();
+  return hw::driveBus(tape_.level() ? inputMask_ : std::uint8_t{0}, inputMask_);
+}
+
 /* ---------------------------------------------------------------- 装配 */
 
 PyramidMachine::PyramidMachine(PyramidBoard::Model model, std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::PrinterOutput* printerOutput,
-                               hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive)
+                               hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, const hw::SlotCardConfig& cards)
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
@@ -78,9 +111,11 @@ PyramidMachine::PyramidMachine(PyramidBoard::Model model, std::vector<std::uint8
       padApuPort_(pad_, apu_),
       keyboardLines_(keyboard_),
       printerReadyLine_(board_),
+      key9388Lines_(keyboard_),
+      tapeLine4016_(*tapeDeck_),
       inputPort_(padApuPort_),
       printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, hardware::printerTimeoutTicks(MASTER_CLOCK_HZ)) : nullptr),
-      board_(model, std::move(rom), *tapeDeck_, printer_.get(), hasFloppy_ ? &disk2_ : nullptr),
+      board_(model, std::move(rom), *tapeDeck_, printer_.get(), hasFloppy_ ? &disk2_ : nullptr, cards),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
   debug_.setVideoPosition([this] { return ppu_.positionAt(scheduler_.now()); });
@@ -91,6 +126,15 @@ PyramidMachine::PyramidMachine(PyramidBoard::Model model, std::vector<std::uint8
   cpuBus_.mount(0x4015, 0x4015, apu_);
   debug_.setAudioDebug(&apu_);
   inputPort_.setLayers({&keyboardLines_, &printerReadyLine_});
+  if (model == PyramidBoard::Model::Pec9388) {
+    /* PEC-9388：键盘读位 6，磁带在 $4016 的位 7，没有打印机就绪线。 */
+    tapeLine4016_.configure(TAPE_INPUT_BIT_9388, 0);
+    inputPort_.setLayers({&key9388Lines_, &tapeLine4016_});
+    cpu_.setLxaMagic(LXA_MAGIC_9388);
+  } else if (board_.systemCard()) {
+    tapeLine4016_.configure(TAPE_INPUT_BIT_SYSTEM_CARD, TAPE_OUTPUT_BIT_SYSTEM_CARD);
+    inputPort_.setLayers({&keyboardLines_, &printerReadyLine_, &tapeLine4016_});
+  }
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, board_.cpuSide());
 
@@ -186,7 +230,17 @@ void PyramidMachine::takeAudio(std::vector<float>& samples) {
 
 void PyramidMachine::setButtons(unsigned port, std::uint8_t buttons) {
   if (port >= joypads_.size()) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "手柄口只有 2 个，编号为 0 与 1");
-  joypads_[port].setButtons(buttons);
+  joypads_[port].setButtons(ports_.padPlugged(port) ? buttons : 0);
+}
+
+/** 手柄口上不是手柄时按键不再送进去；并口上没有打印机时并口读到没有打印机。 */
+void PyramidMachine::setPortDevice(std::string_view port, std::string_view device) {
+  if (port != hw::PORT_PAD1 && port != hw::PORT_PAD2 && port != hw::PORT_PARALLEL) return;
+  ports_.set(port, device);
+  for (unsigned index = 0; index < joypads_.size(); ++index) {
+    if (!ports_.padPlugged(index)) joypads_[index].setButtons(0);
+  }
+  if (printer_ != nullptr) printer_->setConnected(ports_.has(hw::DEVICE_PRINTER));
 }
 
 void PyramidMachine::input(const hw::InputEvent& event) {
@@ -241,7 +295,7 @@ void PyramidMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
   in.section(hw::stateTag("PYRM"));
   if (in.text() != PYRAMID_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是金字塔学习机的存档");
-  if (in.u8() != static_cast<std::uint8_t>(board_.model())) throw hw::StateReader::corrupt("主板型号（pec9588 还是 pec586）与存档不同");
+  if (in.u8() != static_cast<std::uint8_t>(board_.model())) throw hw::StateReader::corrupt("主板型号（pec9588、pec586 或 pec9388）与存档不同");
   const hw::MasterTime now = in.i64();
   const hw::EventId nextEventId = in.u64();
   /* 盘片身份的检查在改动任何状态之前。 */
@@ -284,8 +338,11 @@ std::vector<hw::MemorySpace> PyramidMachine::memorySpaces() const {
       {"board.ram", "内部 RAM（2K，$0000-$1FFF 每 2K 镜像一次）", INTERNAL_RAM_SIZE, true},
       {"board.rom", "程序 ROM（512K，只读，不含 iNES 文件头）", PyramidBoard::ROM_SIZE, false},
   };
-  if (board_.model() == PyramidBoard::Model::Pec586) {
+  if (board_.model() != PyramidBoard::Model::Pec9588) {
     spaces.push_back({"board.bootImage", "启动映像（32K，只读，上电后 $8000-$FFFF 的内容，由 ROM 每 16K 块末尾的两段 1K 拼成）", PyramidBoard::BOOT_IMAGE_SIZE, false});
+  }
+  for (std::size_t index = 0; index < PyramidBoard::SLOT_COUNT && board_.hasSlots(); ++index) {
+    if (board_.slotCard(index).present) spaces.push_back({slotSpace(index), "槽 " + std::to_string(index + 2) + " 里的 ROM 卡（只读，补 $FF 到 32K 的整数倍）：" + board_.slotCard(index).file, board_.slotCard(index).rom.size(), false});
   }
   spaces.push_back({"board.workRam", "工作 RAM（8K，$6000-$7FFF）", PyramidBoard::WORK_RAM_SIZE, true});
   spaces.push_back({"board.characterRam", "字符 RAM（8K，图案区）", PyramidBoard::CHARACTER_RAM_SIZE, true});
@@ -314,8 +371,10 @@ void PyramidMachine::readMemory(std::string_view space, std::uint32_t address, s
     ram_.readBlock(address, out);
   } else if (space == "board.rom") {
     copyFrom(board_.rom());
-  } else if (space == "board.bootImage" && board_.model() == PyramidBoard::Model::Pec586) {
+  } else if (space == "board.bootImage" && board_.model() != PyramidBoard::Model::Pec9588) {
     copyFrom(board_.bootImage());
+  } else if (isSlotSpace(space) && board_.hasSlots() && board_.slotCard(slotIndexOf(space)).present) {
+    copyFrom(board_.slotCard(slotIndexOf(space)).rom);
   } else if (space == "board.workRam") {
     copyFrom(board_.workRam());
   } else if (space == "board.characterRam") {
@@ -353,7 +412,7 @@ void PyramidMachine::writeMemory(std::string_view space, std::uint32_t address, 
   } else if (space == "board.ram") {
     checkRange(space, INTERNAL_RAM_SIZE, address, bytes.size());
     for (std::size_t index = 0; index < bytes.size(); ++index) ram_.write(address + index, bytes[index]);
-  } else if (space == "board.rom" || (space == "board.bootImage" && board_.model() == PyramidBoard::Model::Pec586)) {
+  } else if (space == "board.rom" || (space == "board.bootImage" && board_.model() != PyramidBoard::Model::Pec9588) || (isSlotSpace(space) && board_.hasSlots() && board_.slotCard(slotIndexOf(space)).present)) {
     throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 " + std::string(space) + " 是只读的");
   } else if (space == "board.workRam") {
     copyTo(board_.workRam());
@@ -390,6 +449,10 @@ hw::AddressTarget PyramidMachine::resolve(std::string_view space, std::uint32_t 
         return {"rom", "board.rom", where.offset, "程序 ROM"};
       case PyramidBoard::CpuLocation::Kind::BootImage:
         return {"rom", "board.bootImage", where.offset, "启动映像"};
+      case PyramidBoard::CpuLocation::Kind::SlotCard:
+        return {"rom", slotSpace(where.card), where.offset, "槽 " + std::to_string(where.card + 2) + " 里的 ROM 卡"};
+      case PyramidBoard::CpuLocation::Kind::OpenBus:
+        return {"none", "", 0, "选中的槽是空的，读到总线上最近的值"};
       case PyramidBoard::CpuLocation::Kind::WorkRam:
         return {"ram", "board.workRam", where.offset, "工作 RAM"};
       case PyramidBoard::CpuLocation::Kind::None:

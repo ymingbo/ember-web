@@ -97,9 +97,15 @@ auto& component(FrameType& frame, std::size_t index) {
 }  /* namespace */
 
 SpeechLpc::SpeechLpc(hw::Scheduler& scheduler, double masterHz, Variant variant)
-    : scheduler_(scheduler), variant_(variant), ticksPerSample_(masterHz / (variant == Variant::Lingtong ? LINGTONG_SAMPLE_RATE : SAMPLE_RATE)), startupTicks_(static_cast<hw::MasterTime>(std::llround(masterHz * BUNG_STARTUP_CLOCKS / BUNG_CHIP_HZ))) {
+    : scheduler_(scheduler), variant_(variant), masterHz_(masterHz), ticksPerSample_(masterHz / (variant == Variant::Lingtong ? LINGTONG_SAMPLE_RATE : SAMPLE_RATE)), startupTicks_(static_cast<hw::MasterTime>(std::llround(masterHz * BUNG_STARTUP_CLOCKS / BUNG_CHIP_HZ))) {
   if (masterHz <= 0) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "语音芯片的主时钟频率必须大于 0");
   reset(true);
+}
+
+void SpeechLpc::setTiming(unsigned sampleRate, unsigned samplesPerFrame) {
+  if (sampleRate == 0 || samplesPerFrame == 0) throw shared::CoreError(hw::ERROR_INVALID_ARGUMENT, "语音芯片的采样率与每帧采样数必须大于 0");
+  ticksPerSample_ = masterHz_ / sampleRate;
+  samplesPerFrame_ = samplesPerFrame;
 }
 
 hw::BusRead SpeechLpc::read(std::uint16_t /*address*/) {
@@ -244,7 +250,7 @@ void SpeechLpc::onEvent(hw::MasterTime /*when*/, std::uint32_t tag) {
     if (variant_ == Variant::Lingtong) output_ = static_cast<std::int16_t>(tms_.sample());
     else synthesizeSample();
     emitLevel(output_ / 32768.0 * VOICE_SCALE);
-    if (++sampleIndex_ >= SAMPLES_PER_FRAME) {
+    if (++sampleIndex_ >= samplesPerFrame_) {
       ++framesSynthesized_;
       previous_ = next_;
       current_ = next_;
@@ -477,7 +483,7 @@ void SpeechLpc::updateInterpolation() {
 std::int16_t SpeechLpc::reloadPitch() {
   std::int16_t pitch = currentPitch_;
   if (needInterpolation_) {
-    const int ratio = static_cast<int>((sampleIndex_ << FRACTION_BITS) / SAMPLES_PER_FRAME);
+    const int ratio = static_cast<int>((sampleIndex_ << FRACTION_BITS) / samplesPerFrame_);
     for (std::size_t index = 0; index < ORDER + 2; ++index) {
       const std::int16_t from = component(previous_, index);
       auto difference = static_cast<std::int16_t>(component(next_, index) - from);

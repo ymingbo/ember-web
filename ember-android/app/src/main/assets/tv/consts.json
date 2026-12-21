@@ -1,0 +1,22 @@
+{
+  "INPUT_W": "256",
+  "NUM_SUBPS": "4",
+  "IDX_H": "240",
+  "SCREEN_W": "NUM_SUBPS * INPUT_W",
+  "SCREEN_H": "4 * IDX_H",
+  "TARGET_ASPECT": "292 / 240",
+  "VIEW_FOV_SCALE": "1.1677",
+  "GRID_CENTER_OFFSET_Y": "0.0923",
+  "ORIGINAL_VIEW_ASPECT": "(TARGET_ASPECT) * 1.04",
+  "OVERSCAN_W": "12",
+  "IDX_W": "INPUT_W + 2 * OVERSCAN_W",
+  "CONVERGENCE_V": "0.0",
+  "SCANLINES_V": "0.0",
+  "SMOOTHEN_Y": "0.0",
+  "SHARPEN_KERNEL": "new Float32Array([\n  0.0, 0.0, 0.0,\n  0.0, 0.0, 0.0,\n  1.0, 1.0, 1.0,\n  0.0, 0.0, 0.0,\n  0.0, 0.0, 0.0,\n])",
+  "DS_OFFS": "[-6.892337, -4.922505, -2.953262, -0.98438, 0.98438, 2.953262, 4.922505, 6.892337]",
+  "DS_WEIGHTS": "[0.045894, 0.096038, 0.157115, 0.200954, 0.200954, 0.157115, 0.096038, 0.045894]",
+  "DS_W_DIVS": "[4, 4, 16, 16, 64, 64]",
+  "DS_H_DIVS": "[1, 4, 4, 16, 16, 64]",
+  "COMMON_SRC": "'precision highp float"
+}

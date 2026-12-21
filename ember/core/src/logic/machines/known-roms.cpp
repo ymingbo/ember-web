@@ -26,12 +26,13 @@ using ::ember::i18n::trNoop;
 namespace {
 
 /** 已知 ROM 表：校验值取自各机型的真实 ROM 文件。 */
-constexpr std::array<KnownRom, 26> KNOWN_ROMS{{
+constexpr std::array<KnownRom, 29> KNOWN_ROMS{{
     {0x40A4C574U, "sb97", "SB97"},
     {0xE07BD2C3U, "sb2000", "SB2000"},
     {0xB3D11A3CU, "bbg1", trNoop("软驱一号")},
     {0x8C8FE800U, "bbg98", trNoop("98型")},
-    {0xFE31765BU, "pec9588", "PEC-9588"},
+    {0x8E6B53DAU, "pec9588", "PEC-9588"},
+    {0xF1371ED2U, "pec9388", "PEC-9388"},
     {0x6EEF8BB7U, "pec586", "PEC-586"},
     {0x05F958C4U, "pec586", "PEC-686F"},
     {0x3DF65263U, "yuxingc", "V7.0"},
@@ -45,6 +46,8 @@ constexpr std::array<KnownRom, 26> KNOWN_ROMS{{
     {0x98F2033BU, "bung", "V1.5a"},
     {0x9982BF45U, "bung", "KW2000"},
     {0xCFF8F964U, "bung", "KW3000"},
+    {0xB4300B49U, "bt686", "BT686-3"},
+    {0xC52DBBB9U, "bt686", "BT040"},
     {0x23C31D9FU, "cec1", "V1.1a"},
     {0xD6F01F26U, "cec1", "V1.21"},
     {0x8F8FBB4CU, "cece", "CEC-E V1.0"},

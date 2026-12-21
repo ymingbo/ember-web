@@ -68,6 +68,8 @@ BungMachine::BungMachine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
            }()),
       dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}),
       padApuPort_(pad_, apu_),
+      pad2Line_(joypads_[1]),
+      inputPort_(padApuPort_),
       keyboard_(scheduler_, CPU_TICKS_PER_CYCLE, BungBoard::identify(bios) == BungBoard::Bios::Kw3000 ? BungBoard::KW3000_KEYBOARD_HALF_PERIOD : logic::hardware::KeyboardBung::HALF_PERIOD_CYCLES),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
       fdc_(scheduler_, ignoredInterrupts_, MASTER_CLOCK_HZ, *floppy_),
@@ -88,12 +90,13 @@ BungMachine::BungMachine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
   debug_.setAudioDebug(&apu_);
-  cpuBus_.mount(0x4016, 0x4017, padApuPort_);
+  inputPort_.setLayers({&pad2Line_});
+  cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4100, 0xFFFF, board_.cpuSide());
 
   ppuBus_.mount(0x0000, 0x3EFF, board_.videoSide());
 
-  pad_.port(0).plug(&joypad_);
+  pad_.port(0).plug(&joypads_[0]);
   /* 驱动程序不发换行，把行距调成一行点阵，靠回车让纸前进。 */
   if (printer_ != nullptr) printer_->setAutoLineFeed(true);
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
@@ -184,8 +187,18 @@ void BungMachine::takeAudio(std::vector<float>& samples) {
 }
 
 void BungMachine::setButtons(unsigned port, std::uint8_t buttons) {
-  if (port >= 1) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "邦谷只有 1 个手柄口，编号为 0");
-  joypad_.setButtons(buttons);
+  if (port >= joypads_.size()) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "手柄口只有 2 个，编号为 0 与 1");
+  joypads_[port].setButtons(ports_.padPlugged(port) ? buttons : 0);
+}
+
+/** 手柄口上不是手柄时按键不再送进去；并口上没有打印机时并口读到没有打印机。 */
+void BungMachine::setPortDevice(std::string_view port, std::string_view device) {
+  if (port != hw::PORT_PAD1 && port != hw::PORT_PAD2 && port != hw::PORT_PARALLEL) return;
+  ports_.set(port, device);
+  for (unsigned index = 0; index < joypads_.size(); ++index) {
+    if (!ports_.padPlugged(index)) joypads_[index].setButtons(0);
+  }
+  if (printer_ != nullptr) printer_->setConnected(ports_.has(hw::DEVICE_PRINTER));
 }
 
 /* ---------------------------------------------------------------- 输入 */
@@ -243,7 +256,7 @@ std::vector<std::uint8_t> BungMachine::saveState() const {
   apu_.saveState(out);
   ppu_.saveState(out);
   dma_.saveState(out);
-  joypad_.saveState(out);
+  for (const auto& joypad : joypads_) joypad.saveState(out);
   keyboard_.saveState(out);
   mouse_.saveState(out);
   fdc_.controller().saveState(out);
@@ -280,7 +293,7 @@ void BungMachine::loadState(std::span<const std::uint8_t> state) {
   apu_.loadState(in);
   ppu_.loadState(in);
   dma_.loadState(in);
-  joypad_.loadState(in);
+  for (auto& joypad : joypads_) joypad.loadState(in);
   keyboard_.loadState(in);
   mouse_.loadState(in);
   fdc_.controller().loadState(in);

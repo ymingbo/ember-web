@@ -22,6 +22,8 @@
 #include <memory>
 
 #include "contracts/hardware/floppy-activity.hpp"
+#include "contracts/hardware/pclink-host.hpp"
+#include "contracts/hardware/phone-line.hpp"
 #include "contracts/hardware/printer-output.hpp"
 #include "contracts/runtime/machine-factory.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
@@ -41,11 +43,15 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
    * @param devices 设备目录：带卡槽的主机按卡带声明的硬件创建设备；不能为空。
    * @param printerOutput 整机机型的打印机把输出的页交给它；为空时主机不接打印机。
    * @param floppyActivity 软驱的活动通知；可以为空。
+   * @param phoneLine 调制解调器接的电话线；为空时主机没有电话线。
    */
   explicit MachineCatalog(std::shared_ptr<const contracts::hardware::HardwareCatalog> devices,
                           std::shared_ptr<contracts::hardware::PrinterOutput> printerOutput = nullptr,
-                          std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity = nullptr)
-      : printerOutput_(std::move(printerOutput)), floppyActivity_(std::move(floppyActivity)), devices_(std::move(devices)) {}
+                          std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity = nullptr,
+                          std::shared_ptr<contracts::hardware::PhoneLine> phoneLine = nullptr,
+                          std::shared_ptr<contracts::hardware::PcLinkHost> pcLinkHost = nullptr)
+      : printerOutput_(std::move(printerOutput)), floppyActivity_(std::move(floppyActivity)), phoneLine_(std::move(phoneLine)), pcLinkHost_(std::move(pcLinkHost)),
+        devices_(std::move(devices)) {}
 
   /**
    * 磁带机：独立于主机的设备，目录里所有有磁带接口的主机都接到这一台；
@@ -67,8 +73,14 @@ class MachineCatalog final : public contracts::runtime::MachineFactory {
                                                                           const contracts::runtime::MachineOptions& options = {}) const override;
 
  private:
+  /** 按机型装配主机，不应用端口配置。 */
+  [[nodiscard]] std::unique_ptr<contracts::hardware::Machine> assemble(const std::string& machine, std::vector<std::uint8_t> rom, const contracts::runtime::MachineOptions& options) const;
+
   std::shared_ptr<contracts::hardware::PrinterOutput> printerOutput_;
   std::shared_ptr<contracts::hardware::FloppyActivity> floppyActivity_;
+  std::shared_ptr<contracts::hardware::PhoneLine> phoneLine_;
+  /** PC 通讯电缆的共享目录能力；步步高机型用，为空时电缆不应答。 */
+  std::shared_ptr<contracts::hardware::PcLinkHost> pcLinkHost_;
   std::shared_ptr<logic::hardware::TapeDeck> tapeDeck_ = std::make_shared<logic::hardware::TapeDeck>();
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive_ = std::make_shared<logic::hardware::StandardFloppyDrive>();
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB_ = std::make_shared<logic::hardware::StandardFloppyDrive>();

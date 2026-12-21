@@ -16,7 +16,7 @@ namespace ember::bootstrap {
 namespace hw = contracts::hardware;
 
 Z80Card::Z80Card(hw::CpuBus& bus, hw::Clock& clock, unsigned slot, hw::MasterTime ticksPerTState)
-    : bus_(bus), clock_(clock), slot_(slot), ticksPerTState_(ticksPerTState), z80_(*this) {
+    : ExpansionCard(slot), bus_(bus), clock_(clock), ticksPerTState_(ticksPerTState), z80_(*this) {
   z80_.setYield([this] { return !active_; });
 }
 

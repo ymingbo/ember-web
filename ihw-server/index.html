@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>裕兴瀛海威时空复活站</title>
 <link rel="stylesheet" href="./home.css">
 <body>
-<div class="top"><div class="wrap"><div class="brand"><span class="mark" aria-hidden="true">◈</span>裕兴瀛海威时空复活站</div><nav aria-label="主导航"><a class="active desktop" href="#home">首页</a><button type="button" class="nav-button" id="site-login">登录</button><button type="button" class="nav-button" id="open-register">注册账号</button><span id="site-user" hidden></span><button type="button" class="nav-button" id="site-logout" hidden>退出</button><button type="button" class="nav-button" id="open-password" hidden>改口令</button><a class="admin" href="./admin.html" title="管理员模式" aria-label="管理员模式">⚙</a></nav></div></div>
+<div class="top"><div class="wrap"><div class="brand"><span class="mark" aria-hidden="true">◈</span>裕兴瀛海威时空复活站</div><nav aria-label="主导航"><a class="active desktop" href="#home">首页</a><button type="button" class="nav-button" id="site-login">登录</button><button type="button" class="nav-button" id="open-register">注册账号</button><button type="button" class="nav-user" id="site-user" hidden title="点击管理账号（修改口令、注销账号）" aria-label="账号管理"></button><button type="button" class="nav-button" id="site-logout" hidden>退出</button><a class="admin" href="./admin.html" title="管理员模式" aria-label="管理员模式">⚙</a></nav></div></div>
 <main class="wrap" id="home">
 <p id="site-status" role="status" hidden></p>
 <section class="hero"><div class="hero-copy"><div class="badge"><i class="dot" aria-hidden="true"></i><span id="status" role="status">正在检查服务…</span></div><h1>裕兴瀛海威时空<br><span>复活站</span></h1><p>用原版裕兴客户端拨号，重访裕兴世界。</p><div id="dial" class="hero-dial"><div id="remote" hidden>
@@ -12,18 +12,23 @@
 <section class="box news"><div class="bar"><h2><i class="pin"></i>站内公告</h2><span class="utility">公告栏</span></div><div class="body"><div class="icon" aria-hidden="true">▤</div><div><strong id="bulletin-heading">正在读取公告…</strong><p id="bulletin-summary"></p></div></div></section>
 <section class="box" id="services"><div class="bar"><h2><i class="pin"></i>服务大厅</h2><span class="utility">裕兴客户端栏目</span></div><div class="services">
 <a href="#world-dialog" id="open-world" class="service service-link"><span class="icon" aria-hidden="true">▦</span><div><h3>裕兴世界</h3><p>公告栏、留言板、电脑学校、图书馆、裕兴超市、软件下载</p></div></a>
-<a href="#chat-dialog" id="open-chat" class="service service-link"><span class="icon" aria-hidden="true">⋯</span><div><h3>网上对话</h3><p>登录后可在网页和裕兴客户端之间收发消息</p></div></a>
 <a href="#mail-dialog" id="open-mail" class="service service-link"><span class="icon" aria-hidden="true">✉</span><div><h3>电子邮件</h3><p>查看收件箱，给站内账号写信</p></div></a>
 <a href="#stock-dialog" id="open-stock" class="service service-link"><span class="icon" aria-hidden="true">∿</span><div><h3>股市传真</h3><p>浏览与裕兴客户端共用的演示行情</p></div></a>
 <a class="service service-link" id="open-forum" href="#forum-dialog"><span class="icon" aria-hidden="true">≡</span><div><h3>时空论坛</h3><p>浏览帖子、发表主题</p></div></a>
 <a href="#internet-dialog" id="open-internet" class="service service-link"><span class="icon" aria-hidden="true">◎</span><div><h3>因特网</h3><p>以文字模式打开公共网页</p></div></a>
+<a href="#chat-dialog" id="open-chat" class="service service-link"><span class="icon" aria-hidden="true">⋯</span><div><h3>网上对话</h3><p>登录后可在网页和裕兴客户端之间收发消息</p></div></a>
 </div></section>
 </div></div>
 <dialog id="world-dialog" class="service-dialog" aria-labelledby="world-title">
   <div class="dialog-header"><h2 id="world-title">裕兴世界</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
-  <button type="button" class="btn" id="open-board">进入留言板</button>
-  <label for="world-section">栏目</label>
-  <select id="world-section"><option value="bulletin">公告栏</option><option value="classroom">电脑学校</option><option value="library">图书馆</option><option value="catalog">裕兴超市</option><option value="software">软件下载</option></select>
+  <div class="module-toolbar" id="world-nav" role="group" aria-label="裕兴世界栏目">
+    <button type="button" class="btn" data-section="bulletin" aria-pressed="true">公告栏</button>
+    <button type="button" class="btn" id="open-board">留言板</button>
+    <button type="button" class="btn" data-section="classroom" aria-pressed="false">电脑学校</button>
+    <button type="button" class="btn" data-section="library" aria-pressed="false">图书馆</button>
+    <button type="button" class="btn" data-section="catalog" aria-pressed="false">裕兴超市</button>
+    <button type="button" class="btn" data-section="software" aria-pressed="false">软件下载</button>
+  </div>
   <p id="world-text" class="service-text" role="status"></p>
   <section id="software-gallery" aria-label="软件下载" hidden>
     <div class="disk-filters">
@@ -39,7 +44,7 @@
         <header class="bar"><h3></h3><a class="btn" download>下载镜像</a></header>
         <div class="disk-body">
           <strong></strong><p></p><div class="muted"></div>
-          <small>SHA-256</small><code></code>
+          <details><summary>SHA-256</summary><code></code></details>
         </div>
       </article>
     </template>
@@ -47,34 +52,41 @@
 </dialog>
 <dialog id="stock-dialog" class="service-dialog" aria-labelledby="stock-title">
   <div class="dialog-header"><h2 id="stock-title">股市传真</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
+  <div class="module-toolbar"><a class="btn" href="./api/stock/download" download>下载行情文本</a></div>
   <pre id="stock-text" class="service-text" role="status"></pre>
-  <a href="./api/stock/download" download>下载演示行情文本</a>
 </dialog>
 <dialog id="internet-dialog" class="service-dialog" aria-labelledby="internet-title">
   <div class="dialog-header"><h2 id="internet-title">因特网</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
-  <form id="internet-form"><label for="internet-url">网页地址</label><div class="service-input-row"><input id="internet-url" type="text" inputmode="url" placeholder="例如 example.org" maxlength="500" required><button class="btn" type="submit">打开</button></div></form>
+  <div class="module-toolbar" role="group" aria-label="网页导航">
+    <button class="btn" id="internet-back" type="button" disabled>后退</button>
+    <button class="btn" id="internet-forward" type="button" disabled>前进</button>
+    <button class="btn" id="internet-home" type="button">主页</button>
+  </div>
+  <form id="internet-form"><label for="internet-url">网页地址</label><div class="service-input-row"><input id="internet-url" type="text" value="http://revival.local/" inputmode="url" placeholder="例如 example.org" maxlength="500" required><button class="btn" type="submit">打开</button></div></form>
   <p id="internet-status" role="status"></p>
-  <p id="internet-text" class="service-text" hidden></p>
-  <ul id="internet-links"></ul>
+  <div class="internet-content" id="internet-content" hidden>
+    <div id="internet-text" class="service-text"></div>
+    <section id="internet-related" hidden aria-labelledby="internet-links-title"><h3 id="internet-links-title">网页链接</h3><ul id="internet-links"></ul></section>
+  </div>
 </dialog>
 <dialog id="mail-dialog" class="service-dialog" aria-labelledby="mail-title">
   <div class="dialog-header"><h2 id="mail-title">电子邮件</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
   <button class="btn service-login" id="mail-login" type="button" hidden>登录后查看信箱</button>
   <p id="mail-status" role="status"></p>
   <section id="mail-room" hidden>
-    <div class="mail-tabs" role="group" aria-label="信箱">
+    <div class="module-toolbar" role="group" aria-label="信箱">
       <button class="btn" type="button" id="mail-inbox">收件箱</button>
       <button class="btn" type="button" id="mail-sent">已发送</button>
     </div>
     <p class="muted">打开邮件后，发件人可在「已发送」里看到打开时间。</p>
-    <div id="mail-messages" class="mail-list" aria-live="polite"></div>
+    <div class="mail-layout"><div id="mail-messages" class="mail-list" aria-live="polite"></div>
     <details><summary>写信</summary><form id="mail-send">
       <label for="mail-to">收件人</label><input id="mail-to" maxlength="14" required>
       <label for="mail-subject">主题</label><input id="mail-subject" maxlength="32" required>
       <label for="mail-body">正文</label><textarea id="mail-body" rows="4" maxlength="800" required></textarea>
       <label for="mail-attachment">附件（可选，最多 1024 字节，DOS 8.3 文件名）</label><input id="mail-attachment" type="file">
       <button class="btn" type="submit">发送邮件</button>
-    </form></details>
+    </form></details></div>
   </section>
 </dialog>
 <dialog id="login-dialog" aria-labelledby="login-title">
@@ -90,18 +102,28 @@
 <div class="dialog-header"><h2 id="register-title">注册账号</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
 <form id="register"><label for="register-name">注册用户名</label><input id="register-name" pattern="[A-Za-z0-9]{1,14}" maxlength="14" autocomplete="username" required>
     <label for="register-password">注册口令</label><input id="register-password" type="password" pattern="[A-Za-z0-9]{8,14}" minlength="8" maxlength="14" autocomplete="new-password" required>
-    <p class="muted">用户名和口令只用英文字母或数字，口令 8–14 位。同一账号可用于复活站和原版裕兴拨号。</p>
+    <p class="muted">用户名和口令只用英文字母或数字，口令 8–14 位，不区分大小写（按小写保存）。同一账号可用于复活站和原版裕兴拨号。</p>
     <button class="btn" type="submit">注册账号</button><p id="register-status" role="status"></p></form>
 </dialog>
-<dialog id="password-dialog" aria-labelledby="password-title">
-<div class="dialog-header"><h2 id="password-title">修改口令</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
-<form id="password-form"><label for="password-current">旧口令</label><input id="password-current" type="password" maxlength="14" autocomplete="current-password" required>
+<dialog id="account-dialog" aria-labelledby="account-title">
+<div class="dialog-header"><h2 id="account-title">账号管理</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
+<p class="muted" id="account-current">当前账号：<b id="account-name-view"></b></p>
+<section class="account-section">
+  <h3>修改口令</h3>
+  <form id="password-form"><label for="password-current">旧口令</label><input id="password-current" type="password" maxlength="14" autocomplete="current-password" required>
     <label for="password-new">新口令</label><input id="password-new" type="password" pattern="[A-Za-z0-9]{8,14}" minlength="8" maxlength="14" autocomplete="new-password" required>
     <label for="password-confirm">确认新口令</label><input id="password-confirm" type="password" pattern="[A-Za-z0-9]{8,14}" minlength="8" maxlength="14" autocomplete="new-password" required>
-    <p class="muted">新口令 8–14 位英文字母或数字，修改后原版裕兴拨号也请用新口令。</p>
+    <p class="muted">新口令 8–14 位英文字母或数字，不区分大小写（按小写保存），修改后原版裕兴拨号输入小写即可。</p>
     <button class="btn" type="submit">修改口令</button><p id="password-status" role="status"></p></form>
+</section>
+<section class="account-section danger-zone">
+  <h3>注销账号</h3>
+  <p id="delete-warning">注销后账号将<b>永久删除且不可恢复</b>：无法再登录复活站和原版裕兴客户端，站内邮箱将无法访问。请谨慎操作。</p>
+  <form id="delete-form"><label for="delete-confirm">输入账号口令以确认注销</label><input id="delete-confirm" type="password" maxlength="14" autocomplete="current-password" required>
+    <button class="btn danger-btn" type="submit">确认注销</button><p id="delete-status" role="status"></p></form>
+</section>
 </dialog>
-<dialog id="chat-dialog" aria-labelledby="chat-title">
+<dialog id="chat-dialog" class="service-dialog" aria-labelledby="chat-title">
   <div class="dialog-header">
     <h2 id="chat-title">网上对话</h2>
     <form method="dialog"><button class="btn close-dialog">关闭</button></form>
@@ -110,6 +132,7 @@
   <button class="btn" id="chat-login" type="button" hidden>登录后加入对话</button>
   <button class="btn" id="chat-retry" type="button" hidden>重新连接</button>
   <div id="chat-room" hidden>
+    <div class="chat-controls">
     <div class="chat-recipient">
       <label for="peer">收件人</label><select id="peer" form="send"></select>
       <p id="peer-status" class="muted"></p>
@@ -118,6 +141,7 @@
       <label for="chat-receive-on">优先接听</label>
       <select id="chat-receive-on"><option value="网页">网页</option><option value="裕兴">裕兴</option></select>
       <p class="muted" id="receive-hint">首选端不在线时，呼叫会发往另一端。</p>
+    </div>
     </div>
     <div class="chat-history">
       <h3 id="chat-history-title">对话记录</h3>
@@ -133,9 +157,15 @@
     </form>
   </div>
 </dialog>
-<dialog id="forum-dialog" aria-labelledby="forum-title">
+<dialog id="forum-dialog" class="service-dialog" aria-labelledby="forum-title">
 <div class="dialog-header"><h2 id="forum-title">时空论坛</h2><form method="dialog"><button class="btn close-dialog">关闭</button></form></div>
+<div class="module-toolbar">
+  <button class="btn" id="forum-refresh" type="button">刷新列表</button>
+  <button class="btn" id="forum-world" type="button" hidden>返回裕兴世界</button>
+</div>
+<div class="forum-layout">
 <section id="forum-posts" aria-label="帖子"></section>
+<div class="forum-compose">
 <button class="btn service-login" id="forum-login" type="button" hidden>登录后发帖</button>
 <form id="forum-publish" hidden>
 <p id="forum-author" class="muted"></p>
@@ -144,7 +174,7 @@
 <label for="forum-subject">帖子标题</label><input id="forum-subject" maxlength="32" required>
 <label for="forum-body">正文</label><textarea id="forum-body" rows="5" maxlength="1000" required></textarea>
 <label for="forum-attachment">公开附件（可选，最多 1024 字节，DOS 8.3 文件名）</label><input id="forum-attachment" type="file">
-<button class="btn" id="forum-submit" type="submit">发表主题</button></form><p id="forum-status" role="status"></p>
+<button class="btn" id="forum-submit" type="submit">发表主题</button></form></div></div><p id="forum-status" role="status"></p>
 </dialog>
 
 <script type="module" src="./control.js"></script>

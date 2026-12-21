@@ -29,13 +29,18 @@ class Accounts:
 
 
     def connect(self):
-        return sqlite3.connect(self.path)
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.execute("PRAGMA journal_mode=WAL")
+        return conn
 
     def register(self, name: str, password: str) -> str:
         if self.path is None:
             raise RuntimeError("服务端尚未配置持久化目录，暂不能注册")
         if not CREDENTIAL.fullmatch(name) or not CREDENTIAL.fullmatch(password) or len(password) < 8:
             raise ValueError("用户名须为 1–14 位英文字母或数字，口令须为 8–14 位英文字母或数字")
+        # 原版裕兴客户端的键盘输入恒为小写（实测：字母键发出 a-z，无 Shift 处理），
+        # 口令统一按小写保存，网页注册时输大写也能在原版客户端登录。
+        password = password.lower()
         name = name.lower()
         if name == self.demo:
             raise ValueError("该用户名已占用")
@@ -65,6 +70,8 @@ class Accounts:
             raise ValueError("演示账号由服务端启动配置管理")
         if password is not None and (not CREDENTIAL.fullmatch(password) or len(password) < 8):
             raise ValueError("口令须为 8–14 位英文字母或数字")
+        if password is not None:
+            password = password.lower()   # 与原版客户端恒小写输入保持一致（见 register）
         try:
             with closing(self.connect()) as db, db:
                 if password is None:
@@ -103,7 +110,18 @@ class Accounts:
         if row is None:
             return None
         salt, digest = row
-        return key, lambda password: len(password) <= 14 and hmac.compare_digest(self.digest(password, salt), digest)
+        def check(password):
+            if len(password) > 14:
+                return False
+            # 口令不区分大小写：原版客户端只发小写，网页输大写也能登录。
+            # 哈希不可逆，历史口令的大小写形态只能枚举比对：
+            #   原样（v5.8 前注册的形态）→ 小写（统一后的存储形态）→ 大写
+            # 极少数混合大小写的历史口令无法枚举，请走网页改口令一次即永久解决。
+            for candidate in (password, password.lower(), password.upper()):
+                if hmac.compare_digest(self.digest(candidate, salt), digest):
+                    return True
+            return False
+        return key, check
 
     @staticmethod
     def digest(password: bytes, salt: bytes):

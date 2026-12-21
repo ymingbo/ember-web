@@ -38,10 +38,16 @@ class DiskRomStorage final : public contracts::machines::RomStorage {
   void store(const std::string& machine, const std::string& fileName, const std::vector<std::uint8_t>& bytes) override;
   void select(const std::string& machine, const std::string& fileName) override;
   void clearSelection(const std::string& machine) override;
+  void remove(const std::string& machine, const std::string& fileName) override;
+  [[nodiscard]] std::vector<contracts::machines::StoredRom> listCards(const std::string& machine) const override;
+  [[nodiscard]] std::vector<std::uint8_t> loadCard(const std::string& machine, const std::string& fileName) const override;
+  void storeCard(const std::string& machine, const std::string& fileName, const std::vector<std::uint8_t>& bytes) override;
 
  private:
   /** 机型的目录。 */
   [[nodiscard]] std::filesystem::path directoryOf(const std::string& machine) const;
+  /** 机型的卡目录（机型目录下的 cards）。 */
+  [[nodiscard]] std::filesystem::path cardDirectoryOf(const std::string& machine) const;
   /** 机型目录里一个文件的路径；文件名只能是普通的名字。 */
   [[nodiscard]] std::filesystem::path fileOf(const std::string& machine, const std::string& fileName) const;
   /** 读出选择记录：机型标识到文件名；读不出或格式不对时为空。 */

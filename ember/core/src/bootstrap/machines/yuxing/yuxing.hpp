@@ -49,6 +49,7 @@
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/machine.hpp"
+#include "contracts/hardware/phone-line.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
 #include "logic/hardware/bus/mapped-bus.hpp"
 #include "logic/hardware/cartridge-slot/standard-cartridge-slot.hpp"
@@ -95,7 +96,8 @@ class YuxingMachine final : public contracts::hardware::Machine, private contrac
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
   explicit YuxingMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-                         std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr);
+                         std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr,
+                         contracts::hardware::PhoneLine* phoneLine = nullptr);
   ~YuxingMachine() override;
 
   YuxingMachine(const YuxingMachine&) = delete;

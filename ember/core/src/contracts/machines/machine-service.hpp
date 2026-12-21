@@ -22,7 +22,7 @@ class MachineService {
 
   /**
    * 机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、
-   * pec9588、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee。
+   * pec9588、pec9388、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、bt686、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee。
    */
   [[nodiscard]] virtual MachinesListResult list() const = 0;
 
@@ -57,7 +57,7 @@ class MachineService {
   virtual MachinesRemoveRomResult removeRom(const MachinesRemoveRomParams& params) = 0;
 
   /**
-   * 整机机型开机：读入已保存的 ROM，装配主机，替换已有的卡带与主机；失败时原有的保持不变。
+   * 整机机型开机：读入已保存的 ROM，按机型记住的扩展槽位装配主机，替换已有的卡带与主机；失败时原有的保持不变。
    * @throws shared::CoreError machines.* 的错误，以及 runtime.hostUnsupported。
    */
   virtual MachinesBootResult boot(const MachinesBootParams& params) = 0;
@@ -69,10 +69,40 @@ class MachineService {
   virtual MachinesBootWithRomResult bootWithRom(const MachinesBootWithRomParams& params) = 0;
 
   /**
-   * 装上或卸下一个机型的 Z80 卡，记住状态供下次开机沿用。
-   * @throws shared::CoreError machines.notFound、machines.cardUnsupported。
+   * 机型的扩展槽：每个槽插着的卡与能插进去的卡（内置卡与卡目录里的 ROM 卡）。
+   * @throws shared::CoreError machines.notFound、machines.romAccessFailed。
    */
-  virtual MachinesSetCardResult setCard(const MachinesSetCardParams& params) = 0;
+  [[nodiscard]] virtual MachinesListSlotsResult listSlots(const MachinesListSlotsParams& params) const = 0;
+
+  /**
+   * 把一张卡插进一个槽（槽里原来的卡被取下，卡在别的槽里时从那里取下），记住槽位供下次开机沿用；成功后发 machines.changed。
+   * @throws shared::CoreError machines.notFound、machines.noSuchSlot、machines.cardNotAllowed、machines.cardFileMissing、machines.romAccessFailed。
+   */
+  virtual MachinesInsertCardResult insertCard(const MachinesInsertCardParams& params) = 0;
+
+  /**
+   * 把 ROM 卡文件复制进机型的卡目录（同名覆盖）并插进指定的槽；成功后发 machines.changed。
+   * @throws shared::CoreError machines.notFound、machines.noSuchSlot、machines.cardNotAllowed、machines.fileNotFound、machines.fileUnreadable、machines.cardFileInvalid、machines.romAccessFailed。
+   */
+  virtual MachinesImportCardRomResult importCardRom(const MachinesImportCardRomParams& params) = 0;
+
+  /**
+   * 拔出一个槽里的卡，卡目录里的文件保留；槽是空的时没有效果；成功后发 machines.changed。
+   * @throws shared::CoreError machines.notFound、machines.noSuchSlot、machines.romAccessFailed。
+   */
+  virtual MachinesRemoveCardResult removeCard(const MachinesRemoveCardParams& params) = 0;
+
+  /**
+   * 机型的端口：每个端口现在接着的设备（机型记住的接法，没有记住时是默认接法）与能接的设备。
+   * @throws shared::CoreError machines.notFound、machines.romAccessFailed。
+   */
+  [[nodiscard]] virtual MachinesListPortsResult listPorts(const MachinesListPortsParams& params) const = 0;
+
+  /**
+   * 换一个端口接的设备：记住机型的接法，正在运行这个机型时立即让主机接上新设备；成功后发 machines.portsChanged。
+   * @throws shared::CoreError machines.notFound、machines.noSuchPort、machines.portDeviceNotAllowed、machines.romAccessFailed。
+   */
+  virtual MachinesSetPortDeviceResult setPortDevice(const MachinesSetPortDeviceParams& params) = 0;
 };
 
 }  // namespace ember::contracts::machines

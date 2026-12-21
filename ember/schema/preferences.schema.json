@@ -95,8 +95,12 @@
   },
   "mainRequests": {
     "pickDirectory": {
-      "description": "弹出系统的选择文件夹窗口，返回用户选定的文件夹路径；用户取消选择时 canceled 为 true，不是错误。页面再用 preferences.set 保存取值。",
-      "params": { "type": "object", "properties": {}, "required": [] },
+      "description": "弹出系统的选择文件夹窗口，返回用户选定的文件夹路径；每个设置项的选择按钮记住自己上次打开的位置；用户取消选择时 canceled 为 true，不是错误。页面再用 preferences.set 保存取值。",
+      "params": {
+        "type": "object",
+        "properties": { "id": { "type": "string", "minLength": 1, "description": "设置项标识，用来区分各个设置项的选择按钮，各记各的上次位置" } },
+        "required": ["id"]
+      },
       "result": {
         "type": "object",
         "properties": {

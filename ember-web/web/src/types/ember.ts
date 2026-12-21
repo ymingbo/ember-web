@@ -94,6 +94,40 @@ export interface EmberWasmInstance {
   hasKeyboard(): boolean;
 
   // ====================================================================
+  // 金手指
+  // ====================================================================
+  /**
+   * 添加一个 NES Game Genie 金手指码（6 或 8 位字母）。
+   * @param code 金手指码
+   * @return 0 成功，非 0 失败
+   */
+  addGameGenie(code: string): number;
+  /** 清空当前模拟器实例的金手指 */
+  clearCheats(): void;
+  /** 当前模拟器实例中的金手指数 */
+  cheatCount(): number;
+
+  // ====================================================================
+  // 扩展槽
+  // ====================================================================
+  /** 当前机型是否有扩展槽 */
+  hasSlots(): boolean;
+  /** 当前机型的扩展槽清单（JSON 文本） */
+  listSlots(): string;
+  /** 往槽里插一张内置卡，返回 0 成功 */
+  insertCard(slot: number, card: string): number;
+  /** 往槽里插一张卡目录里的 ROM 卡，返回 0 成功 */
+  insertCardFile(slot: number, file: string): number;
+  /** 拔掉槽里的卡，返回 0 成功 */
+  removeCard(slot: number): number;
+  /** 按当前机型与槽位配置重新装配主机（重启生效用），返回 0 成功 */
+  reassembleMachine(): number;
+  /** 卡目录里的 .rom 文件名列表（JSON 文本） */
+  listCardRoms(): string;
+  /** 把 .rom 卡文件加入卡目录，返回 0 成功 */
+  importCardRom(fileName: string, address: number, size: number): number;
+
+  // ====================================================================
   // 鼠标
   // ====================================================================
   /**
@@ -206,8 +240,10 @@ export interface EmberWasmInstance {
    * 宽高和尺寸分别写在 lastPageW / lastPageH / lastPageSize 属性里。
    * @return 位图数据在 wasm 内存中的地址（1 位每像素，每行按字节补齐，高位在左）；没有页返回 0
    */
-  printerGetLastPage(): number;
-  /** 上一次 printerGetLastPage 的页面宽高与字节数 */
+  /** 手柄口数量：1 = 单口，2 = 双口。 */
+  padPortCount(): number;
+  printerGetPage(index: number): number;
+  /** 上一次 printerGetPage 的页面宽高与字节数 */
   readonly lastPageW: number;
   readonly lastPageH: number;
   readonly lastPageSize: number;

@@ -114,7 +114,10 @@ class SoftwareLibrary:
         if self.path is None:
             raise web.HTTPServiceUnavailable(text='未配置软件库数据目录')
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+            # WAL：读不阻塞写。批量上传镜像时连写数分钟，无 WAL 的话期间管理台的
+            # 列表读取会吃「database is locked」→ 界面显示「软件库暂时不可用」。
+            db.execute('PRAGMA journal_mode=WAL')
             db.row_factory = sqlite3.Row
             db.execute('''CREATE TABLE IF NOT EXISTS software (
                 id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,

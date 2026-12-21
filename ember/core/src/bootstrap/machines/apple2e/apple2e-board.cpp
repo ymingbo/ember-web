@@ -16,8 +16,6 @@
 #include <utility>
 
 #include "bootstrap/machines/common/dram-power-up.hpp"
-#include "bootstrap/machines/common/ram-card.hpp"
-#include "bootstrap/machines/common/z80-card.hpp"
 #include "contracts/hardware/button-input.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
@@ -36,12 +34,8 @@ constexpr std::uint16_t EXPANSION_FIRST = 0xC800;
 constexpr std::uint16_t HIGH_FIRST = 0xD000;
 constexpr std::uint16_t SLOT_3_PAGE = 0xC3;
 constexpr std::uint16_t EXPANSION_RESET_ADDRESS = 0xCFFF;
-/** 槽 4 的 Z80 卡写这一页翻转活动 CPU。 */
-constexpr std::uint16_t Z80_TOGGLE_FIRST = 0xC400;
-constexpr std::uint16_t Z80_TOGGLE_LAST = 0xC4FF;
-/** 槽 6 的 Disk II 接口卡引导 PROM 在 $C600-$C6FF。 */
-constexpr std::uint16_t BOOT_PROM_FIRST = 0xC600;
-constexpr std::uint16_t BOOT_PROM_LAST = 0xC6FF;
+/** 槽 1-7 的设备选择区从 $C090 起。 */
+constexpr std::uint8_t SLOT_DEVICE_FIRST = 0x90;
 /** 80STORE 为 1 时由 PAGE2 选主存或辅存的两段：文本页 1，以及 HIRES 为 1 时的高分辨率页 1。 */
 constexpr std::uint16_t TEXT_PAGE_FIRST = 0x0400;
 constexpr std::uint16_t TEXT_PAGE_END = 0x0800;
@@ -64,26 +58,21 @@ constexpr std::uint8_t GROUP_VIDEO = 0x5;
 constexpr std::uint8_t GROUP_INPUT = 0x6;
 constexpr std::uint8_t GROUP_PADDLE_TRIGGER = 0x7;
 constexpr std::uint8_t GROUP_LANGUAGE_CARD = 0x8;
-constexpr std::uint8_t GROUP_PRINTER = 0x9;
-constexpr std::uint8_t GROUP_RAM_CARD = 0xC;
-constexpr std::uint8_t GROUP_DISK = 0xE;
 /** 增强版读 $C07F 得到双倍高分辨率开关。 */
 constexpr std::uint8_t REG_DHIRES_STATUS = 0x7F;
 
 }  // namespace
 
-Apple2eBoard::Apple2eBoard(std::vector<std::uint8_t> rom, const std::array<std::uint8_t, 256>& bootProm, const hw::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk,
-                           logic::hardware::Speaker1Bit& speaker, hw::TapeLine& tape, hw::ParallelPort& parallel, hw::MasterTime cpuTicksPerCycle, bool enhanced)
+Apple2eBoard::Apple2eBoard(std::vector<std::uint8_t> rom, const hw::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Speaker1Bit& speaker, hw::TapeLine& tape, AppleSlots& slots,
+                           hw::MasterTime cpuTicksPerCycle, bool enhanced)
     : clock_(clock),
       keyboard_(keyboard),
-      disk_(disk),
       speaker_(speaker),
       tape_(tape),
-      printerCard_(parallel),
+      slots_(slots),
       cpuTicksPerCycle_(cpuTicksPerCycle),
       enhanced_(enhanced),
       rom_(std::move(rom)),
-      bootProm_(bootProm),
       ram_(RAM_SIZE, 0),
       auxRam_(RAM_SIZE, 0),
       languageCard_(LANGUAGE_CARD_SIZE, 0),
@@ -170,7 +159,6 @@ void Apple2eBoard::reset(bool power) {
   switches_ = Switches{};
   tapeOutput_ = false;
   paddleTrigger_ = -1'000'000'000;
-  if (power) printerCard_.powerOn();
 }
 
 // ---------------------------------------------------------------- 译码
@@ -187,24 +175,24 @@ bool Apple2eBoard::selectsAux(std::uint16_t address, bool write) const {
 Apple2eBoard::Location Apple2eBoard::locateExpansion(std::uint16_t address) const {
   using Kind = Location::Kind;
   const bool internal = address >= EXPANSION_FIRST ? (switches_.intCxRom || switches_.intC8Rom) : (switches_.intCxRom || ((address >> 8) == SLOT_3_PAGE && !switches_.slotC3Rom));
-  if (internal) return {Kind::Rom, static_cast<std::size_t>(address - IO_FIRST)};
+  if (internal) return {Kind::Rom, static_cast<std::size_t>(address - IO_FIRST), 0};
   // $C800-$CFFF 是接口卡的扩展 ROM 区，没有卡用。
-  if (address > SLOT_ROM_LAST) return {Kind::None, 0};
-  if (address >= BOOT_PROM_FIRST && address <= BOOT_PROM_LAST) return {Kind::BootProm, static_cast<std::size_t>(address - BOOT_PROM_FIRST)};
-  if (PrinterCard::ownsStatus(address)) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST)};
-  if (PrinterCard::ownsRom(address)) return {Kind::PrinterRom, static_cast<std::size_t>(address - PrinterCard::ROM_FIRST)};
-  return {Kind::None, 0};
+  if (address > SLOT_ROM_LAST) return {Kind::None, 0, 0};
+  const ExpansionCard* card = slots_.romCard(address);
+  const auto offset = static_cast<std::uint8_t>(address & 0xFFU);
+  if (card != nullptr && card->readSlotRom(offset).has_value()) return {Kind::CardRom, offset, card->slot()};
+  return {Kind::None, 0, 0};
 }
 
 Apple2eBoard::Location Apple2eBoard::locateRead(std::uint16_t address) const {
   using Kind = Location::Kind;
-  if (address < IO_FIRST) return {selectsAux(address, false) ? Kind::AuxRam : Kind::Ram, address};
-  if (address < SLOT_ROM_FIRST) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST)};
+  if (address < IO_FIRST) return {selectsAux(address, false) ? Kind::AuxRam : Kind::Ram, address, 0};
+  if (address < SLOT_ROM_FIRST) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST), 0};
   if (address < HIGH_FIRST) return locateExpansion(address);
   // 汉卡驱动 $D000-$FFFF 的读时优先于主板自己的语言卡与 ROM。
-  if (ramCard_ != nullptr && ramCard_->drivesWindow()) return {Kind::RamCard, ramCard_->offset(address)};
-  if (switches_.lcReadRam) return {switches_.altZp ? Kind::AuxLanguageCard : Kind::LanguageCard, languageCardOffset(address)};
-  return {Kind::Rom, static_cast<std::size_t>(address - IO_FIRST)};
+  if (const ExpansionCard* card = slots_.highDriver()) return {Kind::CardHigh, 0, card->slot()};
+  if (switches_.lcReadRam) return {switches_.altZp ? Kind::AuxLanguageCard : Kind::LanguageCard, languageCardOffset(address), 0};
+  return {Kind::Rom, static_cast<std::size_t>(address - IO_FIRST), 0};
 }
 
 std::size_t Apple2eBoard::languageCardOffset(std::uint16_t address) const {
@@ -234,17 +222,14 @@ hw::BusRead Apple2eBoard::readAt(std::uint16_t address, bool side) {
       return hw::driveBus(languageCard_[where.offset]);
     case Location::Kind::AuxLanguageCard:
       return hw::driveBus(auxLanguageCard_[where.offset]);
-    case Location::Kind::RamCard:
-      return hw::driveBus(ramCard_->memory()[where.offset]);
+    case Location::Kind::CardHigh:
+      return hw::driveBus(slots_.card(where.slot)->readHigh(address));
     case Location::Kind::Rom:
       return hw::driveBus(rom_[where.offset]);
-    case Location::Kind::BootProm:
-      return hw::driveBus(bootProm_[where.offset]);
+    case Location::Kind::CardRom:
+      return hw::driveBus(*slots_.card(where.slot)->readSlotRom(static_cast<std::uint8_t>(where.offset)));
     case Location::Kind::Register:
-      if (where.offset >= 0x100) return hw::driveBus(printerCard_.status(static_cast<std::uint8_t>(where.offset & 0x0FU)));
       return readIo(static_cast<std::uint8_t>(where.offset), side);
-    case Location::Kind::PrinterRom:
-      return hw::driveBus(printerCard_.romByte(where.offset));
     case Location::Kind::None:
       break;
   }
@@ -270,12 +255,14 @@ void Apple2eBoard::write(std::uint16_t address, std::uint8_t value) {
   }
   if (address < HIGH_FIRST) {
     touchExpansion(address);
-    // 槽 4 的 Z80 卡：写 $C400-$C4FF 翻转活动 CPU（内部 ROM 接管槽 ROM 区时卡没有被选中）；其余槽 ROM 区的写忽略。
-    if (z80Card_ != nullptr && !switches_.intCxRom && address >= Z80_TOGGLE_FIRST && address <= Z80_TOGGLE_LAST) z80Card_->toggle();
+    // 写槽 ROM 区交给槽里的卡（Z80 卡用它翻转活动 CPU，内部 ROM 接管槽 ROM 区时卡没有被选中）；空槽与扩展 ROM 区的写忽略。
+    if (!switches_.intCxRom) {
+      if (ExpansionCard* card = slots_.romCard(address)) card->writeSlotRom(static_cast<std::uint8_t>(address & 0xFFU), value);
+    }
     return;
   }
   // 汉卡写允许打开时接收这段空间的写。
-  if (ramCard_ != nullptr && ramCard_->writesRam()) ramCard_->write(address, value);
+  slots_.writeHigh(address, value);
   if (switches_.lcWriteRam) (switches_.altZp ? auxLanguageCard_ : languageCard_)[languageCardOffset(address)] = value;
 }
 
@@ -325,6 +312,14 @@ bool Apple2eBoard::paddleTiming(unsigned paddle) const {
 }
 
 hw::BusRead Apple2eBoard::readIo(std::uint8_t reg, bool side) {
+  // $C090-$C0FF 是槽 1-7 的设备选择区：空槽读到浮空总线，调试读不碰槽里的卡。
+  if (reg >= SLOT_DEVICE_FIRST) {
+    ExpansionCard* card = slots_.deviceCard(reg);
+    if (card == nullptr) return hw::driveBus(floatingBus());
+    if (!side) return hw::releaseBus();
+    const std::optional<std::uint8_t> value = card->readDevice(reg & 0x0FU);
+    return value.has_value() ? hw::driveBus(*value) : hw::driveBus(floatingBus());
+  }
   const std::uint8_t group = reg >> 4;
   switch (group) {
     case GROUP_KEYBOARD:
@@ -374,14 +369,6 @@ hw::BusRead Apple2eBoard::readIo(std::uint8_t reg, bool side) {
     case GROUP_LANGUAGE_CARD:
       if (side) accessLanguageCard(reg, false);
       return hw::driveBus(floatingBus());
-    case GROUP_RAM_CARD:
-      if (side && ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
-      return hw::driveBus(floatingBus());
-    case GROUP_DISK: {
-      if (!side) return hw::releaseBus();
-      const std::optional<std::uint8_t> value = disk_.read(reg & 0x0FU);
-      return value.has_value() ? hw::driveBus(*value) : hw::driveBus(floatingBus());
-    }
     default:
       return hw::driveBus(floatingBus());
   }
@@ -390,6 +377,10 @@ hw::BusRead Apple2eBoard::readIo(std::uint8_t reg, bool side) {
 std::uint8_t Apple2eBoard::floatingBus() const { return video_ != nullptr ? video_->floatingBusByte() : 0; }
 
 void Apple2eBoard::writeIo(std::uint8_t reg, std::uint8_t value) {
+  if (reg >= SLOT_DEVICE_FIRST) {
+    if (ExpansionCard* card = slots_.deviceCard(reg)) card->writeDevice(reg & 0x0FU, value);
+    return;
+  }
   const std::uint8_t group = reg >> 4;
   switch (group) {
     case GROUP_KEYBOARD:
@@ -413,16 +404,6 @@ void Apple2eBoard::writeIo(std::uint8_t reg, std::uint8_t value) {
       break;
     case GROUP_LANGUAGE_CARD:
       accessLanguageCard(reg, true);
-      break;
-    case GROUP_RAM_CARD:
-      if (ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
-      break;
-    case GROUP_PRINTER:
-      if (reg == PrinterCard::DATA_REGISTER) printerCard_.writeData(value);
-      else if (reg == PrinterCard::TEXT_REGISTER) printerCard_.writeText(value);
-      break;
-    case GROUP_DISK:
-      disk_.write(reg & 0x0FU, value);
       break;
     default:
       break;

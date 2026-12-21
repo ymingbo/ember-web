@@ -91,6 +91,11 @@ class SpeechLpc final : public contracts::hardware::Device {
    */
   SpeechLpc(contracts::hardware::Scheduler& scheduler, double masterHz, Variant variant = Variant::Subor);
 
+  /** 改采样率（赫兹）与每帧采样数，装配时在第一次复位前调用；一帧的时长是两者之比。 */
+  void setTiming(unsigned sampleRate, unsigned samplesPerFrame);
+  /** 当前每帧的采样数。 */
+  [[nodiscard]] unsigned samplesPerFrame() const { return samplesPerFrame_; }
+
   /**
    * 读状态：位 7 缓冲未满，低 4 位为 $F 表示播放结束（裕兴变体：
    * 位 7 为 1 表示忙，没有播放结束位）。
@@ -198,8 +203,11 @@ class SpeechLpc final : public contracts::hardware::Device {
 
   contracts::hardware::Scheduler& scheduler_;
   Variant variant_;
+  double masterHz_;
   /** 一个采样占的主时钟周期数（小数）。 */
   double ticksPerSample_;
+  /** 每帧的采样数。 */
+  unsigned samplesPerFrame_{SAMPLES_PER_FRAME};
   double nextTickAt_{0};
   contracts::hardware::EventId eventId_{contracts::hardware::NO_EVENT};
 

@@ -28,11 +28,13 @@
 #include <vector>
 
 #include "bootstrap/machines/cec/cec-board.hpp"
+#include "bootstrap/machines/common/apple-slots.hpp"
 #include "bootstrap/machines/common/z80-card.hpp"
-#include "bootstrap/machines/common/ram-card.hpp"
 #include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
+#include "bootstrap/hardware/port-devices.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/machine.hpp"
+#include "contracts/hardware/slot-cards.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
 #include "logic/hardware/bus/mapped-bus.hpp"
 #include "logic/hardware/cartridge-slot/standard-cartridge-slot.hpp"
@@ -65,6 +67,8 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
   static constexpr contracts::hardware::MasterTime MASTER_TICKS_PER_LINE = CYCLES_PER_LINE * CPU_TICKS_PER_CYCLE + LINE_STRETCH_TICKS;
   /** 软驱盘片上一个位的时间：4 个 CPU 周期（主时钟周期数，带小数）。 */
   static constexpr double DISK_BIT_TICKS = 4.0 * CPU_TICKS_PER_CYCLE;
+  /** Z80 卡每个 T 状态占的主时钟拍数：7（约 2.045 MHz，6502 的 2 倍）。 */
+  static constexpr contracts::hardware::MasterTime Z80_TICKS_PER_TSTATE = 7;
   /** 马达关指令之后到真正停转的时间：1 秒（主时钟周期数）。 */
   static constexpr contracts::hardware::MasterTime DISK_MOTOR_OFF_TICKS = 14'318'180;
 
@@ -78,14 +82,14 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
    * 销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
    * @param printerOutput 槽 1 打印机接口卡接的打印机，打印出的页交给它，必须活到主机销毁；
    * 为空时不接打印机。
-   * @param withRamCard 是否插汉卡（槽 4，128K 内存卡）。
+   * @param cards 扩展槽里插的卡（只有槽 1，至多一张），默认是打印机接口卡。
    * @param floppyDriveB 软驱 B（内置软驱接口的驱动器 2）：用法同 floppyDrive，为空时主机自己带一个（测试用）。
    * @param model 型号：只有 CEC-2000 有辅存、IIe 兼容模式与 80 列显示（见 cec-board.hpp）。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
   explicit CecMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::FloppyActivity* floppyActivity = nullptr,
-                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr, bool withZ80Card = false,
-                       bool withRamCard = false, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB = nullptr, CecModel model = CecModel::CecI);
+                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr,
+                       const contracts::hardware::SlotCardConfig& cards = defaultCecCards(), std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB = nullptr, CecModel model = CecModel::CecI);
   ~CecMachine() override;
 
   CecMachine(const CecMachine&) = delete;
@@ -104,6 +108,7 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
+  void setPortDevice(std::string_view port, std::string_view device) override;
   [[nodiscard]] unsigned padPortCount() const override { return 1; }
   void input(const contracts::hardware::InputEvent& event) override;
   /** 中华学习机的键盘属于机器。 */
@@ -189,16 +194,16 @@ class CecMachine final : public contracts::hardware::Machine, private contracts:
   std::unique_ptr<logic::hardware::PrinterEscp> printer_;
   contracts::hardware::ParallelPort& parallel_;
   logic::hardware::Disk2 disk_;
+  /** 扩展槽：只有槽 1。 */
+  AppleSlots slots_;
   CecBoard board_;
   logic::hardware::VideoApple2 video_;
   logic::hardware::Cpu6502 cpu_;
-  /** Z80 协处理卡（槽 1）；装卡时才有。 */
-  std::optional<Z80Card> z80Card_;
-  /** 汉卡（槽 4）；装卡时才有。 */
-  std::optional<RamCard128> ramCard_;
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
+  /** 端口现在接着的设备：游戏接口（手柄口 1）接手柄，并口（打印卡）接打印机。 */
+  hardware::PortDevices ports_;
   bool poweredOn_{false};
 
   /** 按活动 CPU 推进主时钟：Z80 活动时跑卡，否则跑 6502。 */

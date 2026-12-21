@@ -1,3 +1,4 @@
+import { createPrinterPdf, downloadPrint } from './components/printerExport';
 import { SoftwareDiskDialog } from './components/SoftwareDiskDialog';
 import { NetworkModem } from './components/NetworkModem';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -100,7 +101,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.5.0';
+const RELEASE_VERSION: string = '1.5.1';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -108,7 +109,7 @@ const RELEASE_VERSION: string = '1.5.0';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.2';
+export const WORK_VERSION: string = '3.17.37';
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -155,6 +156,25 @@ export interface MachineEntry {
   machine?: string;
   /** 鼠标悬停提示，可省略 */
   desc?: string;
+}
+
+/** 槽里的一张卡（来自核心 ember_list_slots 的 JSON，结构与上游 api::SlotCardInfo 一致）。 */
+export interface SlotCardInfo {
+  kind: 'builtin' | 'rom';
+  /** 内置卡：卡片标识（printer / disk2 / z80 / ram128 / memory128）；ROM 卡固定 "rom" */
+  card?: string;
+  /** 显示名；ROM 卡是文件名 */
+  name: string;
+  /** 仅 ROM 卡有：卡目录里的文件名 */
+  file?: string;
+}
+/** 扩展槽清单里的一项（结构与上游 api::SlotInfo 一致）。 */
+export interface SlotView {
+  slot: number;
+  /** 槽里插着的卡；空槽没有这个字段 */
+  card?: SlotCardInfo;
+  acceptsRomCards: boolean;
+  choices: SlotCardInfo[];
 }
 
 /**
@@ -257,6 +277,7 @@ export default function App() {
     resume,
     pressButton,
     releaseButton,
+    padPortCount,
     getFramebuffer,
     frameRateMode,
     setFrameRateMode,
@@ -266,6 +287,17 @@ export default function App() {
     captureScreenshot,
     sendKey,
     sendMouse,
+    addGameGenie,
+    clearCheats,
+    cheatCount,
+    hasSlots,
+    listSlots,
+    insertCard,
+    insertCardFile,
+    removeCard,
+    reassembleMachine,
+    listCardRoms,
+    importCardRom,
     floppyStates,
     floppyMotorRef,
     floppyInsert,
@@ -274,11 +306,15 @@ export default function App() {
     floppyInsertBlank,
     floppySetWriteProtected,
     floppyEject,
+    ejectAllForMachineSwitch,
+    modemWritingDisk,
     floppySaveImage, diskOffer, cancelDiskOffer, writeSoftwareDisk, createDownloadBlank,
     hasLocalModem, localModemEnabled, localModemStatus, modemCanRecover, toggleLocalModem, modemEndpoint, setModemEndpoint, modemSignalsRef,
     printerPages,
     printerPageRevision,
-    getPrinterLastPage,
+    getPrinterPage,
+    hasPrinterOutput,
+    getPrinterPagesForSwitch,
     printerFlushPage,
     printerSetModel,
     printerSetPaper,
@@ -376,9 +412,24 @@ export default function App() {
   const [volume, setVolumeState] = useState(0.5);
   /* 截图后的提示文字，几秒后自动消失 */
   const [shotMsg, setShotMsg] = useState('');
+  /* 金手指：Game Genie 码输入框与提示 */
+  const [cheatCode, setCheatCode] = useState('');
+  const [cheatMsg, setCheatMsg] = useState('');
+  const [cheatTotal, setCheatTotal] = useState(0);
+  /* 扩展槽：当前机型的槽位列表（JSON 解析后的对象）与提示文字 */
+  const [slotList, setSlotList] = useState<SlotView[]>([]);
+  const [slotMsg, setSlotMsg] = useState('');
+  const cardRomFileRef = useRef<HTMLInputElement | null>(null);
+  const [pendingSlotForRom, setPendingSlotForRom] = useState<number | null>(null);
   /* 触屏手柄：**默认关闭**，手机端也一样，由用户在侧栏开关里自己打开。
      曾按 pointer:coarse 在手机上默认打开，用户明确要求改回默认关。 */
   const [showTouchControls, setShowTouchControls] = useState(false);
+  /* 当前显示的手柄口。默认 1 号 —— 单人游戏绝大多数只用 1 号口。 */
+  const [padPort, setPadPort] = useState<1 | 2>(1);
+  /* 换了机型（口数变少）后，原来选的 2 号口可能不存在，必须回落 1 号。 */
+  useEffect(() => {
+    if (padPortCount < 2 && padPort !== 1) setPadPort(1);
+  }, [padPortCount, padPort]);
   /* 虚拟键盘开关：学习机从启动起随时可能要打字，等系统自动弹键盘
      不可能（画布不是可输入元素），所以做成和手柄一样的显式开关。 */
   const [showVirtualKeyboard, setShowVirtualKeyboard] = useState(false);
@@ -683,11 +734,33 @@ export default function App() {
 
      不传 machine 参数 —— 走 iNES 头解析，也就是 FC 卡带模式。
      学习机固件是裸 ROM、没有 iNES 头，只能从机型下拉框里选，不走这里。 */
+  const printerSwitchDialog = useRef<HTMLDialogElement>(null);
+  const resolvePrinterSwitch = useRef<((choice: string) => void) | null>(null);
+  const preparePrinterSwitch = useCallback(async () => {
+    if (!hasPrinterOutput()) return true;
+    const dialog = printerSwitchDialog.current;
+    if (!dialog || dialog.open) return false;
+    const choice = await new Promise<string>(resolve => {
+      resolvePrinterSwitch.current = resolve;
+      dialog.returnValue = '';
+      dialog.showModal();
+    });
+    if (choice === 'discard') return true;
+    if (choice !== 'save') return false;
+    downloadPrint(createPrinterPdf(getPrinterPagesForSwitch()), '.pdf');
+    return true;
+  }, [hasPrinterOutput, getPrinterPagesForSwitch]);
+
   const handleLoadRom = useCallback(
     async (file: File) => {
       setBootingId(file.name);
       try {
         const arrayBuffer = await file.arrayBuffer();
+        if (modemWritingDisk() || floppyMotorRef.current.some(Boolean)) {
+          showNotice('软驱正在工作，请稍候再切换机型', 'warn');
+          return;
+        }
+        if (!await preparePrinterSwitch() || !ejectAllForMachineSwitch()) return;
         const ok = await loadRom(new Uint8Array(arrayBuffer), file.name);
         if (ok) {
           /* 下拉框切到「本地文件」项 —— 否则它仍停在上次选的内置机型名上，
@@ -707,23 +780,35 @@ export default function App() {
         setBootingId(null);
       }
     },
-    [loadRom, powerOn, collapseDrawerIfCoveringScreen, showNotice, clearSavedState],
+    [loadRom, powerOn, collapseDrawerIfCoveringScreen, showNotice, clearSavedState, ejectAllForMachineSwitch, modemWritingDisk, floppyMotorRef, preparePrinterSwitch],
   );
 
   /* 点内置机型：取 ROM → 加载 → 自动开机。三步一气呵成，
      用户不需要再单独点「开机」。 */
   const handleBuiltin = useCallback(
     async (item: MachineEntry) => {
+      /* 换机型先清软驱（先生指示）。有未保存修改会先弹确认，取消则不切换；
+         正在写盘（联网镜像下载）也中止并提示。 */
+      if (modemWritingDisk()) {
+        showNotice('正在写盘，写盘完成后再切换机型', 'warn');
+        return;
+      }
+      if (floppyMotorRef.current.some(Boolean)) {
+        showNotice('软驱正在读盘，请稍候再切换机型', 'warn');
+        return;
+      }
       try {
         setBootingId(item.file);
         const res = await fetch(resolveAsset(`${ROM_DIR}/${item.file}`));
         if (!res.ok) throw new Error(`取 ROM 失败 HTTP ${res.status}`);
         const buf = new Uint8Array(await res.arrayBuffer());
+        if (!await preparePrinterSwitch() || !ejectAllForMachineSwitch()) return;
         const ok = await loadRom(buf, item.label, item.machine);
         // powerOn 是同步的，loadRom 成功就直接开机
         if (ok) {
           // 换成内置机型了，下拉框回到「内置机型」语义
           setLoadedFromLocal(false);
+          setSelectedMachine(item.file);
           /* 换了机型，旧存档的机型与卡带都对不上，读回去必然抛 stateCorrupt —— 直接作废。 */
           clearSavedState();
           powerOn();
@@ -738,7 +823,7 @@ export default function App() {
         setBootingId(null);
       }
     },
-    [loadRom, powerOn, collapseDrawerIfCoveringScreen, showNotice, clearSavedState],
+    [loadRom, powerOn, collapseDrawerIfCoveringScreen, showNotice, clearSavedState, modemWritingDisk, floppyMotorRef, preparePrinterSwitch, ejectAllForMachineSwitch],
   );
 
   /* 即时存档与读档。
@@ -772,7 +857,6 @@ export default function App() {
      没有「经典 FC 卡带」这种模式选项 —— 浏览时按 iNES 头解析就是卡带模式。 */
   const handleMachinePick = useCallback(
     (value: string) => {
-      setSelectedMachine(value);
       /* 选中「本地文件」那一项不重新加载 —— 文件对象已经不在了（没留住 File 句柄），
          重复选它只会什么都没发生。当前画面不动就是正确行为。 */
       if (value === OPTION_LOCAL_ROM) return;
@@ -782,6 +866,78 @@ export default function App() {
     // machines 是异步换进来的，必须进依赖数组，否则闭包一直用兜底清单
     [handleBuiltin, machines],
   );
+
+  /* ---- 扩展槽：刷新、插卡、拔卡、导入 ROM 卡 ---- */
+  const refreshSlots = useCallback(() => {
+    if (!hasSlots()) {
+      setSlotList([]);
+      return;
+    }
+    try {
+      const text = listSlots();
+      const parsed = JSON.parse(text) as SlotView[];
+      setSlotList(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setSlotList([]);
+    }
+  }, [hasSlots, listSlots]);
+
+  /* 机型换了或 ROM 装载完成（ready）后刷新槽位清单 */
+  useEffect(() => {
+    if (state.status === 'ready' || state.status === 'running' || state.status === 'paused') refreshSlots();
+    else setSlotList([]);
+  }, [state.status, state.romName, refreshSlots]);
+
+  const showSlotMsg = useCallback((msg: string) => {
+    setSlotMsg(msg);
+    window.setTimeout(() => setSlotMsg((cur) => (cur === msg ? '' : cur)), 3000);
+  }, []);
+
+  const handleInsertCard = useCallback((slot: number, choice: SlotCardInfo) => {
+    const ok = choice.kind === 'rom' && choice.file
+      ? insertCardFile(slot, choice.file)
+      : choice.card ? insertCard(slot, choice.card) : false;
+    if (ok) showSlotMsg(`槽 ${slot}：已插 ${choice.name}（重启后生效）`);
+    else showSlotMsg('插卡失败');
+    refreshSlots();
+  }, [insertCard, insertCardFile, refreshSlots, showSlotMsg]);
+
+  const handleRemoveCard = useCallback((slot: number) => {
+    if (removeCard(slot)) showSlotMsg(`槽 ${slot}：已卸卡（重启后生效）`);
+    else showSlotMsg('卸卡失败');
+    refreshSlots();
+  }, [removeCard, refreshSlots, showSlotMsg]);
+
+  /* 插拔卡只记配置不当场生效（与上游语义一致），点这颗键按新配置重启。 */
+  const handleReassemble = useCallback(() => {
+    if (reassembleMachine()) {
+      showSlotMsg('已按新配置重启');
+      powerOn();
+      refreshSlots();
+    } else {
+      showSlotMsg('重启失败');
+    }
+  }, [reassembleMachine, powerOn, refreshSlots, showSlotMsg]);
+
+  /* 选 .rom 卡文件：先导入卡目录，再插进点开菜单的那个槽 */
+  const handleCardRomFile = useCallback(async (file: File) => {
+    const slot = pendingSlotForRom;
+    if (slot === null) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!importCardRom(file.name, bytes)) {
+        showSlotMsg('卡 ROM 导入失败');
+        return;
+      }
+      const roms = JSON.parse(listCardRoms()) as string[];
+      if (roms.includes(file.name)) handleInsertCard(slot, { kind: 'rom', file: file.name, name: file.name });
+      else showSlotMsg('卡 ROM 导入失败');
+    } catch {
+      showSlotMsg('卡 ROM 读取失败');
+    } finally {
+      refreshSlots();
+    }
+  }, [pendingSlotForRom, importCardRom, listCardRoms, handleInsertCard, refreshSlots, showSlotMsg]);
 
   const handleVolumeChange = useCallback(
     (v: number) => {
@@ -829,6 +985,16 @@ export default function App() {
   );
 
   const running = state.status === 'running' || state.status === 'paused';
+  const [panelCategory, setPanelCategory] = useState<'machine' | 'control' | 'floppy' | 'modem' | 'tape' | 'printer'>('machine');
+
+  /* 手柄收起时把当前口的按键全部松开 ——
+     否则按住方向键再收起，那一方向会在核心里一直保持按下。 */
+  useEffect(() => {
+    if (showTouchControls) return;
+    for (const button of ['UP', 'DOWN', 'LEFT', 'RIGHT', 'A', 'B', 'START', 'SELECT'] as const) {
+      releaseButton(padPort, button);
+    }
+  }, [showTouchControls, padPort, releaseButton]);
 
   /* 键盘栏一收起来（或关机），把还按着的修饰键全部松开。
      否则 Ctrl/Alt 锁住的状态会留在核心那边：之后用触屏手柄、实体键盘
@@ -860,6 +1026,56 @@ export default function App() {
     : state.status === 'paused' ? 'is-paused'
     : state.status === 'ready' ? 'is-ready'
     : 'is-off';
+
+  const renderPeripheral = (visibleSection: 'floppy' | 'tape' | 'printer') => (
+    <PeripheralPanel
+      visibleSection={visibleSection}
+      floppyDriveCount={state.floppyDriveCount}
+      floppyStates={floppyStates}
+      floppyMotorRef={floppyMotorRef}
+      onFloppyInsert={floppyInsert}
+      builtinFloppies={builtinFloppies}
+      onFloppyInsertBuiltin={floppyInsertBuiltin}
+      onFloppyInsertBlank={floppyInsertBlank}
+      onFloppyEject={(index) => {
+        if (modemWritingDisk()) {
+          showNotice('正在写盘，写盘期间不能弹出磁盘', 'warn');
+          return false;
+        }
+        if (floppyMotorRef.current[index]) {
+          showNotice('软驱正在读盘，请稍候再弹出', 'warn');
+          return false;
+        }
+        return floppyEject(index);
+      }}
+      onFloppySave={floppySaveImage}
+      onFloppyWriteProtect={floppySetWriteProtected}
+      hasPrinter={state.hasPrinter}
+      printerPages={printerPages}
+      printerPageRevision={printerPageRevision}
+      onGetPrinterPage={getPrinterPage}
+      printerModel={state.printerModel}
+      printerPaper={state.printerPaper}
+      printerPageHasContent={state.printerPageHasContent}
+      printerPageSaved={state.printerPageSaved}
+      paperHeadOffset={state.paperHeadOffset}
+      onPrinterFlush={printerFlushPage}
+      onPrinterSetModel={printerSetModel}
+      onPrinterSetPaper={printerSetPaper}
+      hasTape={state.hasTape}
+      tape={tape}
+      tapeReady={running}
+      tapeExporting={tapeExporting}
+      tapeError={tapeError}
+      onTapeLoad={tapeLoad}
+      onTapePlay={tapePlay}
+      onTapeRecord={tapeRecord}
+      onTapeStop={tapeStop}
+      onTapeRewind={tapeRewind}
+      getTapePositionMs={getTapePositionMs}
+      onTapeExport={tapeExport}
+    />
+  );
 
   return (
     <div className="app">
@@ -926,46 +1142,6 @@ export default function App() {
               纯属多余。判断用「触点数 or 窄窗口」——纯 CSS 的 pointer 特性
               在部分环境（无头浏览器、某些安卓 WebView）两个值都不匹配，
               靠它隐藏会失效。 */}
-          {/* 触屏手柄开关：任何机型都能用（FC 卡带也能用手柄玩）。
-              和侧栏那个复选框是同一个状态，顶栏这个是快捷入口 ——
-              手机上侧栏是抽屉，要先展开再勾选，多两步。 */}
-          <button
-            type="button"
-            className={`topbar-pad ${showTouchControls ? 'on' : ''}`}
-            title={showTouchControls ? '收起触屏手柄' : '显示触屏手柄'}
-            aria-pressed={showTouchControls}
-            onClick={() => {
-              setShowTouchControls((v) => !v);
-              // 打开手柄时收起抽屉 —— 抽屉展开会盖住底部手柄（同侧栏复选框的处理）
-              if (!showTouchControls) setDrawerOpen(false);
-            }}
-          >
-            <span className="lbl-full">
-              <svg className="lbl-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-                <path
-                  d="M4.6 3.4h6.8c1.5 0 2.1 1 2.3 2.4l.7 4.2c.2 1.4-.5 2.2-1.5 2.2-.8 0-1.2-.4-1.7-1.1l-.7-1c-.3-.4-.6-.5-1-.5H6.5c-.4 0-.7.1-1 .5l-.7 1c-.5.7-.9 1.1-1.7 1.1-1 0-1.7-.8-1.5-2.2l.7-4.2C2.5 4.4 3.1 3.4 4.6 3.4Z"
-                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"
-                />
-                <path d="M5.5 6.2h1.5M9 6.2h1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-                <circle cx="6" cy="8.5" r="0.8" fill="currentColor" />
-                <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
-              </svg>
-              {showTouchControls ? '收起' : '手柄'}
-            </span>
-              <svg
-                className="lbl-icon topbar-glyph"
-                width="14" height="14" viewBox="0 0 16 16"
-                aria-hidden="true"
-              >
-                <path
-                  d="M4.6 3.4h6.8c1.5 0 2.1 1 2.3 2.4l.7 4.2c.2 1.4-.5 2.2-1.5 2.2-.8 0-1.2-.4-1.7-1.1l-.7-1c-.3-.4-.6-.5-1-.5H6.5c-.4 0-.7.1-1 .5l-.7 1c-.5.7-.9 1.1-1.7 1.1-1 0-1.7-.8-1.5-2.2l.7-4.2C2.5 4.4 3.1 3.4 4.6 3.4Z"
-                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"
-                />
-                <path d="M5.5 6.2h1.5M9 6.2h1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-                <circle cx="6" cy="8.5" r="0.8" fill="currentColor" />
-                <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
-              </svg>
-          </button>
           {/* 虚拟键盘开关：只在学习机机型出现（FC 卡带没有键盘）。 */}
           {state.isLearningMachine && kbCapable && (
             <button
@@ -1015,6 +1191,46 @@ export default function App() {
               </svg>
             </button>
           )}
+          {/* 触屏手柄开关：任何机型都能用（FC 卡带也能用手柄玩）。
+              和侧栏那个复选框是同一个状态，顶栏这个是快捷入口 ——
+              手机上侧栏是抽屉，要先展开再勾选，多两步。 */}
+          <button
+            type="button"
+            className={`topbar-pad ${showTouchControls ? 'on' : ''}`}
+            title={showTouchControls ? '收起触屏手柄' : '显示触屏手柄'}
+            aria-pressed={showTouchControls}
+            onClick={() => {
+              setShowTouchControls((v) => !v);
+              // 打开手柄时收起抽屉 —— 抽屉展开会盖住底部手柄（同侧栏复选框的处理）
+              if (!showTouchControls) setDrawerOpen(false);
+            }}
+          >
+            <span className="lbl-full">
+              <svg className="lbl-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M4.6 3.4h6.8c1.5 0 2.1 1 2.3 2.4l.7 4.2c.2 1.4-.5 2.2-1.5 2.2-.8 0-1.2-.4-1.7-1.1l-.7-1c-.3-.4-.6-.5-1-.5H6.5c-.4 0-.7.1-1 .5l-.7 1c-.5.7-.9 1.1-1.7 1.1-1 0-1.7-.8-1.5-2.2l.7-4.2C2.5 4.4 3.1 3.4 4.6 3.4Z"
+                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"
+                />
+                <path d="M5.5 6.2h1.5M9 6.2h1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                <circle cx="6" cy="8.5" r="0.8" fill="currentColor" />
+                <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
+              </svg>
+              {showTouchControls ? '收起' : '手柄'}
+            </span>
+              <svg
+                className="lbl-icon topbar-glyph"
+                width="14" height="14" viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.6 3.4h6.8c1.5 0 2.1 1 2.3 2.4l.7 4.2c.2 1.4-.5 2.2-1.5 2.2-.8 0-1.2-.4-1.7-1.1l-.7-1c-.3-.4-.6-.5-1-.5H6.5c-.4 0-.7.1-1 .5l-.7 1c-.5.7-.9 1.1-1.7 1.1-1 0-1.7-.8-1.5-2.2l.7-4.2C2.5 4.4 3.1 3.4 4.6 3.4Z"
+                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"
+                />
+                <path d="M5.5 6.2h1.5M9 6.2h1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                <circle cx="6" cy="8.5" r="0.8" fill="currentColor" />
+                <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
+              </svg>
+          </button>
           <button
             type="button"
             className="topbar-about"
@@ -1074,117 +1290,156 @@ export default function App() {
           className={drawerOpen ? 'sidebar open' : 'sidebar'}
         >
           <div className="sidebar-body" ref={panelBodyRef}>
-          {/* 渲染：两个下拉共用一行；场频按钮与 Esc 锁定开关共用第二行。
-              开关完整说明放悬浮提示（title），面板内只留最短文案。 */}
-          <div className="panel">
-            <h3 className="panel-title">渲染</h3>
-            <div className="panel-row">
-              <select
-                className="periph-select"
-                aria-label="画面渲染模式"
-                value={renderMode}
-                onChange={(event) => {
-                  const next = event.currentTarget.value as RenderMode;
-                  setRenderMode(next);
-                  storeDisplayPreference('ember-web.renderMode', next);
-                }}
-              >
-                {Object.entries(renderModeLabels).map(([key, label]) => (
-                  <option key={key} value={key}>{label}</option>
-                ))}
-              </select>
-              <select
-                className="periph-select"
-                aria-label="画面色彩"
-                title="画面色彩"
-                value={screenColor}
-                onChange={(event) => {
-                  const next = event.currentTarget.value as ScreenColor;
-                  setScreenColor(next);
-                  storeDisplayPreference('ember-web.screenColor', next);
-                }}
-              >
-                {Object.entries(screenColors).map(([key, label]) => (
-                  <option key={key} value={key}>{label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="panel-row">
+          <div className="panel-category-tabs" role="tablist" aria-label="控制面板分类">
+            {([
+              ['machine', '机型'], ['control', '控制'], ['floppy', '软驱'],
+              ['modem', '调制解调器'], ['tape', '磁带'], ['printer', '打印机'],
+            ] as const).map(([key, label]) => (
               <button
+                key={key}
                 type="button"
-                className="btn btn-compact"
-                onClick={() => setFrameRateMode(frameRateMode === '60' ? 'native' : '60')}
-                title={
-                  frameRateMode === '60'
-                    ? '当前强制 60 Hz，原生 50 Hz 的机型会加速运行。点击恢复原生场频。'
-                    : '当前按机型原生场频运行。点击强制 60 Hz。'
-                }
+                role="tab"
+                aria-selected={panelCategory === key}
+                className={panelCategory === key ? 'is-active' : ''}
+                onClick={() => setPanelCategory(key)}
               >
-                {frameRateMode === '60' ? '强制 60 Hz' : '原生场频'}
+                {label}
               </button>
-              {state.hasMouse && !kbCapable && (
-                <label
-                  className="switch"
-                  title={escLockOn
-                    ? '已开启：捕获鼠标会自动进入全屏，按 Esc 不退出，双击右键退出捕获并回到页面。点击关闭。'
-                    : '已关闭：按 Esc 退出捕获。开启后捕获鼠标会自动进入全屏并锁住 Esc，双击右键退出。'}
-                >
-                  <input
-                    type="checkbox"
-                    checked={escLockOn}
-                    onChange={(event) => toggleEscLock(event.currentTarget.checked)}
-                  />
-                  锁定 Esc
-                </label>
-              )}
+            ))}
+          </div>
+          <div className={`panel-category ${panelCategory === 'control' ? 'is-active' : ''}`} data-category="control">
+            <div className="panel">
+              <h3 className="panel-title">渲染</h3>
+              <div className="panel-row">
+                <select className="periph-select" aria-label="画面渲染模式" value={renderMode}
+                  onChange={(event) => {
+                    const next = event.currentTarget.value as RenderMode;
+                    setRenderMode(next);
+                    storeDisplayPreference('ember-web.renderMode', next);
+                  }}>
+                  {Object.entries(renderModeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+                <button type="button" className={`btn color-cycle color-${screenColor}`}
+                  aria-label="循环切换画面色彩" title="点击循环切换：彩色、绿屏、黑白"
+                  onClick={() => {
+                    const order: ScreenColor[] = ['color', 'green', 'gray'];
+                    const next = order[(order.indexOf(screenColor) + 1) % order.length];
+                    setScreenColor(next);
+                    storeDisplayPreference('ember-web.screenColor', next);
+                  }}>
+                  <span className="color-cycle-swatch" aria-hidden="true" />
+                  {screenColors[screenColor]}
+                </button>
+              </div>
+              <div className="panel-row render-options">
+                <button type="button" className="btn btn-compact"
+                  onClick={() => setFrameRateMode(frameRateMode === '60' ? 'native' : '60')}
+                  title={frameRateMode === '60' ? '当前强制 60 Hz，点击恢复原生场频。' : '当前按机型原生场频运行，点击强制 60 Hz。'}>
+                  {frameRateMode === '60' ? '强制 60 Hz' : '原生场频'}
+                </button>
+                {state.hasMouse && !kbCapable && (
+                  <label className="switch" title={escLockOn ? '已开启锁定 Esc，点击关闭。' : '按 Esc 退出捕获，点击开启锁定。'}>
+                    <input type="checkbox" checked={escLockOn} onChange={(event) => toggleEscLock(event.currentTarget.checked)} />
+                    锁定 Esc
+                  </label>
+                )}
+                <button type="button" className="mini-btn render-shot"
+                  onClick={() => {
+                    const ok = captureScreenshot();
+                    setShotMsg(ok ? '已保存到下载目录' : '当前没有画面可截');
+                    window.setTimeout(() => setShotMsg(''), 3000);
+                  }}
+                  disabled={state.status !== 'running'} title="把当前画面存成 PNG">
+                  保存当前画面
+                </button>
+                {shotMsg && <span className="vol-val">{shotMsg}</span>}
+              </div>
+            </div>
+
+            <div className="panel machine-controls">
+              <h3 className="panel-title">控制</h3>
+              <div className="panel-row machine-control-row">
+                <button className={`btn power-btn ${powerBtnStateClass}`} onClick={() => {
+                  uiSfx.relay();
+                  if (running) powerOff(); else powerOn();
+                  collapseDrawerIfCoveringScreen();
+                }} disabled={!running && state.status !== 'ready'}>{running ? '关机' : '开机'}</button>
+                <button className="btn" onClick={state.status === 'paused' ? resume : pause} disabled={!running}>
+                  {state.status === 'paused' ? '继续' : '暂停'}
+                </button>
+                <button className="btn" onClick={() => {
+                  uiSfx.relay(); reset(); setHeldModifiers({}); collapseDrawerIfCoveringScreen();
+                }} disabled={!running}>复位</button>
+              </div>
+              <div className="panel-row machine-state-row">
+                <button className="btn" onClick={handleSaveState} disabled={!running}>存档</button>
+                <button className="btn" onClick={handleLoadState} disabled={!running || !hasSavedState}>读档</button>
+              </div>
+            </div>
+
+            <div className="panel">
+              <h3 className="panel-title">声音</h3>
+              <div className="panel-row">
+                <Fader value={Math.round(volume * 100)} onChange={(v) => handleVolumeChange(v / 100)} label="音量" onTick={() => uiSfx.pick()} />
+                <Seg value={String(Math.round(volume * 100)).padStart(3, '0')} dimLeadingZero className="seg-sm" />
+                <Lever checked={muted} onChange={(next) => { toggleMute(); uiSfx.toggle(next); }} label="静音" className="inline-mute" />
+              </div>
+            </div>
+
+            <div className="panel">
+              <h3 className="panel-title">金手指</h3>
+              <div className="panel-row">
+                <input
+                  type="text"
+                  className="cheat-input"
+                  value={cheatCode}
+                  placeholder="Game Genie 码，如 SXIOPO"
+                  aria-label="Game Genie 金手指码"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) => { setCheatCode(event.currentTarget.value.toUpperCase()); }}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    const code = cheatCode.trim().toUpperCase();
+                    if (!code) return;
+                    if (addGameGenie(code)) {
+                      setCheatCode('');
+                      setCheatMsg(`已添加 ${code}`);
+                      setCheatTotal(cheatCount());
+                    } else {
+                      setCheatMsg('金手指码无效');
+                    }
+                    window.setTimeout(() => setCheatMsg(''), 3000);
+                  }}
+                />
+                <button type="button" className="btn btn-compact" disabled={!cheatCode.trim()}
+                  onClick={() => {
+                    const code = cheatCode.trim().toUpperCase();
+                    if (!code) return;
+                    if (addGameGenie(code)) {
+                      setCheatCode('');
+                      setCheatMsg(`已添加 ${code}`);
+                    } else {
+                      setCheatMsg('金手指码无效');
+                    }
+                    setCheatTotal(cheatCount());
+                    window.setTimeout(() => setCheatMsg(''), 3000);
+                  }}>添加</button>
+                <button type="button" className="btn btn-compact" disabled={cheatTotal === 0}
+                  onClick={() => {
+                    clearCheats();
+                    setCheatTotal(0);
+                    setCheatMsg('已清空');
+                    window.setTimeout(() => setCheatMsg(''), 3000);
+                  }}>清空</button>
+                <span className="vol-val">{cheatTotal > 0 ? `${cheatTotal} 项` : '无'}</span>
+                {cheatMsg && <span className="vol-val">{cheatMsg}</span>}
+              </div>
             </div>
           </div>
 
-          <div className="panel machine-controls">
-            <h3 className="panel-title">控制</h3>
-            <div className="panel-row machine-control-row">
-              <button
-                className={`btn power-btn ${powerBtnStateClass}`}
-                onClick={() => {
-                  uiSfx.relay();
-                  if (running) powerOff();
-                  else powerOn();
-                  collapseDrawerIfCoveringScreen();
-                }}
-                disabled={!running && state.status !== 'ready'}
-              >
-                {running ? '关机' : '开机'}
-              </button>
-              <button
-                className="btn"
-                onClick={state.status === 'paused' ? resume : pause}
-                disabled={!running}
-              >
-                {state.status === 'paused' ? '继续' : '暂停'}
-              </button>
-              <button
-                className="btn"
-                onClick={() => {
-                  uiSfx.relay();
-                  reset();
-                  setHeldModifiers({});
-                  collapseDrawerIfCoveringScreen();
-                }}
-                disabled={!running}
-              >
-                复位
-              </button>
-            </div>
-            <div className="panel-row machine-state-row">
-              <button className="btn" onClick={handleSaveState} disabled={!running}>
-                存档
-              </button>
-              <button className="btn" onClick={handleLoadState} disabled={!running || !hasSavedState}>
-                读档
-              </button>
-            </div>
-          </div>
-
+          <div className={`panel-category ${panelCategory === 'machine' ? 'is-active' : ''}`} data-category="machine">
           <div className="panel">
             <h3 className="panel-title">机型/卡带</h3>
             <div className="machine-select-row">
@@ -1254,6 +1509,17 @@ export default function App() {
                 e.target.value = '';
               }}
             />
+            <input
+              ref={cardRomFileRef}
+              className="hidden-input"
+              type="file"
+              accept=".rom,.ROM"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleCardRomFile(f);
+                e.target.value = '';
+              }}
+            />
             {/* 加载中的提示由「浏览」按钮旁的 spinner 表示，这里不再另起一行文字 */}
             {/* 当前运行的 ROM。下拉框已经显示名字了，这里只补一行说明来源。
                 来源做成独立的小标签（badge），和文件名分开放：
@@ -1270,59 +1536,61 @@ export default function App() {
             )}
           </div>
 
-          <div className="panel">
-            <h3 className="panel-title">声音</h3>
-            {/* 推子 + 七段数码管：照搬复古模板的控件形态，
-                读数接真实音量（0~100），不是模板里的假数据。 */}
-            <div className="panel-row">
-              <Fader
-                value={Math.round(volume * 100)}
-                onChange={(v) => handleVolumeChange(v / 100)}
-                label="音量"
-                onTick={() => uiSfx.pick()}
-              />
-              {/* 补前导零显示成定长：5→005、50→050、100→100。
-                  不补零的话位数一变，数码管宽度就变，旁边的推子跟着伸缩。
-                  前导零位用灭段色（不发光），只有有效数字才点亮 —— 真仪表就是这样。 */}
-              <Seg
-                value={String(Math.round(volume * 100)).padStart(3, '0')}
-                dimLeadingZero
-                className="seg-sm"
-              />
+          {slotList.length > 0 && (
+            <div className="panel">
+              <h3 className="panel-title">扩展槽</h3>
+              <div className="slot-list">
+                {slotList.map((slot) => (
+                  <div className="slot-row" key={slot.slot}>
+                    <span className="slot-no">槽 {slot.slot}</span>
+                    <select
+                      className="slot-select"
+                      value={slot.card ? (slot.card.kind === 'rom' ? `rom:${slot.card.file ?? ''}` : slot.card.card ?? '') : ''}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        if (value === '') {
+                          if (slot.card) handleRemoveCard(slot.slot);
+                          return;
+                        }
+                        if (value === '__import__') {
+                          setPendingSlotForRom(slot.slot);
+                          cardRomFileRef.current?.click();
+                          return;
+                        }
+                        if (value.startsWith('rom:')) {
+                          const file = value.slice(4);
+                          handleInsertCard(slot.slot, { kind: 'rom', file, name: file });
+                        } else {
+                          const choice = slot.choices.find((c) => c.kind === 'builtin' && c.card === value);
+                          if (choice) handleInsertCard(slot.slot, choice);
+                        }
+                      }}
+                      aria-label={`槽 ${slot.slot} 插卡`}
+                    >
+                      <option value="">空</option>
+                      {slot.choices.map((choice) => (
+                        <option
+                          key={choice.kind === 'rom' ? `rom:${choice.file}` : `builtin:${choice.card}`}
+                          value={choice.kind === 'rom' ? `rom:${choice.file ?? ''}` : choice.card ?? ''}
+                        >
+                          {choice.name}
+                        </option>
+                      ))}
+                      {slot.acceptsRomCards && <option value="__import__">选择卡 ROM…</option>}
+                    </select>
+                  </div>
+                ))}
+              </div>
+              <div className="slot-actions">
+                <button type="button" className="btn-compact" onClick={handleReassemble}>重启生效</button>
+              </div>
+              {slotMsg && <span className="vol-val">{slotMsg}</span>}
             </div>
-            {/* 一键静音：不动音量条的值，只把输出压 0，取消时恢复原音量。
-                拨杆的两种状态各有自己的音高，跟真机拨杆「咔」一声对应。 */}
-            <Lever
-              checked={muted}
-              onChange={(next) => {
-                toggleMute();
-                uiSfx.toggle(next);
-              }}
-              label="静音"
-            />
+          )}
+
           </div>
 
-          {/* ---- 截图：截的是机器画面本身，不含 3D 电视外壳和渲染效果 ---- */}
-          <div className="panel">
-            <h3 className="panel-title">截图</h3>
-            <div className="panel-row">
-              <button
-                type="button"
-                className="mini-btn wide"
-                onClick={() => {
-                  const ok = captureScreenshot();
-                  setShotMsg(ok ? '已保存到下载目录' : '当前没有画面可截');
-                  window.setTimeout(() => setShotMsg(''), 3000);
-                }}
-                disabled={state.status !== 'running'}
-                title="把当前画面存成 PNG"
-              >
-                保存当前画面
-              </button>
-              {shotMsg && <span className="vol-val">{shotMsg}</span>}
-            </div>
-          </div>
-
+          <div className={`panel-category ${panelCategory === 'modem' ? 'is-active' : ''}`} data-category="modem">
           {hasLocalModem && (
             <NetworkModem powered={localModemEnabled} running={running} onPower={toggleLocalModem}
               endpoint={modemEndpoint} onEndpoint={setModemEndpoint} status={localModemStatus}
@@ -1334,81 +1602,18 @@ export default function App() {
               } : undefined} />
           )}
 
-          {hasAnyPeripheral && (
-            <PeripheralPanel
-              floppyDriveCount={state.floppyDriveCount}
-              floppyStates={floppyStates}
-              floppyMotorRef={floppyMotorRef}
-              onFloppyInsert={floppyInsert}
-              builtinFloppies={builtinFloppies}
-              onFloppyInsertBuiltin={floppyInsertBuiltin}
-              onFloppyInsertBlank={floppyInsertBlank}
-              onFloppyEject={floppyEject}
-              onFloppySave={floppySaveImage}
-              onFloppyWriteProtect={floppySetWriteProtected}
-              hasPrinter={state.hasPrinter}
-              printerPages={printerPages}
-              printerPageRevision={printerPageRevision}
-              onGetPrinterPage={getPrinterLastPage}
-              printerModel={state.printerModel}
-              printerPaper={state.printerPaper}
-              printerPageHasContent={state.printerPageHasContent}
-              printerPageSaved={state.printerPageSaved}
-              paperHeadOffset={state.paperHeadOffset}
-              onPrinterFlush={printerFlushPage}
-              onPrinterSetModel={printerSetModel}
-              onPrinterSetPaper={printerSetPaper}
-              hasTape={state.hasTape}
-              tape={tape}
-              tapeReady={running}
-              tapeExporting={tapeExporting}
-              tapeError={tapeError}
-              onTapeLoad={tapeLoad}
-              onTapePlay={tapePlay}
-              onTapeRecord={tapeRecord}
-              onTapeStop={tapeStop}
-              onTapeRewind={tapeRewind}
-              getTapePositionMs={getTapePositionMs}
-              onTapeExport={tapeExport}
-            />
-          )}
-
-          <div className="panel">
-            <Lever
-              checked={showTouchControls}
-              onChange={(next) => {
-                setShowTouchControls(next);
-                /* 打开手柄时顺手收起侧栏面板 —— 窄屏上侧栏是抽屉，
-                   它展开时正好盖住底部的触屏手柄，用户会以为手柄
-                   没出来（实测：390px 视口下手柄在 y=699，面板覆盖
-                   同区域）。收起后手柄直接可见、也能立刻按。
-                   关闭手柄时不主动改面板，交给用户自己控制。 */
-                if (next) setDrawerOpen(false);
-              }}
-              label="触屏手柄"
-            />
-
-            {/* 虚拟键盘开关：学习机机型 + 触屏设备才出现。
-                两个条件都要 ——
-                  · 学习机：FC 卡带没有键盘，显示出来只会让人困惑
-                  · 触屏：桌面有实体键盘，这个开关纯属多余
-                触点判据用 maxTouchPoints（与顶栏按钮同一套），
-                不用 pointer: coarse —— 触摸板会被报成 coarse，PC 上会误显示。 */}
-            {state.isLearningMachine && kbCapable && (
-              <Lever
-                checked={showVirtualKeyboard}
-                onChange={(next) => {
-                  setShowVirtualKeyboard(next);
-                  /* 打开就唤起系统输入法（用户此刻是要打字）；关闭时栏都没了，
-                     输入法状态一并归零，避免下次开栏时残留「以为已经唤起」的错状态。 */
-                  setImeOpen(next);
-                  /* 和手柄一致：打开时收起面板，否则键盘被抽屉挡住 */
-                  if (next) setDrawerOpen(false);
-                }}
-                label="虚拟键盘"
-              />
-            )}
           </div>
+
+          <div className={`panel-category ${panelCategory === 'floppy' ? 'is-active' : ''}`} data-category="floppy">
+            {hasAnyPeripheral && renderPeripheral('floppy')}
+          </div>
+          <div className={`panel-category ${panelCategory === 'tape' ? 'is-active' : ''}`} data-category="tape">
+            {hasAnyPeripheral && renderPeripheral('tape')}
+          </div>
+          <div className={`panel-category ${panelCategory === 'printer' ? 'is-active' : ''}`} data-category="printer">
+            {hasAnyPeripheral && renderPeripheral('printer')}
+          </div>
+
           </div>
         </aside>
         </div>
@@ -1433,10 +1638,36 @@ export default function App() {
           aria-hidden={!showTouchControls}
         >
           <div className="touch-bar-inner">
-            <OnScreenController port={1} enabled={showTouchControls && running}
-              onButtonDown={pressButton} onButtonUp={releaseButton} />
-            <OnScreenController port={2} enabled={showTouchControls && running}
-              onButtonDown={pressButton} onButtonUp={releaseButton} />
+            {/* 触屏手柄一次只显示当前选中的那一个（照安卓版）：
+                两只并排在窄屏上会被压得极小、按键难点，而且占了整条底栏。
+                双口机型在左侧给一个切换器，选 2 号口时换成另一只手柄。
+                切口径变化后，当前口可能已不存在（换机型），自动回落 1 号。 */}
+            <div className="pad-port-switch" role="group" aria-label="手柄口">
+              {padPortCount > 1 && ([1, 2] as const).map(port => (
+                <button key={port} type="button"
+                  className={padPort === port ? 'is-active' : ''}
+                  aria-pressed={padPort === port}
+                  title={`${port} 号手柄`}
+                  onClick={() => {
+                    /* 换口前把旧口的按键全松开 —— 否则按住的方向会一直生效。 */
+                    releaseButton(padPort, 'UP');
+                    releaseButton(padPort, 'DOWN');
+                    releaseButton(padPort, 'LEFT');
+                    releaseButton(padPort, 'RIGHT');
+                    releaseButton(padPort, 'A');
+                    releaseButton(padPort, 'B');
+                    releaseButton(padPort, 'START');
+                    releaseButton(padPort, 'SELECT');
+                    setPadPort(port);
+                  }}>
+                  {port}
+                </button>
+              ))}
+            </div>
+            <div className="pad-host">
+              <OnScreenController port={padPort} enabled={showTouchControls && running}
+                onButtonDown={pressButton} onButtonUp={releaseButton} />
+            </div>
           </div>
         </div>
 
@@ -1590,6 +1821,21 @@ export default function App() {
       {diskOffer && <SoftwareDiskDialog key={diskOffer.sha256} item={diskOffer} drive={floppyStates[0]}
         close={cancelDiskOffer} createBlank={createDownloadBlank} writeDisk={writeSoftwareDisk}
         save={() => floppySaveImage(0)} releaseInput={releaseInput} />}
+
+      <dialog ref={printerSwitchDialog} className="printer-switch-dialog" onClose={event => {
+        resolvePrinterSwitch.current?.(event.currentTarget.returnValue);
+        resolvePrinterSwitch.current = null;
+      }} aria-labelledby="printer-switch-title">
+        <form method="dialog">
+          <h3 id="printer-switch-title">切换机型前保存打印记录</h3>
+          <p>切换机型会清空打印记录。可以先将所有页面保存为 PDF。</p>
+          <div className="printer-save-actions">
+            <button type="submit" className="hardware-key" value="cancel" autoFocus>取消</button>
+            <button type="submit" className="hardware-key" value="discard">不保存并切换</button>
+            <button type="submit" className="hardware-key hardware-key-accent" value="save">保存 PDF 并切换</button>
+          </div>
+        </form>
+      </dialog>
 
       <AboutDialog
         open={showAbout}

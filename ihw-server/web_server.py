@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, WSMsgType, web
 
-from server import DOCUMENTS, END, STOCK_FILENAME, IDLE_TIMEOUT_SECONDS, MAX_COMPOSE_BYTES, MAX_LINE_BYTES, STOCK_DOCUMENT, Phase, Session, library_prompt
+from server import DOCUMENTS, END, STOCK_FILENAME, IDLE_TIMEOUT_SECONDS, MAX_COMPOSE_BYTES, MAX_LINE_BYTES, STOCK_DOCUMENT, Phase, Session, library_prompt, local_browser_page
 from node_state import MAX_MESSAGE_BYTES, NAME, NodeState, OnlineUser, guest_text
 from accounts import Accounts
 from external_web import fetch_page
@@ -249,6 +249,50 @@ def create_app(origins: frozenset[str], username: bytes, password: bytes, *, dat
                 raise web.HTTPServiceUnavailable(text=str(error)) from error
         return web.json_response({"name": session.name})
 
+    async def delete_own_account(request):
+        """用户自助注销：重验口令后删除账号，所有站点会话一并失效。
+
+        与管理员删除一致的安全约束：账号仍在原版客户端在线时拒绝（先断开）。
+        注销后清掉站点 Cookie，浏览器回到未登录态。
+        """
+        origin = same_site_origin(request)
+        secure = origin.scheme == "https"
+        session = require_site_session(request, origin)
+        name = session.name
+        if name == accounts.demo:
+            raise web.HTTPBadRequest(text="演示账号由服务端启动配置管理，不可注销")
+        body = await json_body(request)
+        current = body.get("password")
+        if not isinstance(current, str):
+            raise web.HTTPBadRequest(text="请输入账号口令以确认注销")
+        now = monotonic()
+        while password_times and now - password_times[0] >= 60:
+            password_times.popleft()
+        if len(password_times) >= 10:
+            raise web.HTTPTooManyRequests(text="操作过于频繁，请一分钟后再试")
+        password_times.append(now)
+        async with account_lock:
+            try:
+                account = accounts.lookup(name.encode("ascii"))
+                if account is None or not await asyncio.to_thread(account[1], current.encode("ascii")):
+                    raise ValueError("口令不正确")
+            except ValueError as error:
+                raise web.HTTPBadRequest(text=str(error)) from error
+            if any(peer.name == name for peer in node.online.values()):
+                raise web.HTTPConflict(text="账号正在原版客户端上使用，请先退出再注销")
+            try:
+                await asyncio.to_thread(accounts.delete, name)
+            except KeyError:
+                raise web.HTTPNotFound(text="账号不存在") from error
+            except RuntimeError as error:
+                raise web.HTTPServiceUnavailable(text=str(error)) from error
+            invalidate_site_sessions(name)
+        response = web.json_response({"deleted": True}, headers={"Cache-Control": "no-store"})
+        # 清掉站点 Cookie：注销后浏览器回到未登录态。
+        response.set_cookie(SITE_COOKIE, "", max_age=0, path="", secure=secure,
+                            httponly=True, samesite="Strict")
+        return response
+
     async def stock_download(_request):
         return web.Response(body=STOCK_DOCUMENT, content_type="text/plain", charset="gb2312",
                             headers={"Content-Disposition": f'attachment; filename="{STOCK_FILENAME.decode()}"'})
@@ -263,7 +307,7 @@ def create_app(origins: frozenset[str], username: bytes, password: bytes, *, dat
         if not isinstance(url, str):
             raise web.HTTPBadRequest(text="请输入网页地址")
         try:
-            page_url, lines, links = await read_external_page(url)
+            page_url, lines, links = local_browser_page(url) or await read_external_page(url)
         except ValueError as error:
             raise web.HTTPBadRequest(text=str(error)) from error
         except (OSError, TimeoutError, ClientError) as error:
@@ -1087,6 +1131,7 @@ def create_app(origins: frozenset[str], username: bytes, password: bytes, *, dat
     app.router.add_post("/api/{area:forum|board}/posts", forum_publish)
     app.router.add_post("/api/register", register)
     app.router.add_post("/api/password", change_own_password)
+    app.router.add_delete("/api/account", delete_own_account)
     app.router.add_get("/admin.html", admin)
     app.router.add_get("/admin.js", admin_script)
     app.router.add_get("/api/admin/sessions", online_sessions)

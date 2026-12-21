@@ -11,16 +11,12 @@
 
 #include "bootstrap/machines/cec/cec-board.hpp"
 
-#include "bootstrap/machines/common/z80-card.hpp"
-
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "bootstrap/machines/cec/cec-font.hpp"
 #include "bootstrap/machines/common/dram-power-up.hpp"
-#include "bootstrap/machines/common/printer-card.hpp"
-#include "bootstrap/machines/common/ram-card.hpp"
 #include "contracts/hardware/button-input.hpp"
 #include "contracts/hardware/hardware-error.hpp"
 #include "shared/errors/core-error.hpp"
@@ -36,6 +32,8 @@ constexpr std::uint16_t SLOT_ROM_FIRST = 0xC100;
 constexpr std::uint16_t HIGH_FIRST = 0xD000;
 constexpr std::uint16_t SLOT_THREE_FIRST = 0xC300;
 constexpr std::uint16_t SLOT_THREE_LAST = 0xC3FF;
+/** 槽 ROM 区里的状态寄存器从 $CnC0 起（打印机接口卡的状态）。 */
+constexpr std::uint8_t SLOT_STATUS_FIRST = 0xC0;
 constexpr std::uint16_t WINDOW_FIRST = 0x8000;
 constexpr std::uint16_t EXTENSION_FIRST = 0x4000;
 /** $C0B0 的位 5：辅存读开关为 1 时 $8000-$BFFF 读 LOGO（1）还是汉字表（0）。 */
@@ -63,10 +61,10 @@ constexpr std::uint8_t GROUP_VIDEO = 0x5;
 constexpr std::uint8_t GROUP_INPUT = 0x6;
 constexpr std::uint8_t GROUP_PADDLE_TRIGGER = 0x7;
 constexpr std::uint8_t GROUP_LANGUAGE_CARD = 0x8;
-constexpr std::uint8_t GROUP_PRINTER = 0x9;
+/** $C090-$C09F 是槽 1 的设备选择区（中华学习机只有这一个槽）。 */
+constexpr std::uint8_t GROUP_SLOT = 0x9;
 constexpr std::uint8_t GROUP_SERIAL = 0xA;
 constexpr std::uint8_t GROUP_AUX = 0xB;
-constexpr std::uint8_t GROUP_RAM_CARD = 0xC;
 constexpr std::uint8_t GROUP_DISK = 0xE;
 
 /** CEC-2000 在 $C07x 里的三个寄存器：$C071 辅存体选择与模式，$C07E、$C07F 的 IOUDIS 与双倍高分辨率。 */
@@ -86,13 +84,13 @@ std::uint8_t reverseBits(std::uint8_t value) {
 }  // namespace
 
 CecBoard::CecBoard(std::vector<std::uint8_t> rom, const hw::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk, logic::hardware::Speaker1Bit& speaker, hw::TapeLine& tape,
-                     hw::ParallelPort& parallel, hw::MasterTime cpuTicksPerCycle, CecModel model)
+                     AppleSlots& slots, hw::MasterTime cpuTicksPerCycle, CecModel model)
     : clock_(clock),
       keyboard_(keyboard),
       disk_(disk),
       speaker_(speaker),
       tape_(tape),
-      printerCard_(parallel),
+      slots_(slots),
       cpuTicksPerCycle_(cpuTicksPerCycle),
       rom_(std::move(rom)),
       ram_(RAM_SIZE, 0),
@@ -187,7 +185,6 @@ void CecBoard::reset(bool power) {
   switches_ = Switches{};
   tapeOutput_ = false;
   paddleTrigger_ = -1'000'000'000;
-  if (power) printerCard_.powerOn();
 }
 
 // ---------------------------------------------------------------- 译码
@@ -231,15 +228,18 @@ CecBoard::Location CecBoard::locateRead(std::uint16_t address) const {
   if (address < IO_FIRST) return iie ? locateMemoryIie(address, false) : locateMemoryCec(address);
   if (address < SLOT_ROM_FIRST) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST)};
   if (address < HIGH_FIRST) {
-    // 打印机接口卡的状态寄存器在槽 1 的 ROM 空间里，内部 ROM 开关为 1 时读不到。
-    if (!switches_.internalRom && PrinterCard::ownsStatus(address)) return {Kind::Register, static_cast<std::size_t>(address - IO_FIRST)};
-    // CEC-I 的 ROM 里没有卡的驱动，用重写的；CEC-E 与 CEC-2000 的 ROM 自带卡的真驱动（$C100 页与 $C800-$CFFF），直接读 ROM。
-    if (model_ == CecModel::CecI && !switches_.internalRom && PrinterCard::ownsRom(address)) return {Kind::PrinterRom, static_cast<std::size_t>(address - PrinterCard::ROM_FIRST)};
+    // 槽 1 的 ROM 区读槽里的卡，内部 ROM 开关为 1 时读不到。CEC-I 的 ROM 里没有卡的驱动，读卡自己的；
+    // CEC-E 与 CEC-2000 的 ROM 自带卡的真驱动（$C100 页与 $C800-$CFFF），直接读 ROM，只有状态寄存器读卡。
+    if (!switches_.internalRom) {
+      const ExpansionCard* card = slots_.romCard(address);
+      const auto offset = static_cast<std::uint8_t>(address & 0xFFU);
+      if (card != nullptr && card->readSlotRom(offset).has_value() && (model_ == CecModel::CecI || offset >= SLOT_STATUS_FIRST)) return {Kind::CardRom, offset, card->slot()};
+    }
     const bool internal = switches_.internalRom || (address >= SLOT_THREE_FIRST && address <= SLOT_THREE_LAST && !switches_.slotThreeRom);
     return {Kind::Rom, (internal ? U7_HIGH : U35_HIGH) + (address - IO_FIRST)};
   }
   // 汉卡驱动 $D000-$FFFF 的读时优先于主板自己的语言卡与 ROM。
-  if (ramCard_ != nullptr && ramCard_->drivesWindow()) return {Kind::RamCard, ramCard_->offset(address)};
+  if (const ExpansionCard* card = slots_.highDriver()) return {Kind::CardHigh, 0, card->slot()};
   // 语言卡读 RAM 时，辅助零页开关把这段空间切到辅存：CEC 模式是辅存里的汉字程序 ROM，IIe 兼容模式是辅存的语言卡存储；读 ROM 时不起作用。
   if (switches_.lcReadRam) {
     if (switches_.altZeroPage) return iie ? Location{Kind::AuxLanguageCard, languageCardOffset(address)} : Location{Kind::Rom, U35_HIGH + (address - IO_FIRST)};
@@ -276,18 +276,17 @@ hw::BusRead CecBoard::read(std::uint16_t address) {
       return hw::driveBus(aux_[where.offset]);
     case Location::Kind::AuxLanguageCard:
       return hw::driveBus(auxLanguageCard_[where.offset]);
-    case Location::Kind::RamCard:
-      return hw::driveBus(ramCard_->memory()[where.offset]);
+    case Location::Kind::CardHigh:
+      return hw::driveBus(slots_.card(where.slot)->readHigh(address));
     case Location::Kind::Rom:
       // 字库芯片里的字节与 CPU 读到的位序相反。
       return hw::driveBus(where.offset >= ROM_SIZE ? reverseBits(rom_[where.offset]) : rom_[where.offset]);
     case Location::Kind::Register:
-      if (where.offset >= 0x100) return hw::driveBus(printerCard_.status(static_cast<std::uint8_t>(where.offset & 0x0FU)));
       return readIo(static_cast<std::uint8_t>(where.offset), true);
     case Location::Kind::Font:
       return hw::driveBus(cec_font::HANZI_FONT[where.offset]);
-    case Location::Kind::PrinterRom:
-      return hw::driveBus(printerCard_.romByte(where.offset));
+    case Location::Kind::CardRom:
+      return hw::driveBus(*slots_.card(where.slot)->readSlotRom(static_cast<std::uint8_t>(where.offset)));
     case Location::Kind::None:
       break;
   }
@@ -296,7 +295,7 @@ hw::BusRead CecBoard::read(std::uint16_t address) {
 
 hw::BusRead CecBoard::peek(std::uint16_t address) {
   const Location where = locateRead(address);
-  if (where.kind == Location::Kind::Register && where.offset < 0x100) return readIo(static_cast<std::uint8_t>(where.offset), false);
+  if (where.kind == Location::Kind::Register) return readIo(static_cast<std::uint8_t>(where.offset), false);
   return read(address);
 }
 
@@ -318,12 +317,12 @@ void CecBoard::write(std::uint16_t address, std::uint8_t value) {
     return;
   }
   if (address < HIGH_FIRST) {
-    // 槽 1 的 Z80 卡：写 $C100-$C1FF 翻转活动 CPU；其余槽 ROM 区的写忽略。
-    if (z80Card_ != nullptr && address <= 0xC1FF) z80Card_->toggle();
+    // 写槽 1 的 ROM 区交给槽里的卡（Z80 卡用它翻转活动 CPU）；其余的写忽略。
+    if (ExpansionCard* card = slots_.romCard(address)) card->writeSlotRom(static_cast<std::uint8_t>(address & 0xFFU), value);
     return;
   }
   // 汉卡写允许打开时接收这段空间的写。
-  if (ramCard_ != nullptr && ramCard_->writesRam()) ramCard_->write(address, value);
+  slots_.writeHigh(address, value);
   // 辅助零页开关为 1 时，CEC 模式下这段空间是辅存里的 ROM，写不进去；IIe 兼容模式下写辅存的语言卡存储。
   if (!switches_.lcWriteRam) return;
   if (iieMode()) {
@@ -428,9 +427,12 @@ hw::BusRead CecBoard::readIo(std::uint8_t reg, bool side) {
     case GROUP_LANGUAGE_CARD:
       if (side) accessLanguageCard(reg);
       return hw::releaseBus();
-    case GROUP_RAM_CARD:
-      if (side && ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
-      return hw::releaseBus();
+    case GROUP_SLOT: {
+      ExpansionCard* card = slots_.deviceCard(reg);
+      if (card == nullptr || !side) return hw::releaseBus();
+      const std::optional<std::uint8_t> value = card->readDevice(reg & 0x0FU);
+      return value.has_value() ? hw::driveBus(*value) : hw::releaseBus();
+    }
     case GROUP_SERIAL:
       if (reg == 0xAE) return hw::driveBus(SERIAL_TRANSMIT_READY);
       if (reg == 0xAF) return hw::driveBus(0);
@@ -476,16 +478,11 @@ void CecBoard::writeIo(std::uint8_t reg, std::uint8_t value) {
     case GROUP_LANGUAGE_CARD:
       accessLanguageCard(reg);
       break;
-    case GROUP_RAM_CARD:
-      if (ramCard_ != nullptr && ramCard_->ownsRegister(reg)) ramCard_->access(reg);
-      break;
     case GROUP_AUX:
       if (reg == 0xB0) switches_.aux = value;
       break;
-    case GROUP_PRINTER:
-      // 打印机接口卡的数据寄存器：写入的同时产生选通脉冲。
-      if (reg == PrinterCard::DATA_REGISTER) printerCard_.writeData(value);
-      else if (reg == PrinterCard::TEXT_REGISTER) printerCard_.writeText(value);
+    case GROUP_SLOT:
+      if (ExpansionCard* card = slots_.deviceCard(reg)) card->writeDevice(reg & 0x0FU, value);
       break;
     case GROUP_DISK:
       disk_.write(reg & 0x0FU, value);

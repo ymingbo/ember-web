@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "contracts/hardware/button-input.hpp"
@@ -138,6 +139,15 @@ class Machine : public CartridgeHost {
    * 用共用输入口的主机型号交给输入口回答。只在模拟线程使用。
    */
   [[nodiscard]] virtual std::vector<PadOccupancy> padOccupancies() const { return {}; }
+
+  /**
+   * 换一个端口接的设备（端口与设备的名字见 port-devices.hpp），立即生效，不重新开机；
+   * 主机型号没有这个端口或不认识这个设备时没有效果。只在模拟线程使用。
+   */
+  virtual void setPortDevice(std::string_view port, std::string_view device) {
+    static_cast<void>(port);
+    static_cast<void>(device);
+  }
 
   /**
    * 主机上的磁带接口所接的磁带机；主机型号没有磁带接口时为空指针。磁带机是独立于主机的设备，

@@ -89,6 +89,7 @@ Sb2000Machine::Sb2000Machine(std::vector<std::uint8_t> bios, hw::PrinterOutput* 
       superIo_(video_, fdc_.controller(), speech_),
       timer_(scheduler_, irqController_, CPU_TICKS_PER_CYCLE, LINE_TICKS),
       expio_(parallel_),
+      dac_(scheduler_),
       dma_(cpuBus_, scheduler_, rdy_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, *this),
       keyboardDevice_(scheduler_, MILLISECOND_TICKS),
       mouseDevice_(scheduler_, MILLISECOND_TICKS),
@@ -139,6 +140,8 @@ Sb2000Machine::Sb2000Machine(std::vector<std::uint8_t> bios, hw::PrinterOutput* 
   for (unsigned index = 0; index < joypads_.size(); ++index) pad_.port(index).plug(&joypads_[index]);
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
   dac_.onLevel = [this](std::uint8_t level) { psg_.setDacLevel(level); };
+  dac_.timerRunning = [this] { return timer_.running(); };
+  dac_.timerPeriodTicks = [this] { return timer_.periodTicks(); };
   dma_.timingControlOn = [this] { return (keyboardPort_.timingControl() & 0x80) != 0; };
   expio_.onMouseReset = [this] { mouseDevice_.pulseControl(); };
   expio_.onSpeechReset = [this] { speech_.reset(false); };

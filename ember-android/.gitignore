@@ -1,0 +1,17 @@
+# ---- 构建产物 ----
+build/
+app/build/
+.gradle/
+app/.cxx/
+app/.gradle/
+
+# ---- 本地产物/历史 APK ----
+dist/
+
+# ---- 本机路径 ----
+local.properties
+
+# ---- IDE ----
+idea/
+.idea/
+*.iml

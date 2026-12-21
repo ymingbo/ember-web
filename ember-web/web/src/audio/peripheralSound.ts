@@ -68,6 +68,11 @@ export class PeripheralSound {
     this.start(channel, effect);
   }
 
+  resetPrinter(activity: number) {
+    this.lastPrint = activity;
+    this.fade('printer');
+  }
+
   printer(activity: number, model: number) {
     const changes = activity ^ this.lastPrint;
     this.lastPrint = activity;

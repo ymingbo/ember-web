@@ -1,0 +1,95 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+android {
+    namespace 'com.ymingbo.ember'
+    compileSdk 34
+    // 与地基验证一致（NDK 29）；不同 NDK 版本的系统头宏定义有差异。
+    ndkVersion '29.0.14206865'
+
+    defaultConfig {
+        applicationId 'com.ymingbo.ember'
+        minSdk 24
+        targetSdk 34
+        // versionCode 独立递增，保证可覆盖安装旧安卓版。
+        versionCode 128
+        versionName '1.5.1'
+        // 阶段 1 先编 arm64-v8a（主流真机）；需要模拟器/老设备时再加 x86_64、armeabi-v7a。
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags '-std=c++20'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.31.1'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        /**
+         * 调试包也按 Release 优化 C++ 核心（2026-12-18）。
+         *
+         * 为什么必须这样：Gradle 的 Debug 变体把 CMAKE_BUILD_TYPE=Debug 传给 CMake，
+         * 等于核心 268 个源文件全部 -O0 编译。宿主机实测（scripts/bench）：
+         *   -O3 单帧 9.59 ms、-O0 单帧 41.50 ms，而 PAL 帧预算只有 19.997 ms。
+         * 手机 ARM 比宿主机更慢，-O0 必然跑不满 50Hz —— 表现就是画面卡、声音持续欠载。
+         * 这里显式把调试变体的 C 优化旗标覆盖成 -O3，同时保留符号（-g）方便看栈。
+         */
+        debug {
+            // 给 CMake 传 Release 的优化级别，但 Debug 变体仍保留调试符号与可调试标记。
+            externalNativeBuild {
+                cmake {
+                    arguments '-DCMAKE_C_FLAGS_DEBUG=-O3 -g',
+                              '-DCMAKE_CXX_FLAGS_DEBUG=-O3 -g'
+                }
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    buildFeatures {
+        compose true
+    }
+    composeOptions {
+        kotlinCompilerExtensionVersion '1.5.8'
+    }
+}
+
+dependencies {
+    def composeBom = platform('androidx.compose:compose-bom:2024.02.00')
+    implementation composeBom
+    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
+    implementation 'androidx.activity:activity-compose:1.8.2'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-viewbinding'
+    implementation 'androidx.compose.material3:material3'
+    /* 🔴 2026-12-19 移除 `material-icons-extended`（先生要求「精简、去臃肿」）。
+     *
+     * 这个库包含**上千个矢量图标类**，编译后进 dex 约 10 MB 以上，
+     * 而本工程源码里 `Icons.` 一次都没用到 —— 全部图标都是自己画的：
+     *   顶栏的手柄/键盘图标 → Canvas 手绘
+     *   下拉箭头 → Canvas 画三角
+     *   各处按键/指示灯 → drawBehind 画
+     * 属于纯多余的依赖，删掉零功能损失。 */
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+    // 裕兴联网：WebSocket 客户端（协议桥移植阶段使用）。
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

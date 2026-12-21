@@ -88,7 +88,7 @@ function updateSiteAccount(name) {
   byId('site-user').hidden = !name;
   byId('site-user').textContent = name ?? '';
   byId('site-logout').hidden = !name;
-  byId('open-password').hidden = !name;
+  byId('account-name-view').textContent = name ?? '';
   updateForumAuthor();
   if (changed && name) connectChat();
 }
@@ -146,11 +146,13 @@ byId('site-logout').addEventListener('click', async event => {
   finally { button.disabled = false; sessionBusy = false; }
 });
 
-const passwordDialog = byId('password-dialog');
-byId('open-password').addEventListener('click', () => {
+const accountDialog = byId('account-dialog');
+byId('site-user').addEventListener('click', () => {
   byId('password-status').textContent = '';
+  byId('delete-status').textContent = '';
   byId('password-form').reset();
-  if (!passwordDialog.open) passwordDialog.showModal();
+  byId('delete-form').reset();
+  if (!accountDialog.open) accountDialog.showModal();
 });
 byId('password-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -169,6 +171,20 @@ byId('password-form').addEventListener('submit', async event => {
     byId('password-status').textContent = '口令已修改，请记住新口令。';
     current.value = secret.value = confirm.value = '';
   } catch (error) { byId('password-status').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+byId('delete-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = byId('delete-form').querySelector('[type=submit]');
+  button.disabled = true;
+  try {
+    await json('./api/account', { method: 'DELETE', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ password: byId('delete-confirm').value }) });
+    accountDialog.close();
+    ++sessionRevision;
+    updateSiteAccount(null);
+    showSiteStatus('账号已注销。账号与邮箱将无法再访问，感谢使用。');
+  } catch (error) { byId('delete-status').textContent = error.message; }
   finally { button.disabled = false; }
 });
 
@@ -467,6 +483,7 @@ function selectDiscussion(area) {
     setForumReply(null);
   }
   const board = area === 'board';
+  byId('forum-world').hidden = !board;
   byId('forum-title').textContent = board ? '裕兴世界 · 留言板' : '时空论坛';
   byId('forum-login').textContent = board ? '登录后留言' : '登录后发帖';
   byId('forum-new-topic').textContent = board ? '另写留言' : '改为发表主题';
@@ -477,6 +494,14 @@ function selectDiscussion(area) {
 byId('open-board').addEventListener('click', () => {
   byId('world-dialog').close();
   selectDiscussion('board');
+});
+byId('forum-world').addEventListener('click', () => {
+  forumDialog.close();
+  byId('open-world').click();
+});
+byId('forum-refresh').addEventListener('click', () => {
+  forumStatus.textContent = '';
+  refreshForum().catch(error => { forumStatus.textContent = error.message; });
 });
 byId('open-forum').addEventListener('click', event => {
   event.preventDefault();
@@ -532,6 +557,7 @@ const diskList = byId('disk-list');
 const diskStatus = byId('disk-status');
 let disks = null;
 let worldRequest = 0;
+let worldSection = 'bulletin';
 
 function renderDisks() {
   if (!disks) return;
@@ -562,7 +588,7 @@ byId('disk-retry').addEventListener('click', readWorld);
 
 async function readWorld() {
   const serial = ++worldRequest;
-  const section = byId('world-section').value;
+  const section = worldSection;
   const output = byId('world-text');
   const software = section === 'software';
   output.hidden = software;
@@ -571,8 +597,13 @@ async function readWorld() {
   diskList.replaceChildren();
   byId('disk-retry').hidden = true;
   if (!software) {
-    const text = await serviceText(output, `./api/documents/${section}`);
-    if (serial === worldRequest && text !== null) output.textContent = text;
+    output.textContent = '正在读取…';
+    try {
+      const { text } = await json(`./api/documents/${section}`);
+      if (serial === worldRequest) output.textContent = text;
+    } catch (error) {
+      if (serial === worldRequest) output.textContent = error.message;
+    }
     return;
   }
   diskStatus.textContent = '正在读取软件目录…';
@@ -588,7 +619,15 @@ async function readWorld() {
   }
 }
 openService('world', readWorld);
-byId('world-section').addEventListener('change', readWorld);
+byId('world-nav').addEventListener('click', event => {
+  const item = event.target.closest('button[data-section]');
+  if (!item) return;
+  worldSection = item.dataset.section;
+  for (const button of byId('world-nav').querySelectorAll('[data-section]')) {
+    button.setAttribute('aria-pressed', String(button === item));
+  }
+  void readWorld();
+});
 openService('stock', async () => {
   const output = byId('stock-text');
   const text = await serviceText(output, './api/stock');
@@ -596,41 +635,69 @@ openService('stock', async () => {
 });
 
 const postJson = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-openService('internet');
+openService('internet', () => {
+  if (internetIndex < 0 && !readingInternet) void openInternetPage(internetAddress.value);
+});
 const internetForm = byId('internet-form');
 const internetAddress = byId('internet-url');
 const internetStatus = byId('internet-status');
 const internetText = byId('internet-text');
 const internetLinks = byId('internet-links');
-internetForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  const button = internetForm.querySelector('button');
-  if (button.disabled) return;
-  button.disabled = true;
+const internetBack = byId('internet-back');
+const internetForward = byId('internet-forward');
+const internetHome = byId('internet-home');
+const internetSubmit = internetForm.querySelector('button[type="submit"]');
+const internetHistory = [];
+let internetIndex = -1;
+let readingInternet = false;
+
+function updateInternetControls() {
+  internetBack.disabled = readingInternet || internetIndex <= 0;
+  internetForward.disabled = readingInternet || internetIndex >= internetHistory.length - 1;
+  internetHome.disabled = internetSubmit.disabled = readingInternet;
+}
+function showInternetPage(page) {
+  internetAddress.value = page.url;
+  internetStatus.textContent = '';
+  internetText.textContent = page.lines.join('\n') || '此页没有可显示的文字。';
+  byId('internet-content').hidden = false;
+  byId('internet-related').hidden = !page.links.length;
+  internetLinks.replaceChildren(...page.links.map(([label, url]) => {
+    const item = document.createElement('li');
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.textContent = label;
+    link.addEventListener('click', () => void openInternetPage(url));
+    item.append(link);
+    return item;
+  }));
+  updateInternetControls();
+}
+async function openInternetPage(url) {
+  if (readingInternet) return;
+  readingInternet = true;
+  updateInternetControls();
   internetStatus.textContent = '正在读取网页…';
-  internetText.hidden = true;
-  internetLinks.replaceChildren();
   try {
-    const page = await json('./api/text-browser', postJson({ url: internetAddress.value.trim() }));
-    internetAddress.value = page.url;
-    internetText.textContent = page.lines.join('\n') || '此页没有可显示的文字。';
-    internetText.hidden = false;
-    for (const [label, url] of page.links) {
-      const item = document.createElement('li');
-      const link = document.createElement('button');
-      link.type = 'button';
-      link.textContent = label;
-      link.addEventListener('click', () => {
-        internetAddress.value = url;
-        internetForm.requestSubmit();
-      });
-      item.append(link);
-      internetLinks.append(item);
-    }
-    internetStatus.textContent = '';
-  } catch (error) { internetStatus.textContent = error.message; }
-  finally { button.disabled = false; }
+    const page = await json('./api/text-browser', postJson({ url: url.trim() }));
+    internetHistory.splice(internetIndex + 1, internetHistory.length, page);
+    if (internetHistory.length > 9) internetHistory.shift();
+    internetIndex = internetHistory.length - 1;
+    showInternetPage(page);
+  } catch (error) {
+    internetStatus.textContent = error.message;
+  } finally {
+    readingInternet = false;
+    updateInternetControls();
+  }
+}
+internetForm.addEventListener('submit', event => {
+  event.preventDefault();
+  void openInternetPage(internetAddress.value);
 });
+internetHome.addEventListener('click', () => void openInternetPage('http://revival.local/'));
+internetBack.addEventListener('click', () => showInternetPage(internetHistory[--internetIndex]));
+internetForward.addEventListener('click', () => showInternetPage(internetHistory[++internetIndex]));
 
 const mailDialog = byId('mail-dialog');
 const mailLogin = byId('mail-login');

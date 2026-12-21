@@ -39,10 +39,11 @@
         "pages": { "type": "integer", "minimum": 0, "description": "本次运行以来已输出的页数" },
         "lastFile": { "type": "string", "description": "最近一页的文件名，不含路径；还没有输出过时没有这一项" },
         "directory": { "type": "string", "description": "图片保存的目录（首选项“打印机”里设置的位置，留空时是用户数据目录下的 printer-output）" },
-        "model": { "type": "string", "enum": ["none", "pins9", "pins24"], "description": "用户选的打印机：none 不接打印机（默认），pins9 9 针打印机，pins24 24 针打印机；所有机型共用" },
+        "model": { "type": "string", "enum": ["pins9", "pins24"], "description": "用户选的打印机：pins9 9 针打印机（默认），pins24 24 针打印机；所有机型共用；打印机接不接在主机上见 attached" },
+        "attached": { "type": "boolean", "description": "打印机是否接在主机的端口上（由 machines.setPortDevice 决定）；没有主机或主机没有打印机时为 false。没接时机器读到没有打印机，送来的内容被丢弃" },
         "paper": { "type": "string", "enum": ["narrow", "wide"], "description": "用户选的纸：narrow 窄行连续纸（默认，可打印 8 英寸、80 列），wide 宽行连续纸（可打印 13.6 英寸、136 列，只有 24 针打印机认，9 针打印机仍用窄行纸）" }
       },
-      "required": ["state", "hasContent", "pages", "directory", "model", "paper"]
+      "required": ["state", "hasContent", "pages", "directory", "model", "attached", "paper"]
     },
     "TapePhysicalStatus": {
       "type": "object",
@@ -214,10 +215,10 @@
       "errors": ["media.noMachine", "media.noPrinter", "media.printerEmpty"]
     },
     "printerSetModel": {
-      "description": "选用户的打印机：不接、9 针或 24 针，所有机型共用，立即生效；不接时主机的并口上没有打印机，插在手柄插座上的打印机状态线也不占用手柄口。选择由外壳保存，启动时再送来；核心默认不接。",
+      "description": "选用户的打印机：9 针或 24 针，所有机型共用，立即生效；打印机接不接在主机上由 machines.setPortDevice 决定。选择由外壳保存，启动时再送来；核心默认 9 针。",
       "params": {
         "type": "object",
-        "properties": { "model": { "type": "string", "enum": ["none", "pins9", "pins24"], "description": "none 不接，pins9 9 针，pins24 24 针" } },
+        "properties": { "model": { "type": "string", "enum": ["pins9", "pins24"], "description": "pins9 9 针，pins24 24 针" } },
         "required": ["model"]
       },
       "result": {

@@ -36,6 +36,8 @@ namespace {
 constexpr const char* TEMPORARY_SUFFIX = ".tmp";
 /** 选用记录的文件名，放在 ROM 根目录下。 */
 constexpr const char* SELECTION_FILE = "selection.json";
+/** 机型的卡目录的名字，在机型的 ROM 目录下。 */
+constexpr const char* CARD_DIRECTORY = "cards";
 
 /** 名字是不是一个普通的名字：不含路径分隔符、不是 . 或 ..。 */
 bool isPlainName(const std::string& name) { return !(name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string::npos); }
@@ -59,6 +61,61 @@ std::string fileNameOf(const fs::path& path) {
 }
 
 [[noreturn]] void accessFailed(const std::string& what, const fs::path& path) { throw shared::CoreError(api::ERROR_ROM_ACCESS_FAILED, what + "：" + fileNameOf(path)); }
+
+/** 目录里的全部 .rom 文件（扩展名不分大小写），按文件名排序；目录不存在时为空。 */
+std::vector<api::StoredRom> listRomFiles(const fs::path& directory) {
+  std::vector<api::StoredRom> result;
+  std::error_code error;
+  if (!fs::is_directory(directory, error)) return result;
+  for (fs::directory_iterator item(directory, error), end; !error && item != end; item.increment(error)) {
+    std::error_code entryError;
+    if (!item->is_regular_file(entryError) || entryError || !hasRomExtension(item->path())) continue;
+    const auto size = item->file_size(entryError);
+    if (entryError) continue;
+    result.push_back({fileNameOf(item->path()), static_cast<std::int64_t>(size)});
+  }
+  if (error) throw shared::CoreError(api::ERROR_ROM_ACCESS_FAILED, trf("无法读取 ROM 目录：{directory}", {{"directory", fileNameOf(directory)}}));
+  std::sort(result.begin(), result.end(), [](const api::StoredRom& left, const api::StoredRom& right) { return left.fileName < right.fileName; });
+  return result;
+}
+
+/** 读出一个已确认存在的 ROM 文件的全部内容。 */
+std::vector<std::uint8_t> readRomFile(const fs::path& file) {
+  std::ifstream stream(file, std::ios::binary);
+  if (!stream) accessFailed(tr("无法打开 ROM 文件"), file);
+  std::error_code error;
+  const auto size = fs::file_size(file, error);
+  if (error) accessFailed(tr("无法读取 ROM 文件"), file);
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+  stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  if (stream.gcount() != static_cast<std::streamsize>(bytes.size())) accessFailed(tr("读取 ROM 文件时中断"), file);
+  return bytes;
+}
+
+/** 把内容保存成 target（同名覆盖）：先写临时文件再改名，失败时原有的文件不变。 */
+void writeRomFile(const fs::path& directory, const fs::path& target, const std::vector<std::uint8_t>& bytes) {
+  if (target.extension() == TEMPORARY_SUFFIX) throw shared::CoreError(api::ERROR_ROM_ACCESS_FAILED, trf("不合法的文件名：{fileName}", {{"fileName", fileNameOf(target)}}));
+  std::error_code error;
+  fs::create_directories(directory, error);
+  if (error) accessFailed(tr("无法创建 ROM 目录"), directory);
+  fs::path temporary = target;
+  temporary += TEMPORARY_SUFFIX;
+  {
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    stream.flush();
+    if (!stream) {
+      stream.close();
+      fs::remove(temporary, error);
+      accessFailed(tr("无法写入 ROM 文件"), target);
+    }
+  }
+  fs::rename(temporary, target, error);
+  if (error) {
+    fs::remove(temporary, error);
+    accessFailed(tr("无法保存 ROM 文件"), target);
+  }
+}
 
 }  // namespace
 
@@ -88,8 +145,16 @@ std::vector<std::string> DiskRomStorage::listSources(const std::string& director
   if (!fs::is_directory(status)) throw shared::CoreError(api::ERROR_FILE_UNREADABLE, trf("不是目录：{directory}", {{"directory", directory}}));
 
   std::vector<fs::path> files;
-  for (fs::directory_iterator item(folder, error), end; !error && item != end; item.increment(error)) {
+  // 子目录里的 .rom 也算；名为 cards 的目录放的是扩展卡 ROM，不是机型的启动 ROM，整个跳过
+  fs::recursive_directory_iterator item(folder, fs::directory_options::skip_permission_denied, error);
+  for (const fs::recursive_directory_iterator end; !error && item != end; item.increment(error)) {
     std::error_code entryError;
+    if (item->is_directory(entryError) && !entryError) {
+      std::string name = fileNameOf(item->path());
+      std::transform(name.begin(), name.end(), name.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+      if (name == CARD_DIRECTORY) item.disable_recursion_pending();
+      continue;
+    }
     if (!item->is_regular_file(entryError) || entryError) continue;
     std::string extension = fileNameOf(item->path().extension());
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
@@ -110,6 +175,8 @@ fs::path DiskRomStorage::directoryOf(const std::string& machine) const {
   requirePlainName(machine);
   return root_ / toPath(machine);
 }
+
+fs::path DiskRomStorage::cardDirectoryOf(const std::string& machine) const { return directoryOf(machine) / CARD_DIRECTORY; }
 
 fs::path DiskRomStorage::fileOf(const std::string& machine, const std::string& fileName) const {
   requirePlainName(fileName);
@@ -166,22 +233,7 @@ std::optional<api::StoredRom> DiskRomStorage::find(const std::string& machine) c
   return api::StoredRom{chosen->second, static_cast<std::int64_t>(size)};
 }
 
-std::vector<api::StoredRom> DiskRomStorage::list(const std::string& machine) const {
-  const fs::path directory = directoryOf(machine);
-  std::vector<api::StoredRom> result;
-  std::error_code error;
-  if (!fs::is_directory(directory, error)) return result;
-  for (fs::directory_iterator item(directory, error), end; !error && item != end; item.increment(error)) {
-    std::error_code entryError;
-    if (!item->is_regular_file(entryError) || entryError || !hasRomExtension(item->path())) continue;
-    const auto size = item->file_size(entryError);
-    if (entryError) continue;
-    result.push_back({fileNameOf(item->path()), static_cast<std::int64_t>(size)});
-  }
-  if (error) throw shared::CoreError(api::ERROR_ROM_ACCESS_FAILED, trf("无法读取 ROM 目录：{directory}", {{"directory", fileNameOf(directory)}}));
-  std::sort(result.begin(), result.end(), [](const api::StoredRom& left, const api::StoredRom& right) { return left.fileName < right.fileName; });
-  return result;
-}
+std::vector<api::StoredRom> DiskRomStorage::list(const std::string& machine) const { return listRomFiles(directoryOf(machine)); }
 
 std::vector<std::uint8_t> DiskRomStorage::load(const std::string& machine) const {
   const auto chosen = find(machine);
@@ -193,42 +245,24 @@ std::vector<std::uint8_t> DiskRomStorage::loadFile(const std::string& machine, c
   const fs::path file = fileOf(machine, fileName);
   std::error_code error;
   if (!fs::is_regular_file(file, error)) throw shared::CoreError(api::ERROR_ROM_FILE_NOT_FOUND, trf("这个机型的 ROM 目录里没有 {fileName}", {{"fileName", fileName}}));
-  std::ifstream stream(file, std::ios::binary);
-  if (!stream) accessFailed(tr("无法打开 ROM 文件"), file);
-  const auto size = fs::file_size(file, error);
-  if (error) accessFailed(tr("无法读取 ROM 文件"), file);
-  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-  stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  if (stream.gcount() != static_cast<std::streamsize>(bytes.size())) accessFailed(tr("读取 ROM 文件时中断"), file);
-  return bytes;
+  return readRomFile(file);
 }
 
-void DiskRomStorage::store(const std::string& machine, const std::string& fileName, const std::vector<std::uint8_t>& bytes) {
-  const fs::path directory = directoryOf(machine);
-  const fs::path target = fileOf(machine, fileName);
-  if (target.extension() == TEMPORARY_SUFFIX) throw shared::CoreError(api::ERROR_ROM_ACCESS_FAILED, trf("不合法的文件名：{fileName}", {{"fileName", fileName}}));
-  std::error_code error;
-  fs::create_directories(directory, error);
-  if (error) accessFailed(tr("无法创建 ROM 目录"), directory);
+void DiskRomStorage::store(const std::string& machine, const std::string& fileName, const std::vector<std::uint8_t>& bytes) { writeRomFile(directoryOf(machine), fileOf(machine, fileName), bytes); }
 
-  // 先写临时文件，再改名，失败时原有的文件不变。
-  fs::path temporary = target;
-  temporary += TEMPORARY_SUFFIX;
-  {
-    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-    stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    stream.flush();
-    if (!stream) {
-      stream.close();
-      fs::remove(temporary, error);
-      accessFailed(tr("无法写入 ROM 文件"), target);
-    }
-  }
-  fs::rename(temporary, target, error);
-  if (error) {
-    fs::remove(temporary, error);
-    accessFailed(tr("无法保存 ROM 文件"), target);
-  }
+std::vector<api::StoredRom> DiskRomStorage::listCards(const std::string& machine) const { return listRomFiles(cardDirectoryOf(machine)); }
+
+std::vector<std::uint8_t> DiskRomStorage::loadCard(const std::string& machine, const std::string& fileName) const {
+  requirePlainName(fileName);
+  const fs::path file = cardDirectoryOf(machine) / toPath(fileName);
+  std::error_code error;
+  if (!fs::is_regular_file(file, error)) throw shared::CoreError(api::ERROR_CARD_FILE_MISSING, trf("这个机型的卡目录里没有 {fileName}", {{"fileName", fileName}}));
+  return readRomFile(file);
+}
+
+void DiskRomStorage::storeCard(const std::string& machine, const std::string& fileName, const std::vector<std::uint8_t>& bytes) {
+  requirePlainName(fileName);
+  writeRomFile(cardDirectoryOf(machine), cardDirectoryOf(machine) / toPath(fileName), bytes);
 }
 
 void DiskRomStorage::select(const std::string& machine, const std::string& fileName) {
@@ -243,6 +277,19 @@ void DiskRomStorage::clearSelection(const std::string& machine) {
   requirePlainName(machine);
   auto selection = readSelection();
   if (selection.erase(machine) != 0) writeSelection(selection);
+}
+
+void DiskRomStorage::remove(const std::string& machine, const std::string& fileName) {
+  const fs::path file = fileOf(machine, fileName);
+  std::error_code error;
+  fs::remove(file, error);
+  if (error) accessFailed(tr("无法删除 ROM 文件"), file);
+  auto selection = readSelection();
+  const auto chosen = selection.find(machine);
+  if (chosen != selection.end() && chosen->second == fileName) {
+    selection.erase(chosen);
+    writeSelection(selection);
+  }
 }
 
 }  // namespace ember::infra::machines

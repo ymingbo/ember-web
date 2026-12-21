@@ -3,7 +3,7 @@
  * 名称：cec-board.hpp
  * 说明：中华学习机主板（CEC-I、CEC-E、CEC-2000）：64K 主存、语言卡的 16K 存储、两块 32K 的 ROM（U7 与 U35）、
  *       可选的汉字字库 ROM（U33 与 U34）、$C000-$C0FF 的软开关、内置软驱接口、
- *       $C0B0 寄存器与槽 1 的打印机接口卡；CEC-2000 还有 256K 辅存 RAM（四个 64K 的体）和 $C071 寄存器，
+ *       $C0B0 寄存器与扩展槽（只有槽 1，槽里的卡由槽位表提供，见 apple-slots.hpp）；CEC-2000 还有 256K 辅存 RAM（四个 64K 的体）和 $C071 寄存器，
  *       可在“CEC 模式”与“IIe 兼容模式”之间切换；整个 CPU 地址空间都由本板译码。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
@@ -43,16 +43,12 @@
  *       读不到数据）；
  *       $C0B0 寄存器（槽 3 的设备选择区）：读不驱动数据线；写入的值整个保存，复位值 $10，
  *       位 0 到 3 是字库页，位 4 为 1 允许彩色、为 0 显示单色，位 5 选 LOGO 或汉字表（见上）；
- *       槽 1 的打印机接口卡：$C090 写数据（同时产生选通，字节原样交给打印机），
- *       $C091 是 Ember 的扩展文本口（字节交给文本适配排成位图行再交给打印机），
- *       $C1C0-$C1C7 在内部 ROM 开关为 0 时读状态：地址 0 的位 7 是 Ack，地址 4 的位 7 是忙，
- *       其余地址的位 7 为 0；$C100 起的 26 字节（只有 CEC-I；CEC-E 与 CEC-2000 的 ROM 自带卡的真驱动，
- *       在 $C100 页与 $C800-$CFFF，直接读 U35，不用重写的）是按接口卡行为重写的驱动程序（PR#1 用：
- *       等不忙、写 $C090、回车后追加换行），原卡的驱动 ROM 没有收集到，
- *       $C100-$C1FF 的其余部分读到 U35 里的内容；
- *       槽 4 的汉卡（128K 内存卡，装了才有，见 ram-card.hpp）：设备选择地址 $C0C0-$C0CF 由卡处理；
- *       卡驱动窗口时 $D000-$FFFF 的读由卡给出（优先于语言卡与 ROM，辅助零页开关不起作用），
- *       写允许打开时卡同时接收这段空间的写；
+ *       槽 1 的扩展槽：$C090-$C09F 是槽 1 的设备选择区，$C100-$C1FF 是槽 1 的 ROM 区，都交给槽里的卡；
+ *       内部 ROM 开关为 1 时槽 ROM 区读不到卡；CEC-I 的 ROM 里没有卡的驱动，槽 ROM 区读卡自己的（打印机接口卡的驱动与状态）；
+ *       CEC-E 与 CEC-2000 的 ROM 自带打印机接口卡的真驱动（在 $C100 页与 $C800-$CFFF），槽 ROM 区直接读 U35，
+ *       只有 $C1C0-$C1C7 的状态寄存器读卡；写 $C100-$C1FF 交给槽里的卡（Z80 卡用它翻转活动 CPU）；
+ *       槽里的卡驱动 $D000-$FFFF 时（汉卡），读由卡给出（优先于语言卡与 ROM，辅助零页开关不起作用），
+ *       写允许打开时卡同时接收这段空间的写；卡的行为见各卡的头文件（printer-card、z80-card、ram-card）；
  *       CEC-2000 的辅存与 $C071（只有 CEC-2000 有，CEC-I 与 CEC-E 没有这些）：$C071 寄存器复位值 $FF，
  *       位 7 为 1 是 CEC 模式（译码同上），位 7 为 0 是 IIe 兼容模式，低 4 位选辅存的体；
  *       辅存是 4 个 64K 的体（体号 0 到 3），选到没有的体时读到总线上最近的值、写被丢弃；
@@ -76,10 +72,9 @@
 #include <cstdint>
 #include <vector>
 
-#include "bootstrap/machines/common/printer-card.hpp"
+#include "bootstrap/machines/common/apple-slots.hpp"
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/clock.hpp"
-#include "contracts/hardware/parallel-port.hpp"
 #include "contracts/hardware/state-stream.hpp"
 #include "contracts/hardware/tape-deck.hpp"
 #include "logic/hardware/disk2/disk2.hpp"
@@ -88,9 +83,6 @@
 #include "logic/hardware/video-apple2/video-apple2.hpp"
 
 namespace ember::bootstrap {
-
-class Z80Card;
-class RamCard128;
 
 /** 中华学习机的三个型号：只有 CEC-2000 有辅存与 $C071。 */
 enum class CecModel : std::uint8_t { CecI, CecE, Cec2000 };
@@ -152,16 +144,18 @@ class CecBoard final : public contracts::hardware::BusDevice, public logic::hard
 
   /** CPU 地址所在的位置，调试用。 */
   struct Location {
-    enum class Kind : std::uint8_t { Ram, LanguageCard, RamCard, Rom, Font, PrinterRom, Register, AuxRam, AuxLanguageCard, None };
+    enum class Kind : std::uint8_t { Ram, LanguageCard, CardHigh, Rom, Font, CardRom, Register, AuxRam, AuxLanguageCard, None };
     Kind kind{Kind::None};
     /**
      * 存储区里的偏移：Rom 是 ROM 文件里的偏移，Font 是内置字库里的偏移，
-     * RamCard128 是汉卡内存里的偏移，AuxRam 是辅存里的偏移（体号乘 64K 加地址），
+     * CardHigh 不用（卡驱动 $D000-$FFFF，偏移由卡决定），AuxRam 是辅存里的偏移（体号乘 64K 加地址），
      * AuxLanguageCard 是辅存语言卡存储里的偏移，
-     * PrinterRom 是打印机卡驱动程序里的偏移，
+     * CardRom 是槽里的卡的槽 ROM 区偏移（$Cn00 起），
      * Register 是 $C000 起的偏移。
      */
     std::size_t offset{0};
+    /** CardRom 与 CardHigh 所在的槽号。 */
+    unsigned slot{0};
   };
 
   /**
@@ -172,13 +166,13 @@ class CecBoard final : public contracts::hardware::BusDevice, public logic::hard
    * @param disk 内置软驱接口（槽 6）。
    * @param speaker 扬声器。
    * @param tape 磁带线（$C020 输出、$C060 输入）。
-   * @param parallel 槽 1 打印机接口卡接的并口。
-   * @param cpuTicksPerCycle 每个 CPU 周期的主时钟周期数（模拟手柄的计时按 CPU 周期换算）。
+   * @param slots 扩展槽的槽位表（只有槽 1），必须活到本对象销毁。
+   * @param cpuTicksPerCycle 每个 CPU 周期的主时钟周期数（模拟手柄的计时按 CPU  周期换算）。
    * @param model 型号：只有 CEC-2000 有辅存与 $C071。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
   CecBoard(std::vector<std::uint8_t> rom, const contracts::hardware::Clock& clock, logic::hardware::KeyboardApple2& keyboard, logic::hardware::Disk2& disk, logic::hardware::Speaker1Bit& speaker,
-            contracts::hardware::TapeLine& tape, contracts::hardware::ParallelPort& parallel, contracts::hardware::MasterTime cpuTicksPerCycle, CecModel model = CecModel::CecI);
+            contracts::hardware::TapeLine& tape, AppleSlots& slots, contracts::hardware::MasterTime cpuTicksPerCycle, CecModel model = CecModel::CecI);
 
   /**
    * 复位。
@@ -189,13 +183,10 @@ class CecBoard final : public contracts::hardware::BusDevice, public logic::hard
 
   /**
    * 存档：主存与辅存、两套语言卡存储、软开关与寄存器、
-   * 手柄、彩色开关与磁带输出线；Z80 卡与汉卡由机型存。
+   * 手柄、彩色开关与磁带输出线；槽里的卡由槽位表存。
    */
   void saveState(contracts::hardware::StateWriter& out) const;
   void loadState(contracts::hardware::StateReader& in);
-
-  /** 复位打印机接口卡的并口并丢弃排好的文本行（读档时进行中的页不存）。 */
-  void resetPrinter() { printerCard_.powerOn(); }
 
   // BusDevice
   contracts::hardware::BusRead read(std::uint16_t address) override;
@@ -215,16 +206,6 @@ class CecBoard final : public contracts::hardware::BusDevice, public logic::hard
    * 开关是硬件，复位不改变它。
    */
   void setColorSwitch(bool on) { colorSwitch_ = on; }
-
-  /** 接入 Z80 协处理卡（槽 1）：写 $C100-$C1FF 翻转活动 CPU；不接时这些写忽略。 */
-  void setZ80Card(Z80Card* card) { z80Card_ = card; }
-
-  /**
-   * 接入汉卡（槽 4）：设备选择地址 $C0C0-$C0CF 由卡处理，
-   * 卡驱动窗口时 $D000-$FFFF 的读由卡给出，写允许打开时同时接收这段空间的写；
-   * 不接时这些地址没有响应。
-   */
-  void setRamCard(RamCard128* card) { ramCard_ = card; }
 
   /**
    * 模拟手柄与按键：按手柄的按键掩码设置（方向键对应模拟手柄 0 的横向与手柄 1 的纵向，
@@ -285,14 +266,9 @@ class CecBoard final : public contracts::hardware::BusDevice, public logic::hard
   logic::hardware::Disk2& disk_;
   logic::hardware::Speaker1Bit& speaker_;
   contracts::hardware::TapeLine& tape_;
-  /** 槽 1 的打印机接口卡。 */
-  PrinterCard printerCard_;
+  AppleSlots& slots_;
   contracts::hardware::MasterTime cpuTicksPerCycle_;
   const logic::hardware::VideoApple2* video_{nullptr};
-  /** Z80 协处理卡（槽 1）；不拥有，为空时没有卡。 */
-  Z80Card* z80Card_{nullptr};
-  /** 汉卡（槽 4）；不拥有，为空时没有卡。 */
-  RamCard128* ramCard_{nullptr};
 
   std::vector<std::uint8_t> rom_;
   std::vector<std::uint8_t> ram_;

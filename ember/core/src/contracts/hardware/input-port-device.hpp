@@ -23,7 +23,7 @@
 namespace ember::contracts::hardware {
 
 /** 占用手柄插座的设备种类。 */
-enum class PadOccupant : std::uint8_t { Printer, Mouse };
+enum class PadOccupant : std::uint8_t { Printer, Mouse, Modem };
 
 /** 一个被设备占用的手柄插座。 */
 struct PadOccupancy {

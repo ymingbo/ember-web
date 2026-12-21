@@ -41,12 +41,18 @@
     }
     .topbar a { font-size: 13px; }
     .topbar .actions { flex-wrap: wrap; }
-    .grid {
+    .manage-layout {
       display: grid;
-      grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+      grid-template-columns: minmax(0, 1fr) 300px;
       align-items: start;
       gap: 12px;
     }
+    .main-col { min-width: 0; display: grid; gap: 12px; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab { flex: 1 1 auto; min-height: 38px; }
+    .tab[aria-selected='true'] { background: #304a3c; border-color: var(--gold); color: var(--gold); }
+    .side-col { position: sticky; top: 12px; display: grid; gap: 12px; }
+    .side-col .panel-title { min-height: 36px; }
     .panel {
       min-width: 0;
       border: 1px solid var(--line);
@@ -112,24 +118,26 @@
     .account-name { font-family: var(--mono); overflow-wrap: anywhere; }
     .account-state { font-size: 12px; flex-shrink: 0; }
     .account-editor { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-    .session-panel { grid-column: 1 / -1; }
     .session-scroll { overflow-x: auto; }
     .session-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
     .session-scroll :is(th, td) { padding: 5px 8px; border-bottom: 1px solid var(--line); }
     .session-scroll th { background: #21352e; color: var(--muted); white-space: nowrap; font-size: 13px; }
     .session-scroll td:first-child { font-family: var(--mono); overflow-wrap: anywhere; }
     .session-scroll td:last-child { font-variant-numeric: tabular-nums; }
-    #software-panel { grid-column: 1 / -1; }
-    #software-panel .panel-body, #software-editor { grid-template-columns: minmax(0, 1fr); }
+    #tab-software .panel-body, #software-editor { grid-template-columns: minmax(0, 1fr); }
     .software-filters { display: grid; gap: 8px; grid-template-columns: 2fr repeat(3, minmax(0, 1fr)); }
     #software-list { display: grid; gap: 5px; max-height: 24rem; overflow: auto; }
     .software-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: var(--field); border-left: 3px solid var(--gold); padding: 8px; overflow-wrap: anywhere; }
     .software-row.live { border-color: var(--mint); }
     #software-description { min-height: 5rem; }
     #software-published { width: 18px; height: 18px; min-height: 0; accent-color: var(--mint); }
+    @media (max-width: 880px) {
+      .manage-layout { grid-template-columns: minmax(0, 1fr); }
+      .side-col { position: static; order: 2; }
+      .session-scroll { max-height: 16rem; overflow-y: auto; }
+    }
     @media (max-width: 680px) {
       .software-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid { grid-template-columns: minmax(0, 1fr); }
       input, select, textarea { font-size: 16px; }
       button, input, select { min-height: 40px; }
     }
@@ -158,8 +166,14 @@
       <p id="auth-status" class="status" role="status"></p>
     </form>
 
-    <div class="grid" id="manage" hidden>
-      <section class="panel" aria-labelledby="accounts-title">
+    <div class="manage-layout" id="manage" hidden>
+      <div class="main-col">
+      <nav class="tabs" role="tablist" aria-label="管理版面">
+        <button type="button" class="tab" role="tab" aria-selected="true" data-tab="tab-accounts" id="tab-btn-accounts">注册账号</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-documents" id="tab-btn-documents">栏目编辑</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-software" id="tab-btn-software">软件管理</button>
+      </nav>
+      <section class="panel" aria-labelledby="accounts-title" id="tab-accounts" role="tabpanel">
         <header class="panel-title">
           <h2 id="accounts-title">注册账号</h2>
           <div class="actions">
@@ -197,7 +211,7 @@
         </div>
       </section>
 
-      <section class="panel" aria-labelledby="document-title">
+      <section class="panel" aria-labelledby="document-title" id="tab-documents" role="tabpanel" hidden>
         <header class="panel-title"><h2 id="document-title">裕兴世界 · 栏目编辑</h2></header>
         <div class="panel-body">
           <div class="field">
@@ -219,7 +233,7 @@
         </div>
       </section>
 
-      <section class="panel" id="software-panel" aria-labelledby="software-heading">
+      <section class="panel" id="tab-software" aria-labelledby="software-heading" role="tabpanel" hidden>
         <header class="panel-title">
           <h2 id="software-heading">裕兴世界 · 软件管理</h2>
           <div class="actions">
@@ -258,18 +272,22 @@
         </div>
       </section>
 
-      <section class="panel session-panel" aria-labelledby="session-title">
-        <header class="panel-title">
-          <h2 id="session-title">当前登录会话</h2>
-          <p id="session-status" class="status" role="status"></p>
-        </header>
-        <div id="session-table" class="session-scroll" role="region" aria-labelledby="session-title" tabindex="0" hidden>
-          <table aria-labelledby="session-title">
-            <thead><tr><th scope="col">账号</th><th scope="col">接入方式</th><th scope="col">通道</th><th scope="col">登录时间</th></tr></thead>
-            <tbody id="sessions"></tbody>
-          </table>
-        </div>
-      </section>
+      </div>
+
+      <aside class="side-col">
+        <section class="panel session-panel" aria-labelledby="session-title">
+          <header class="panel-title">
+            <h2 id="session-title">当前登录会话</h2>
+            <p id="session-status" class="status" role="status"></p>
+          </header>
+          <div id="session-table" class="session-scroll" role="region" aria-labelledby="session-title" tabindex="0" hidden>
+            <table aria-labelledby="session-title">
+              <thead><tr><th scope="col">账号</th><th scope="col">方式</th><th scope="col">登录时间</th></tr></thead>
+              <tbody id="sessions"></tbody>
+            </table>
+          </div>
+        </section>
+      </aside>
     </div>
   </main>
   <script type="module" src="./admin.js"></script>

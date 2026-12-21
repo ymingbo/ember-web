@@ -6,59 +6,281 @@
       "type": "object",
       "description": "已添加的 ROM 文件：文件名与大小。",
       "properties": {
-        "fileName": { "type": "string", "description": "文件名，不含路径" },
-        "size": { "type": "integer", "minimum": 0, "description": "文件大小（字节），等于机型的 ROM 容量" },
-        "label": { "type": "string", "description": "界面上显示的 ROM 版本：认得出的 ROM 是版本名或型号名（如 V9.0-98、98型），认不出时是文件名" }
+        "fileName": {
+          "type": "string",
+          "description": "文件名，不含路径"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "文件大小（字节），等于机型的 ROM 容量"
+        },
+        "label": {
+          "type": "string",
+          "description": "界面上显示的 ROM 版本：认得出的 ROM 是版本名或型号名（如 V9.0-98、98型），认不出时是文件名"
+        }
       },
-      "required": ["fileName", "size", "label"]
+      "required": [
+        "fileName",
+        "size",
+        "label"
+      ]
     },
     "RomVersion": {
       "type": "object",
       "description": "机型的 ROM 目录里的一个 ROM 版本。",
       "properties": {
-        "fileName": { "type": "string", "description": "文件名，不含路径" },
-        "size": { "type": "integer", "minimum": 0, "description": "文件大小（字节）" },
-        "label": { "type": "string", "description": "界面上显示的 ROM 版本：认得出的 ROM 是版本名或型号名，认不出时是文件名" },
-        "selected": { "type": "boolean", "description": "是不是机型当前使用的 ROM" }
+        "fileName": {
+          "type": "string",
+          "description": "文件名，不含路径"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "文件大小（字节）"
+        },
+        "label": {
+          "type": "string",
+          "description": "界面上显示的 ROM 版本：认得出的 ROM 是版本名或型号名，认不出时是文件名"
+        },
+        "selected": {
+          "type": "boolean",
+          "description": "是不是机型当前使用的 ROM"
+        }
       },
-      "required": ["fileName", "size", "label", "selected"]
+      "required": [
+        "fileName",
+        "size",
+        "label",
+        "selected"
+      ]
     },
     "RomSkipped": {
       "type": "object",
       "description": "从目录添加时没有添加的文件：文件名与原因。",
       "properties": {
-        "fileName": { "type": "string", "description": "文件名，不含路径" },
-        "reason": { "type": "string", "enum": ["unrecognized"], "description": "原因：unrecognized 认不出是哪个机型的 ROM" }
+        "fileName": {
+          "type": "string",
+          "description": "文件名，不含路径"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "unrecognized"
+          ],
+          "description": "原因：unrecognized 认不出是哪个机型的 ROM"
+        }
       },
-      "required": ["fileName", "reason"]
+      "required": [
+        "fileName",
+        "reason"
+      ]
+    },
+    "SlotCardInfo": {
+      "type": "object",
+      "description": "一张扩展卡：内置卡或卡目录里的 ROM 卡。",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "builtin",
+            "rom"
+          ],
+          "description": "种类：builtin 是内置卡（电路编在程序里），rom 是卡目录里的 ROM 卡"
+        },
+        "card": {
+          "type": "string",
+          "description": "内置卡的标识：printer（打印机接口卡）、disk2（Disk II 接口卡）、z80（Z80 卡）、ram128（128K 汉卡）、memory128（128K 内存卡）；ROM 卡为 rom"
+        },
+        "name": {
+          "type": "string",
+          "description": "界面上显示的卡名：内置卡是卡的名称，ROM 卡是文件名"
+        },
+        "file": {
+          "type": "string",
+          "description": "ROM 卡的文件名（卡目录里的 .rom 文件）；内置卡没有这一项"
+        }
+      },
+      "required": [
+        "kind",
+        "card",
+        "name"
+      ]
+    },
+    "SlotInfo": {
+      "type": "object",
+      "description": "一个扩展槽：槽号、插着的卡与能插进这个槽的卡。",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "槽号，从 1 起"
+        },
+        "card": {
+          "$ref": "#/types/SlotCardInfo",
+          "description": "槽里插着的卡；空槽没有这一项"
+        },
+        "acceptsRomCards": {
+          "type": "boolean",
+          "description": "这个槽是否接受 ROM 卡：为 true 时可以用 machines.importCardRom 把文件加入卡目录并插进这个槽，卡目录里还没有文件时 choices 里也没有 ROM 卡"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/types/SlotCardInfo"
+          },
+          "description": "能插进这个槽的卡：这个机型的内置卡，以及卡目录里的 ROM 卡（槽接受 ROM 卡时），内置卡在前、ROM 卡按文件名排序"
+        }
+      },
+      "required": [
+        "slot",
+        "acceptsRomCards",
+        "choices"
+      ]
+    },
+    "MissingCard": {
+      "type": "object",
+      "description": "开机时文件不在卡目录里、按空槽开机的 ROM 卡。",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "槽号"
+        },
+        "file": {
+          "type": "string",
+          "description": "文件名"
+        }
+      },
+      "required": [
+        "slot",
+        "file"
+      ]
+    },
+    "PortInfo": {
+      "type": "object",
+      "description": "一个端口：端口名、现在接着的设备与能接的设备。",
+      "properties": {
+        "port": {
+          "type": "string",
+          "enum": [
+            "pad1",
+            "pad2",
+            "parallel",
+            "serial"
+          ],
+          "description": "端口：pad1 手柄口 1，pad2 手柄口 2，parallel 并口，serial 串口"
+        },
+        "device": {
+          "type": "string",
+          "enum": [
+            "joypad",
+            "mouse",
+            "printer",
+            "pclink",
+            "modem",
+            "none"
+          ],
+          "description": "现在接着的设备：joypad 手柄，mouse 鼠标，printer 打印机，pclink PC 通讯电缆，modem 调制解调器，none 什么也不接"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "joypad",
+              "mouse",
+              "printer",
+              "pclink",
+              "modem",
+              "none"
+            ]
+          },
+          "description": "这个端口能接的设备；第一项是默认接法；只有一项时不能换"
+        },
+        "occupiedBy": {
+          "type": "string",
+          "enum": [
+            "pad1",
+            "pad2",
+            "parallel",
+            "serial"
+          ],
+          "description": "这个端口被哪个端口上的设备占用（八通的并口接着打印机时占用手柄口 2）；被占用的端口不能换设备；没有被占用时没有这一项"
+        }
+      },
+      "required": [
+        "port",
+        "device",
+        "choices"
+      ]
     },
     "MachineInfo": {
       "type": "object",
       "description": "一个机型：标识、显示名称、是否需要 ROM、是否已支持与已添加的 ROM。",
       "properties": {
-        "id": { "type": "string", "description": "机型标识：fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee" },
-        "name": { "type": "string", "description": "显示名称" },
-        "needsRom": { "type": "boolean", "description": "是否需要 ROM；fc 为 false，其余整机机型（学习机）为 true" },
-        "supported": { "type": "boolean", "description": "是否已支持；未支持的机型不能添加 ROM，也不能开机" },
-        "rom": { "$ref": "#/types/RomFile", "description": "已添加的 ROM；没有添加、或不需要 ROM 时没有这一项" },
-        "expansionSlots": { "type": "integer", "minimum": 0, "description": "扩展槽数量：apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 各 2，pec9588 为 2，其余为 0" },
-        "z80CardAvailable": { "type": "boolean", "description": "是否有可装的 Z80 卡（apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 为 true）" },
-        "z80Card": { "type": "boolean", "description": "是否已装 Z80 卡；没有可装的卡时为 false" },
-        "ramCard128Available": { "type": "boolean", "description": "是否有可装的汉卡（槽 4，128K 内存卡，预装汉字字库；apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 为 true）" },
-        "ramCard128": { "type": "boolean", "description": "是否已装汉卡；没有可装的卡时为 false" },
-        "secondFloppy": { "type": "boolean", "description": "是否接有第二个软驱（软驱 B）：apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 为 true，其余为 false" }
+        "id": {
+          "type": "string",
+          "description": "机型标识：fc、sb97、sb2000、bbg1、bbg98、pec9588、pec9388、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、bt686、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee"
+        },
+        "name": {
+          "type": "string",
+          "description": "显示名称"
+        },
+        "needsRom": {
+          "type": "boolean",
+          "description": "是否需要 ROM；fc 为 false，其余整机机型（学习机）为 true"
+        },
+        "supported": {
+          "type": "boolean",
+          "description": "是否已支持；未支持的机型不能添加 ROM，也不能开机"
+        },
+        "rom": {
+          "$ref": "#/types/RomFile",
+          "description": "已添加的 ROM；没有添加、或不需要 ROM 时没有这一项"
+        },
+        "expansionSlots": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "扩展槽数量：apple2、apple2plus、apple2e、apple2ee 各 7，cec1、cece、cec2000 各 1，pec9588 为 2，其余为 0"
+        },
+        "secondFloppy": {
+          "type": "boolean",
+          "description": "是否接有第二个软驱（软驱 B）：apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000、bbg1、bbg98 为 true，其余为 false"
+        }
       },
-      "required": ["id", "name", "needsRom", "supported", "expansionSlots", "z80CardAvailable", "z80Card", "ramCard128Available", "ramCard128", "secondFloppy"]
+      "required": [
+        "id",
+        "name",
+        "needsRom",
+        "supported",
+        "expansionSlots",
+        "secondFloppy"
+      ]
     }
   },
   "requests": {
     "list": {
-      "description": "机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、pec9588、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee。",
-      "params": { "type": "object", "properties": {}, "required": [] },
+      "description": "机型清单，顺序固定为 fc、sb97、sb2000、bbg1、bbg98、pec9588、pec9388、pec586、yuxingc、yuxingd、yuxing98、yuxingf、bung、bt686、cec1、cece、cec2000、apple2、apple2plus、apple2e、apple2ee。",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
       "result": {
         "type": "object",
-        "properties": { "machines": { "type": "array", "items": { "$ref": "#/types/MachineInfo" }, "description": "机型项" } },
-        "required": ["machines"]
+        "properties": {
+          "machines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/MachineInfo"
+            },
+            "description": "机型项"
+          }
+        },
+        "required": [
+          "machines"
+        ]
       },
       "errors": []
     },
@@ -68,120 +290,591 @@
       "params": {
         "type": "object",
         "properties": {
-          "machine": { "type": "string", "minLength": 1, "description": "机型标识" },
-          "path": { "type": "string", "minLength": 1, "description": "ROM 文件的路径，由外壳根据用户选择的文件给出，调试服务直接给出" }
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ROM 文件的路径，由外壳根据用户选择的文件给出，调试服务直接给出"
+          }
         },
-        "required": ["machine", "path"]
-      },
-      "result": {
-        "type": "object",
-        "properties": { "machine": { "$ref": "#/types/MachineInfo", "description": "更新后的机型项" } },
-        "required": ["machine"]
-      },
-      "errors": ["machines.notFound", "machines.romNotNeeded", "machines.unsupported", "machines.fileNotFound", "machines.fileUnreadable", "machines.romInvalid", "machines.romAccessFailed"]
-    },
-    "setRoms": {
-      "description": "读取目录里的 .rom 文件（不含子目录，按文件名排序），按内容的校验值认出各是哪个机型的 ROM，认出的全部复制进对应机型的 ROM 目录（同名覆盖）作为可选版本；还没有当前 ROM 的机型选用其中文件名排在最前的一个，已有当前 ROM 的机型保持不变，认不出的文件跳过；机型有文件保存时发 machines.changed。",
-      "mainOnly": true,
-      "params": {
-        "type": "object",
-        "properties": { "path": { "type": "string", "minLength": 1, "description": "目录的路径，由外壳根据用户选择的目录给出，调试服务直接给出" } },
-        "required": ["path"]
+        "required": [
+          "machine",
+          "path"
+        ]
       },
       "result": {
         "type": "object",
         "properties": {
-          "added": { "type": "array", "items": { "$ref": "#/types/MachineInfo" }, "description": "本次新选用了当前 ROM 的机型项（更新后）" },
-          "versions": { "type": "integer", "minimum": 0, "description": "保存了但没有选用的文件数（机型已有当前 ROM，或同一机型里更靠后的版本）" },
-          "skipped": { "type": "array", "items": { "$ref": "#/types/RomSkipped" }, "description": "没有添加的文件" }
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "更新后的机型项"
+          }
         },
-        "required": ["added", "versions", "skipped"]
+        "required": [
+          "machine"
+        ]
       },
-      "errors": ["machines.fileNotFound", "machines.fileUnreadable", "machines.romAccessFailed"]
+      "errors": [
+        "machines.notFound",
+        "machines.romNotNeeded",
+        "machines.unsupported",
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.romInvalid",
+        "machines.romAccessFailed"
+      ]
+    },
+    "setRoms": {
+      "description": "读取目录及其子目录里的 .rom 文件（名为 cards 的目录放的是扩展卡 ROM，整个跳过；按路径排序），按内容的校验值认出各是哪个机型的 ROM，认出的全部复制进对应机型的 ROM 目录（同名覆盖）作为可选版本；还没有当前 ROM 的机型选用其中排在最前的一个，已有当前 ROM 的机型保持不变，认不出的文件跳过；机型有文件保存时发 machines.changed。",
+      "mainOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "目录的路径，由外壳根据用户选择的目录给出，调试服务直接给出"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/MachineInfo"
+            },
+            "description": "本次新选用了当前 ROM 的机型项（更新后）"
+          },
+          "versions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "保存了但没有选用的文件数（机型已有当前 ROM，或同一机型里更靠后的版本）"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/RomSkipped"
+            },
+            "description": "没有添加的文件"
+          }
+        },
+        "required": [
+          "added",
+          "versions",
+          "skipped"
+        ]
+      },
+      "errors": [
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.romAccessFailed"
+      ]
     },
     "listRoms": {
       "description": "机型的 ROM 目录里的全部 ROM 版本（只列 .rom 文件），按文件名排序；没有时为空数组。",
       "params": {
         "type": "object",
-        "properties": { "machine": { "type": "string", "minLength": 1, "description": "机型标识" } },
-        "required": ["machine"]
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          }
+        },
+        "required": [
+          "machine"
+        ]
       },
       "result": {
         "type": "object",
-        "properties": { "versions": { "type": "array", "items": { "$ref": "#/types/RomVersion" }, "description": "ROM 版本" } },
-        "required": ["versions"]
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/RomVersion"
+            },
+            "description": "ROM 版本"
+          }
+        },
+        "required": [
+          "versions"
+        ]
       },
-      "errors": ["machines.notFound", "machines.romNotNeeded", "machines.romAccessFailed"]
+      "errors": [
+        "machines.notFound",
+        "machines.romNotNeeded",
+        "machines.romAccessFailed"
+      ]
     },
     "selectRom": {
       "description": "把机型 ROM 目录里已有的一个版本设为当前使用的 ROM，只改选择，不复制也不删除文件；选择变化后发 machines.changed。",
       "params": {
         "type": "object",
         "properties": {
-          "machine": { "type": "string", "minLength": 1, "description": "机型标识" },
-          "fileName": { "type": "string", "minLength": 1, "description": "ROM 目录里的文件名，不含路径" }
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ROM 目录里的文件名，不含路径"
+          }
         },
-        "required": ["machine", "fileName"]
+        "required": [
+          "machine",
+          "fileName"
+        ]
       },
       "result": {
         "type": "object",
-        "properties": { "machine": { "$ref": "#/types/MachineInfo", "description": "更新后的机型项" } },
-        "required": ["machine"]
+        "properties": {
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "更新后的机型项"
+          }
+        },
+        "required": [
+          "machine"
+        ]
       },
-      "errors": ["machines.notFound", "machines.romNotNeeded", "machines.unsupported", "machines.romFileNotFound", "machines.romInvalid", "machines.romAccessFailed"]
+      "errors": [
+        "machines.notFound",
+        "machines.romNotNeeded",
+        "machines.unsupported",
+        "machines.romFileNotFound",
+        "machines.romInvalid",
+        "machines.romAccessFailed"
+      ]
     },
     "removeRom": {
       "description": "取消机型当前使用的 ROM（机型回到“未添加”），ROM 目录里的文件都保留；没有当前 ROM 时没有效果也不报错；取消后发 machines.changed。",
       "params": {
         "type": "object",
-        "properties": { "machine": { "type": "string", "minLength": 1, "description": "机型标识" } },
-        "required": ["machine"]
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          }
+        },
+        "required": [
+          "machine"
+        ]
       },
       "result": {
         "type": "object",
-        "properties": { "machine": { "$ref": "#/types/MachineInfo", "description": "更新后的机型项" } },
-        "required": ["machine"]
+        "properties": {
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "更新后的机型项"
+          }
+        },
+        "required": [
+          "machine"
+        ]
       },
-      "errors": ["machines.notFound", "machines.romNotNeeded", "machines.romAccessFailed"]
+      "errors": [
+        "machines.notFound",
+        "machines.romNotNeeded",
+        "machines.romAccessFailed"
+      ]
     },
-    "setCard": {
-      "description": "装上或卸下一个机型的 Z80 卡或汉卡（只有 apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 有这些卡）；记住每个机型的装卡状态，下次开机沿用；成功后发 machines.changed。正在运行这个机型时由外壳接着重新开机生效。",
+    "listSlots": {
+      "description": "机型的扩展槽：每个槽的槽号、插着的卡与能插进这个槽的卡；机型没有扩展槽时为空数组。插着的卡是这个机型记住的槽位，下次开机沿用。",
       "params": {
         "type": "object",
         "properties": {
-          "machine": { "type": "string", "minLength": 1, "description": "机型标识" },
-          "card": { "type": "string", "enum": ["z80", "ram128"], "description": "卡的种类：z80 是 Z80 卡，ram128 是汉卡（128K 内存卡）" },
-          "installed": { "type": "boolean", "description": "true 装上，false 卸下" }
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          }
         },
-        "required": ["machine", "card", "installed"]
+        "required": [
+          "machine"
+        ]
       },
       "result": {
         "type": "object",
-        "properties": { "machine": { "$ref": "#/types/MachineInfo", "description": "更新后的机型项" } },
-        "required": ["machine"]
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/SlotInfo"
+            },
+            "description": "扩展槽，按槽号排序"
+          }
+        },
+        "required": [
+          "slots"
+        ]
       },
-      "errors": ["machines.notFound", "machines.cardUnsupported"]
+      "errors": [
+        "machines.notFound",
+        "machines.romAccessFailed"
+      ]
+    },
+    "insertCard": {
+      "description": "把一张卡插进机型的一个扩展槽，槽里原来的卡被取下（一个槽只能插一张卡，一张卡只能插在一个槽里，卡已经在别的槽里时从那里取下）；记住每个机型的槽位，下次开机沿用；成功后发 machines.changed。正在运行这个机型时由外壳接着重新开机生效。card 与 file 必须恰有一个。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "槽号"
+          },
+          "card": {
+            "type": "string",
+            "minLength": 1,
+            "description": "内置卡的标识（见 SlotCardInfo.card）"
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "卡目录里的 ROM 卡文件名"
+          }
+        },
+        "required": [
+          "machine",
+          "slot"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/SlotInfo"
+            },
+            "description": "更新后的扩展槽"
+          }
+        },
+        "required": [
+          "slots"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.noSuchSlot",
+        "machines.cardNotAllowed",
+        "machines.cardFileMissing",
+        "machines.romAccessFailed"
+      ]
+    },
+    "importCardRom": {
+      "description": "读取并检查 ROM 卡文件（文件名必须以 .rom 结尾），复制进机型的卡目录（同名直接覆盖），并插进指定的槽；其余同 machines.insertCard。",
+      "mainOnly": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "槽号"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ROM 卡文件的路径，由外壳根据用户选择的文件给出"
+          }
+        },
+        "required": [
+          "machine",
+          "slot",
+          "path"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/SlotInfo"
+            },
+            "description": "更新后的扩展槽"
+          }
+        },
+        "required": [
+          "slots"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.noSuchSlot",
+        "machines.cardNotAllowed",
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.cardFileInvalid",
+        "machines.romAccessFailed"
+      ]
+    },
+    "removeCard": {
+      "description": "拔出机型一个扩展槽里的卡，槽变为空，卡目录里的文件都保留；槽是空的时没有效果也不报错；成功后发 machines.changed。正在运行这个机型时由外壳接着重新开机生效。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "槽号"
+          }
+        },
+        "required": [
+          "machine",
+          "slot"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/SlotInfo"
+            },
+            "description": "更新后的扩展槽"
+          }
+        },
+        "required": [
+          "slots"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.noSuchSlot",
+        "machines.romAccessFailed"
+      ]
+    },
+    "listPorts": {
+      "description": "机型的端口：每个端口现在接着的设备与能接的设备；机型没有的端口不在结果里（苹果类与中华学习机的并口在打印卡上，没插打印卡时也不在结果里）。接着的设备是这个机型记住的接法，下次开机沿用。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          }
+        },
+        "required": [
+          "machine"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/PortInfo"
+            },
+            "description": "端口，按 pad1、pad2、parallel、serial 的顺序"
+          }
+        },
+        "required": [
+          "ports"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.romAccessFailed"
+      ]
+    },
+    "setPortDevice": {
+      "description": "换一个端口接的设备：记住这个机型的接法，下次开机沿用；正在运行这个机型时立即生效，不重新开机，存档也带着它。鼠标、打印机、调制解调器同一时刻只接在一个端口上：接到另一个端口时，原来的端口回到它的默认设备；成功后发 machines.portsChanged。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "port": {
+            "type": "string",
+            "enum": [
+              "pad1",
+              "pad2",
+              "parallel",
+              "serial"
+            ],
+            "description": "端口"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "joypad",
+              "mouse",
+              "printer",
+              "pclink",
+              "modem",
+              "none"
+            ],
+            "description": "要接的设备，必须在这个端口的 choices 里"
+          }
+        },
+        "required": [
+          "machine",
+          "port",
+          "device"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/PortInfo"
+            },
+            "description": "更新后的端口"
+          }
+        },
+        "required": [
+          "ports"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.noSuchPort",
+        "machines.portDeviceNotAllowed",
+        "machines.romAccessFailed"
+      ]
+    },
+    "setPcLinkDirectory": {
+      "description": "设置 PC 通讯电缆共享的电脑目录：步步高并口接 PC 通讯电缆时，学习机把它映射成一个逻辑盘。目录由界面选择并记住，下次启动沿用；空串表示取消共享。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "电脑上的目录绝对路径；空串表示取消共享"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "设置后的共享目录"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "errors": [
+        "machines.pcLinkDirectoryInvalid"
+      ]
+    },
+    "getPcLinkDirectory": {
+      "description": "读 PC 通讯电缆当前共享的电脑目录；没有设置时为空串。",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "共享目录；没有设置时为空串"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "errors": []
     },
     "boot": {
-      "description": "整机机型开机：读入已设置的 ROM，按机型的装卡状态装配该机型的主机，已有的卡带与主机被替换，任何一步失败都不改动原有的；成功后发 runtime.stateChanged（原因 load），不发 cartridges.loaded。",
+      "description": "整机机型开机：读入已设置的 ROM，按机型记住的扩展槽位装配该机型的主机（ROM 卡文件不在卡目录里时这个槽按空槽开机，并在结果的 missingCards 里给出），已有的卡带与主机被替换，任何一步失败都不改动原有的；成功后发 runtime.stateChanged（原因 load），不发 cartridges.loaded。",
       "params": {
         "type": "object",
         "properties": {
-          "machine": { "type": "string", "minLength": 1, "description": "机型标识" },
-          "powerOn": { "type": "boolean", "description": "开机后是否上电，默认 true" },
-          "resume": { "type": "boolean", "description": "上电后是否直接运行，默认 true；powerOn 为 false 时无效" }
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "powerOn": {
+            "type": "boolean",
+            "description": "开机后是否上电，默认 true"
+          },
+          "resume": {
+            "type": "boolean",
+            "description": "上电后是否直接运行，默认 true；powerOn 为 false 时无效"
+          }
         },
-        "required": ["machine"]
+        "required": [
+          "machine"
+        ]
       },
       "result": {
         "type": "object",
         "properties": {
-          "machine": { "$ref": "#/types/MachineInfo", "description": "开机的机型项" },
-          "state": { "$ref": "runtime#/types/RuntimeState" }
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "开机的机型项"
+          },
+          "state": {
+            "$ref": "runtime#/types/RuntimeState"
+          },
+          "missingCards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/MissingCard"
+            },
+            "description": "文件不在卡目录里、按空槽开机的 ROM 卡；没有时为空数组"
+          }
         },
-        "required": ["machine", "state"]
+        "required": [
+          "machine",
+          "state",
+          "missingCards"
+        ]
       },
-      "errors": ["machines.notFound", "machines.cartridgeRequired", "machines.unsupported", "machines.noRom", "machines.romInvalid", "machines.romAccessFailed"]
+      "errors": [
+        "machines.notFound",
+        "machines.cartridgeRequired",
+        "machines.unsupported",
+        "machines.noRom",
+        "machines.romInvalid",
+        "machines.romAccessFailed"
+      ]
     },
     "bootWithRom": {
       "description": "用指定路径的 ROM 文件让整机机型开机：只读取文件，不复制进 ROM 目录，也不改机型选用的 ROM；之后通电与硬复位也一直用这个文件的内容，不换用机型保存的 ROM；其余同 machines.boot。开发调试用，只经调试服务开放。",
@@ -189,22 +882,108 @@
       "params": {
         "type": "object",
         "properties": {
-          "machine": { "type": "string", "minLength": 1, "description": "机型标识" },
-          "path": { "type": "string", "minLength": 1, "description": "ROM 文件的路径（不带文件头的纯二进制）" },
-          "powerOn": { "type": "boolean", "description": "开机后是否上电，默认 true" },
-          "resume": { "type": "boolean", "description": "上电后是否直接运行，默认 true；powerOn 为 false 时无效" }
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ROM 文件的路径（不带文件头的纯二进制）"
+          },
+          "powerOn": {
+            "type": "boolean",
+            "description": "开机后是否上电，默认 true"
+          },
+          "resume": {
+            "type": "boolean",
+            "description": "上电后是否直接运行，默认 true；powerOn 为 false 时无效"
+          }
         },
-        "required": ["machine", "path"]
+        "required": [
+          "machine",
+          "path"
+        ]
       },
       "result": {
         "type": "object",
         "properties": {
-          "machine": { "$ref": "#/types/MachineInfo", "description": "开机的机型项" },
-          "state": { "$ref": "runtime#/types/RuntimeState" }
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "开机的机型项"
+          },
+          "state": {
+            "$ref": "runtime#/types/RuntimeState"
+          },
+          "missingCards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/MissingCard"
+            },
+            "description": "文件不在卡目录里、按空槽开机的 ROM 卡；没有时为空数组"
+          }
         },
-        "required": ["machine", "state"]
+        "required": [
+          "machine",
+          "state",
+          "missingCards"
+        ]
       },
-      "errors": ["machines.notFound", "machines.cartridgeRequired", "machines.unsupported", "machines.fileNotFound", "machines.fileUnreadable", "machines.romInvalid"]
+      "errors": [
+        "machines.notFound",
+        "machines.cartridgeRequired",
+        "machines.unsupported",
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.romInvalid"
+      ]
+    },
+    "setCard": {
+      "description": "装上或卸下一个机型的 Z80 卡或汉卡（只有 apple2、apple2plus、apple2e、apple2ee、cec1、cece、cec2000 有这些卡）；记住每个机型的装卡状态，下次开机沿用；成功后发 machines.changed。正在运行这个机型时由外壳接着重新开机生效。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "card": {
+            "type": "string",
+            "enum": [
+              "z80",
+              "ram128"
+            ],
+            "description": "卡的种类：z80 是 Z80 卡，ram128 是汉卡（128K 内存卡）"
+          },
+          "installed": {
+            "type": "boolean",
+            "description": "true 装上，false 卸下"
+          }
+        },
+        "required": [
+          "machine",
+          "card",
+          "installed"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "更新后的机型项"
+          }
+        },
+        "required": [
+          "machine"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.cardUnsupported"
+      ]
     }
   },
   "mainRequests": {
@@ -212,62 +991,234 @@
       "description": "弹出系统文件选择窗口（只显示 .rom），把用户选定的文件交给 machines.setRom；用户取消选择时 canceled 为 true，不是错误。",
       "params": {
         "type": "object",
-        "properties": { "machine": { "type": "string", "minLength": 1, "description": "机型标识" } },
-        "required": ["machine"]
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          }
+        },
+        "required": [
+          "machine"
+        ]
       },
       "result": {
         "type": "object",
         "properties": {
-          "canceled": { "type": "boolean", "description": "用户是否取消了选择" },
-          "machine": { "$ref": "#/types/MachineInfo", "description": "更新后的机型项；取消时没有这一项" }
+          "canceled": {
+            "type": "boolean",
+            "description": "用户是否取消了选择"
+          },
+          "machine": {
+            "$ref": "#/types/MachineInfo",
+            "description": "更新后的机型项；取消时没有这一项"
+          }
         },
-        "required": ["canceled"]
+        "required": [
+          "canceled"
+        ]
       },
-      "errors": ["machines.notFound", "machines.romNotNeeded", "machines.unsupported", "machines.fileNotFound", "machines.fileUnreadable", "machines.romInvalid", "machines.romAccessFailed"]
+      "errors": [
+        "machines.notFound",
+        "machines.romNotNeeded",
+        "machines.unsupported",
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.romInvalid",
+        "machines.romAccessFailed"
+      ]
+    },
+    "openCardRom": {
+      "description": "弹出系统文件选择窗口（只显示 .rom，从这个机型的卡目录打开），把用户选定的文件交给 machines.importCardRom（复制进卡目录并插进指定的槽）；用户取消选择时 canceled 为 true，不是错误。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "minLength": 1,
+            "description": "机型标识"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "槽号"
+          }
+        },
+        "required": [
+          "machine",
+          "slot"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "canceled": {
+            "type": "boolean",
+            "description": "用户是否取消了选择"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/SlotInfo"
+            },
+            "description": "更新后的扩展槽；取消时没有这一项"
+          }
+        },
+        "required": [
+          "canceled"
+        ]
+      },
+      "errors": [
+        "machines.notFound",
+        "machines.noSuchSlot",
+        "machines.cardNotAllowed",
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.cardFileInvalid",
+        "machines.romAccessFailed"
+      ]
     },
     "openRoms": {
       "description": "弹出系统选择文件夹窗口，把用户选定的目录交给 machines.setRoms；用户取消选择时 canceled 为 true，不是错误。",
-      "params": { "type": "object", "properties": {}, "required": [] },
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
       "result": {
         "type": "object",
         "properties": {
-          "canceled": { "type": "boolean", "description": "用户是否取消了选择" },
-          "added": { "type": "array", "items": { "$ref": "#/types/MachineInfo" }, "description": "本次新选用了当前 ROM 的机型项；取消时没有这一项" },
-          "versions": { "type": "integer", "minimum": 0, "description": "保存了但没有选用的文件数；取消时没有这一项" },
-          "skipped": { "type": "array", "items": { "$ref": "#/types/RomSkipped" }, "description": "没有添加的文件；取消时没有这一项" }
+          "canceled": {
+            "type": "boolean",
+            "description": "用户是否取消了选择"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/MachineInfo"
+            },
+            "description": "本次新选用了当前 ROM 的机型项；取消时没有这一项"
+          },
+          "versions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "保存了但没有选用的文件数；取消时没有这一项"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/RomSkipped"
+            },
+            "description": "没有添加的文件；取消时没有这一项"
+          }
         },
-        "required": ["canceled"]
+        "required": [
+          "canceled"
+        ]
       },
-      "errors": ["machines.fileNotFound", "machines.fileUnreadable", "machines.romAccessFailed"]
+      "errors": [
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.romAccessFailed"
+      ]
     },
     "openRomDirectory": {
       "description": "用系统的文件管理器打开 ROM 目录（目录不存在时先创建）；路径由外壳决定，界面不能指定。",
-      "params": { "type": "object", "properties": {}, "required": [] },
-      "result": { "type": "object", "properties": {}, "required": [] },
-      "errors": ["machines.romDirectoryUnavailable"]
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "errors": [
+        "machines.romDirectoryUnavailable"
+      ]
     },
     "downloadRoms": {
       "description": "从固定地址下载 ROM 包（与应用升级同域名，https://fcdev.cn/updates/ember/roms.zip），解包后交给 machines.setRoms：各机型的全部版本都保存进机型的 ROM 目录，还没有当前 ROM 的机型选用其中一个；地址由外壳决定，界面不能指定；完成后删除临时文件。",
-      "params": { "type": "object", "properties": {}, "required": [] },
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
       "result": {
         "type": "object",
         "properties": {
-          "added": { "type": "array", "items": { "$ref": "#/types/MachineInfo" }, "description": "本次新选用了当前 ROM 的机型项" },
-          "versions": { "type": "integer", "minimum": 0, "description": "保存了但没有选用的文件数" },
-          "skipped": { "type": "array", "items": { "$ref": "#/types/RomSkipped" }, "description": "没有添加的文件" }
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/MachineInfo"
+            },
+            "description": "本次新选用了当前 ROM 的机型项"
+          },
+          "versions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "保存了但没有选用的文件数"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/RomSkipped"
+            },
+            "description": "没有添加的文件"
+          }
         },
-        "required": ["added", "versions", "skipped"]
+        "required": [
+          "added",
+          "versions",
+          "skipped"
+        ]
       },
-      "errors": ["machines.downloadFailed", "machines.fileNotFound", "machines.fileUnreadable", "machines.romAccessFailed"]
+      "errors": [
+        "machines.downloadFailed",
+        "machines.fileNotFound",
+        "machines.fileUnreadable",
+        "machines.romAccessFailed"
+      ]
     }
   },
   "events": {
+    "portsChanged": {
+      "description": "机型的端口接的设备变了（换了设备，或因为同一种设备只能接在一个端口上而有端口回到默认设备）。",
+      "data": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "description": "机型标识"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/types/PortInfo"
+            },
+            "description": "更新后的端口"
+          }
+        },
+        "required": [
+          "machine",
+          "ports"
+        ]
+      }
+    },
     "changed": {
       "description": "整机机型的 ROM 添加、选择变化或移除，或机型的 ROM 目录里增加了版本。",
       "data": {
         "type": "object",
-        "properties": { "machine": { "type": "string", "description": "机型标识" } },
-        "required": ["machine"]
+        "properties": {
+          "machine": {
+            "type": "string",
+            "description": "机型标识"
+          }
+        },
+        "required": [
+          "machine"
+        ]
       }
     }
   }

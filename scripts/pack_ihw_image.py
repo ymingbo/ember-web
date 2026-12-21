@@ -57,7 +57,8 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def package_name(version: str) -> str:
-    return DIST / f"{IMAGE_REPO}-{version}-linux-amd64.tar.gz"
+    # v5.9（先生指示）：外层分发包不再用 .gz，直接 .tar（解压即镜像归档）。
+    return DIST / f"{IMAGE_REPO}-{version}-linux-amd64.tar"
 
 
 def dockerfile_app_files() -> list[str]:
@@ -74,7 +75,7 @@ def dockerfile_app_files() -> list[str]:
 
 
 def extract(image: Path, into: Path) -> None:
-    with tarfile.open(image, "r:gz") as archive:
+    with tarfile.open(image, "r") as archive:
         archive.extractall(into, filter="data")
 
 
@@ -95,7 +96,8 @@ def _write_reproducible_tgz(root: Path, members: list[str], output: Path) -> Non
             info.uname = info.gname = "root"
             with open(root / member, "rb") as handle:
                 archive.addfile(info, handle)
-    output.write_bytes(gzip.compress(buffer.getvalue(), compresslevel=6, mtime=0))
+    # v5.9：外层不再 gzip（先生指示直接 .tar），mtime 钉死保证可复现。
+    output.write_bytes(buffer.getvalue())
 
 
 def check_archive(image: Path) -> list[str]:
@@ -106,10 +108,10 @@ def check_archive(image: Path) -> list[str]:
     """
     problems: list[str] = []
     try:
-        with tarfile.open(image, "r:gz") as archive:
+        with tarfile.open(image, "r") as archive:
             names = archive.getnames()
     except (tarfile.TarError, OSError) as error:
-        return [f"{image.name} is not a readable .tar.gz: {error}"]
+        return [f"{image.name} is not a readable tar archive: {error}"]
 
     prefixed = [name for name in names if name.startswith(("./", "/"))]
     if prefixed:
@@ -273,13 +275,17 @@ def main() -> int:
         return 0
 
     existing = sorted(
-        (p for p in DIST.glob(f"{IMAGE_REPO}-*-linux-amd64.tar.gz")),
+        (p for p in list(DIST.glob(f"{IMAGE_REPO}-*-linux-amd64.tar.gz"))
+            + list(DIST.glob(f"{IMAGE_REPO}-*-linux-amd64.tar"))
+            if f"-{args.version}-" not in p.name),
         key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)],
     )
     if not existing:
         raise SystemExit("no previous package to use as a base")
-    base_version = args.base or re.search(rf"{IMAGE_REPO}-(.+?)-linux", existing[-1].name).group(1)
-    base_image = package_name(base_version)
+    # 基线直接用找到的包文件（.tar/.tar.gz 两种格式都可作为基线）；
+    # 重打包同一版本时排除自身，基线落在上一版。
+    base_image = existing[-1]
+    base_version = re.search(rf"{IMAGE_REPO}-(.+?)-linux", base_image.name).group(1)
     if not base_image.is_file():
         raise SystemExit(f"base package not found: {base_image}")
 

@@ -24,6 +24,7 @@ namespace hw = contracts::hardware;
 
 namespace {
 
+constexpr std::uint16_t REGISTER_PRINTER_DATA = 0x480F;
 constexpr std::uint16_t REGISTER_PROGRAM_PAGE = 0x5000;
 constexpr std::uint16_t REGISTER_CONTROL = 0x5200;
 constexpr std::uint16_t REGISTER_SPEECH = 0x5300;
@@ -46,11 +47,12 @@ constexpr unsigned NAMETABLE_COUNT = 4;
 
 }  /* namespace */
 
-Sb97Board::Sb97Board(std::vector<std::uint8_t> rom, hw::IrqLine& irq, logic::hardware::FdcUpd765& fdc, logic::hardware::SpeechLpc& speech)
+Sb97Board::Sb97Board(std::vector<std::uint8_t> rom, hw::IrqLine& irq, logic::hardware::FdcUpd765& fdc, logic::hardware::SpeechLpc& speech, hw::ParallelPort* printer)
     : irq_(irq),
       irqSource_(irq.addSource()),
       floppy_(fdc),
       speech_(speech),
+      printer_(printer),
       rom_(std::move(rom)),
       programRam_(PROGRAM_RAM_SIZE, 0),
       workRam_(WORK_RAM_SIZE, 0),
@@ -124,8 +126,8 @@ Sb97Board::CpuLocation Sb97Board::locate(std::uint16_t address) const {
   if (address < 0x4020U) return {};
   if (address < WORK_RAM_FIRST) {
     if (address < 0x4100U) return {};
-    if (address == REGISTER_PROGRAM_PAGE || address == REGISTER_CONTROL || address == REGISTER_SPEECH || (address >= FDC_WRITE_FIRST && address <= FDC_WRITE_LAST) ||
-        (address >= FDC_READ_FIRST && address <= FDC_READ_LAST)) {
+    if (address == REGISTER_PRINTER_DATA || address == REGISTER_PROGRAM_PAGE || address == REGISTER_CONTROL || address == REGISTER_SPEECH ||
+        (address >= FDC_WRITE_FIRST && address <= FDC_WRITE_LAST) || (address >= FDC_READ_FIRST && address <= FDC_READ_LAST)) {
       return {Kind::Register, address};
     }
     return {};
@@ -178,7 +180,9 @@ void Sb97Board::writeCpu(std::uint16_t address, std::uint8_t value) {
       workRam_[where.offset] = value;
       break;
     case CpuLocation::Kind::Register:
-      if (address == REGISTER_PROGRAM_PAGE) {
+      if (address == REGISTER_PRINTER_DATA) {
+        if (printer_ != nullptr) printer_->writeData(value);
+      } else if (address == REGISTER_PROGRAM_PAGE) {
         programPage_ = value;
       } else if (address == REGISTER_CONTROL) {
         control_ = value;

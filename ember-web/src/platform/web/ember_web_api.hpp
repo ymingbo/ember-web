@@ -47,6 +47,13 @@ typedef struct EmberEmulator EmberEmulator;
 /** 创建模拟器实例。 */
 EmberEmulator* ember_create(void);
 
+/**
+ * 创建模拟器实例并指定 mapper 插件目录（本机绝对路径）。
+ * 原生平台（安卓）没有预加载的虚拟文件系统，用它替代 "/plugins"。
+ * @param pluginDirectory 插件目录；传 NULL 或空串等价于 ember_create()。
+ */
+EmberEmulator* ember_create_with_plugin_dir(const char* pluginDirectory);
+
 /** 销毁模拟器实例。 */
 void ember_destroy(EmberEmulator* emu);
 
@@ -137,16 +144,23 @@ uint32_t ember_get_frame_width(EmberEmulator* emu);
 uint32_t ember_get_frame_height(EmberEmulator* emu);
 
 /**
+ * 当前机型的手柄口数量（2 = 裕兴/FC/金字塔/SB-2000，1 = 步步高等单口机型）。
+ * 给 2 号口发指令前先查这个，单口机型不要发。
+ */
+int ember_pad_port_count(EmberEmulator* emu);
+
+/**
  * 设置手柄 1 的按键。
  * @param buttons 按键掩码。
+ * @return 0 成功；非 0 表示核心拒收（如单口机型收到越界端口）。
  */
-void ember_set_controller1(EmberEmulator* emu, uint8_t buttons);
+int ember_set_controller1(EmberEmulator* emu, uint8_t buttons);
 
 /**
  * 设置手柄 2 的按键。
  * @param buttons 按键掩码。
  */
-void ember_set_controller2(EmberEmulator* emu, uint8_t buttons);
+int ember_set_controller2(EmberEmulator* emu, uint8_t buttons);
 
 /**
  * 获取音频采样（单声道，float -1.0 ~ 1.0）。
@@ -166,6 +180,57 @@ double ember_get_fps(EmberEmulator* emu);
 const char* ember_get_error(EmberEmulator* emu);
 
 // ============================================================================
+// 扩展槽（苹果 II 类 / 中华学习机 / 金字塔 / 八通）
+// ============================================================================
+
+/**
+ * 当前机型的扩展槽清单（JSON 文本）。
+ *
+ * 返回示例（无扩展槽的机型返回 "[]"）：
+ * [{"slot":1,"card":"printer","name":"打印卡","acceptsRom":false,
+ *   "choices":[{"card":"printer","name":"打印卡","kind":"builtin"}]}]
+ *
+ * 槽里插着卡时带 "card"（内置卡标识）或 "file"（ROM 卡文件名）与 "name"（显示名）。
+ * 字符串指向 emu 内部缓冲，下次调用前有效；调用方立即复制。
+ */
+const char* ember_list_slots(EmberEmulator* emu);
+
+/**
+ * 往槽里插一张内置卡（card）或卡目录里的 ROM 卡（file 为文件名）。
+ * 只记下配置，不当场重装配（与上游语义一致）；下次重装/重启该机型时生效。
+ * @return 0 成功，非 0 失败（错误在 ember_get_error 里）。
+ */
+int ember_insert_card(EmberEmulator* emu, int slot, const char* card, const char* file);
+
+/**
+ * 按当前机型与槽位配置重新装配主机并恢复供电（「重启生效」用）。
+ * @return 0 成功，非 0 失败。
+ */
+int ember_reassemble_machine(EmberEmulator* emu);
+
+/**
+ * 把槽里的卡拔掉（卡文件留在卡目录里）。
+ * @return 0 成功，非 0 失败。
+ */
+int ember_remove_card(EmberEmulator* emu, int slot);
+
+/** 当前机型是否有扩展槽（1 有，0 没有）。 */
+int ember_has_slots(EmberEmulator* emu);
+
+/**
+ * 把一张 .rom 卡文件加入卡目录（按文件名存，同名覆盖）。
+ * 前端通过 <input type=file> 读到的内容传进来。
+ * @return 0 成功，非 0 失败。
+ */
+int ember_import_card_rom(EmberEmulator* emu, const char* fileName, const uint8_t* data, size_t size);
+
+/**
+ * 列出当前机型卡目录里的 .rom 文件名（JSON 字符串数组，如 ["a.rom","b.rom"]）。
+ * 字符串指向 emu 内部缓冲，调用方立即复制。
+ */
+const char* ember_list_card_roms(EmberEmulator* emu);
+
+// ============================================================================
 // 键盘输入（学习机必备）
 // ============================================================================
 
@@ -182,6 +247,13 @@ int ember_send_key(EmberEmulator* emu, const char* code, int down);
  * 用于前端决定是否显示虚拟键盘或捕获键盘输入。
  */
 int ember_has_keyboard(EmberEmulator* emu);
+
+/** 添加一个 NES Game Genie 金手指码，成功返回 0。 */
+int ember_cheat_add_game_genie(EmberEmulator* emu, const char* code);
+/** 清空当前模拟器实例的金手指。 */
+void ember_cheat_clear(EmberEmulator* emu);
+/** 当前模拟器实例中的金手指数。 */
+int ember_cheat_count(EmberEmulator* emu);
 
 // ============================================================================
 // 鼠标输入
@@ -258,6 +330,16 @@ int ember_floppy_motor_running(EmberEmulator* emu, unsigned index);
 int ember_floppy_modified(EmberEmulator* emu, unsigned index);
 
 /**
+ * 软驱写入活动计数（单调递增，每次写盘 +1）。
+ * @param index 软驱编号。
+ * @return 累计写入次数；编号无效返回 0。
+ * @remarks 界面拿它跟上一帧的值比较，变化即表示「这一刻正在写盘」，
+ *          用于触发磁盘写入音效。不能改用 modified 标志 —— 那个只在
+ *          「有未保存修改」时置位、保存后清零，无法反映写入的**时刻**。
+ */
+uint32_t ember_floppy_writes(EmberEmulator* emu, unsigned index);
+
+/**
  * 获取盘片镜像数据（用于保存到本地）。
  * @param index 软驱编号。
  * @param out_size 输出：镜像大小（字节）。
@@ -317,6 +399,9 @@ const uint8_t* ember_printer_get_last_page(EmberEmulator* emu,
                                            unsigned* out_width,
                                            unsigned* out_height,
                                            size_t* out_size);
+/** 读取从零开始编号的打印页。 */
+const uint8_t* ember_printer_get_page(EmberEmulator* emu, size_t index,
+                                      unsigned* width, unsigned* height, size_t* size);
 
 /**
  * 当前页上是否已经有点。

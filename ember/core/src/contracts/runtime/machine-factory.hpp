@@ -13,19 +13,22 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "contracts/hardware/machine.hpp"
+#include "contracts/hardware/port-devices.hpp"
+#include "contracts/hardware/slot-cards.hpp"
 
 namespace ember::contracts::runtime {
 
-/** 整机机型的可选扩展卡配置：哪些卡装上。 */
+/** 整机机型的可选装配：扩展槽里插的卡、端口接的设备。 */
 struct MachineOptions {
-  /** 是否装 Z80 协处理卡（只有苹果类机型有这种卡）。 */
-  bool z80Card{false};
-  /** 是否装汉卡（槽 4，128K 内存卡，只有苹果类机型有这种卡）。 */
-  bool ramCard128{false};
+  /** 扩展槽的配置；没有设置时机型用自己默认的槽位。 */
+  std::optional<hardware::SlotCardConfig> slots;
+  /** 端口的配置；没有设置时机型用自己默认的接法，设置了的端口之外的端口也用默认的接法。 */
+  std::optional<hardware::PortConfig> ports;
 };
 
 /** 主机型号目录。 */

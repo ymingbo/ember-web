@@ -2,7 +2,7 @@
  * ------------------------------------------------------------------------
  * 名称：sb97.hpp
  * 说明：主机型号 sb97（小霸王 97 学习机）的装配：2A03 的 CPU 与 APU、
- *       2C02 的 PPU、精灵 DMA、手柄口 1、键盘、软驱控制器、语音芯片与主板。
+ *       2C02 的 PPU、精灵 DMA、手柄口 1 与 2、键盘、软驱控制器、并口打印机、语音芯片与主板。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-17
@@ -13,7 +13,9 @@
  *       CPU 总线与 PPU 总线的译码见 sb97.cpp 与 sb97-board.hpp；
  *       整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
  *       软驱控制器的中断接 CPU 的 IRQ 线；
- *       APU 的帧 IRQ 在上电与复位时被禁止（写 $4017=$C0）；没有鼠标、没有打印机；
+ *       APU 的帧 IRQ 在上电与复位时被禁止（写 $4017=$C0）；没有鼠标；
+ *       并口接一台虚拟针式打印机（有输出方时）：数据写 $480F，就绪线在读 $4016 的位 0，
+ *       与手柄 1 的数据线按线或合并，不占手柄口；
  *       语音芯片的输出按主时钟时间混进 APU 的声音；
  *       PPU 的背景图案表选择由主板按 $5200 与名称表序号决定；
  *       具体实现只在这里创建并连线，模块之间不互相引用。
@@ -34,6 +36,7 @@
 
 #include "bootstrap/hardware/fdc-unit.hpp"
 #include "bootstrap/hardware/input-port.hpp"
+#include "bootstrap/hardware/port-devices.hpp"
 #include "bootstrap/hardware/ports/keyboard-lines.hpp"
 #include "bootstrap/hardware/speech-unit.hpp"
 #include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
@@ -41,6 +44,7 @@
 #include "bootstrap/machines/sb97/sb97-board.hpp"
 #include "contracts/hardware/floppy-activity.hpp"
 #include "contracts/hardware/machine.hpp"
+#include "contracts/hardware/parallel-port.hpp"
 #include "logic/hardware/apu-2a03/apu-2a03.hpp"
 #include "logic/hardware/bus/mapped-bus.hpp"
 #include "logic/hardware/cartridge-slot/standard-cartridge-slot.hpp"
@@ -54,6 +58,7 @@
 #include "logic/hardware/lines/wired-or-line.hpp"
 #include "logic/hardware/pad-2a03/pad-2a03.hpp"
 #include "logic/hardware/ppu-2c02/ppu-2c02.hpp"
+#include "logic/hardware/printer-escp/printer-escp.hpp"
 #include "logic/hardware/ram/ram-block.hpp"
 #include "logic/hardware/scheduler/master-scheduler.hpp"
 #include "logic/hardware/speech-lpc/speech-lpc.hpp"
@@ -82,10 +87,11 @@ class Sb97Machine final : public contracts::hardware::Machine, private contracts
    *   主机创建时接入、销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
    * @param tapeDeck 磁带机：独立于主机的设备，由外面创建并在多台主机之间共用，
    *   主机通电时接上它，机器的声音经它播放磁带、录进磁带；为空时主机自己带一台（测试用）。
+   * @param printerOutput 打印机输出的页交给它，必须活到主机销毁；为空时并口不接打印机。
    * @throws shared::CoreError hardware.invalidArgument：BIOS 大小不对。
    */
   explicit Sb97Machine(std::vector<std::uint8_t> bios, contracts::hardware::FloppyActivity* floppyActivity = nullptr, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr,
-                       std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr);
+                       std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr);
   ~Sb97Machine() override;
 
   Sb97Machine(const Sb97Machine&) = delete;
@@ -103,7 +109,8 @@ class Sb97Machine final : public contracts::hardware::Machine, private contracts
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
-  [[nodiscard]] unsigned padPortCount() const override { return 1; }
+  void setPortDevice(std::string_view port, std::string_view device) override;
+  [[nodiscard]] unsigned padPortCount() const override { return static_cast<unsigned>(joypads_.size()); }
   void input(const contracts::hardware::InputEvent& event) override;
   /** 小霸王 97 的键盘属于机器。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return true; }
@@ -117,6 +124,7 @@ class Sb97Machine final : public contracts::hardware::Machine, private contracts
   contracts::hardware::MachineDebugger* debugger() override { return this; }
   [[nodiscard]] unsigned floppyDriveCount() const override { return 1; }
   contracts::hardware::FloppyDrive* floppyDrive(unsigned index) override { return index == 0 ? floppy_.get() : nullptr; }
+  contracts::hardware::PrinterControl* printer() override { return printer_.get(); }
   contracts::hardware::TapeControl* tape() override { return tapeDeck_.get(); }
   [[nodiscard]] bool supportsState() const override { return true; }
   void releaseKeys() override { keyboard_.releaseAll(); }
@@ -138,6 +146,42 @@ class Sb97Machine final : public contracts::hardware::Machine, private contracts
   std::uint8_t peekCpuBus(std::uint16_t address) { return cpuBus_.peek(address); }
 
  private:
+  /**
+   * 打印机的就绪线：读 $4016 的位 0，接着打印机且不忙时为 1（BIOS 打印服务在 $AEF5 轮询它）。
+   * 与手柄 1 的数据线共用这根线：锁存（写 $4016 位 0 由 1 变 0）之后的 8 次读由手柄驱动、
+   * 就绪线不驱动（否则恒 1 的就绪线会把手柄位盖成 1），这 8 次读之外由就绪线驱动；
+   * 打印服务不做锁存，总在 8 次读之外，读到就绪；不占手柄口。
+   */
+  class PrinterReadyLine final : public contracts::hardware::InputPortDevice {
+   public:
+    explicit PrinterReadyLine(const contracts::hardware::ParallelPort& port) : port_(port) {}
+    void write(std::uint16_t address, std::uint8_t value) override {
+      if (address != hardware::PORT_4016_ADDRESS) return;
+      if ((value & 0x01U) != 0) {
+        latchHigh_ = true;
+      } else if (latchHigh_) {
+        latchHigh_ = false;
+        padReads_ = 0;
+      }
+    }
+    contracts::hardware::BusRead read(std::uint16_t address) override {
+      if (address != hardware::PORT_4016_ADDRESS) return contracts::hardware::releaseBus();
+      if (padReads_ < PAD_READ_COUNT) {
+        ++padReads_;
+        return contracts::hardware::releaseBus();
+      }
+      if (!port_.attached() || !port_.busyN()) return contracts::hardware::releaseBus();
+      return contracts::hardware::driveBus(0x01, 0x01);
+    }
+
+   private:
+    /** 锁存后由手柄驱动的读次数。 */
+    static constexpr unsigned PAD_READ_COUNT = 8;
+    const contracts::hardware::ParallelPort& port_;
+    bool latchHigh_{false};
+    unsigned padReads_{PAD_READ_COUNT};
+  };
+
   /* MachineDebugger */
   [[nodiscard]] std::vector<contracts::hardware::MemorySpace> memorySpaces() const override;
   void readMemory(std::string_view space, std::uint32_t address, std::span<std::uint8_t> out) override;
@@ -190,13 +234,13 @@ class Sb97Machine final : public contracts::hardware::Machine, private contracts
   logic::hardware::Ppu2c02 ppu_;
   logic::hardware::Dma2a03 dma_;
   logic::hardware::Pad2a03 pad_;
-  logic::hardware::Joypad joypad_;
+  std::array<logic::hardware::Joypad, logic::hardware::Pad2a03::PORT_COUNT> joypads_;
   logic::hardware::KeyboardSubor keyboard_;
   /** 手柄口与 APU 的帧计数器共用 $4016-$4017。 */
   PadApuPort padApuPort_;
   /** 键盘的信号线。 */
   hardware::KeyboardLines<logic::hardware::KeyboardSubor> keyboardLines_;
-  /** $4016-$4017：$4016 只接手柄口 1 的数据线（位 0），$4017 不接手柄、读键盘。 */
+  /** $4016-$4017：$4016 接手柄口 1 的数据线（位 0），$4017 的位 0 接手柄口 2、位 1-4 读键盘。 */
   hardware::InputPort inputPort_;
   Sb97FdcInterrupt fdcInterrupt_;
   std::shared_ptr<logic::hardware::StandardFloppyDrive> floppy_;
@@ -204,11 +248,21 @@ class Sb97Machine final : public contracts::hardware::Machine, private contracts
   std::shared_ptr<logic::hardware::TapeDeck> tapeDeck_;
   hardware::FdcUnit fdc_;
   hardware::SpeechUnit speech_;
+  /** 没有接打印机的并口。 */
+  contracts::hardware::NullParallelPort nullParallel_;
+  /** 虚拟针式打印机；没有输出方时为空。 */
+  std::unique_ptr<logic::hardware::PrinterEscp> printer_;
+  /** 并口：接着打印机，没有打印机时是空口。 */
+  contracts::hardware::ParallelPort& parallel_;
+  /** 打印机的就绪线（读 $4016 位 0）。 */
+  PrinterReadyLine printerReadyLine_;
   Sb97Board board_;
   logic::hardware::Cpu6502 cpu_;
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
+  /** 端口现在接着的设备：两个手柄口接手柄，并口接打印机。 */
+  hardware::PortDevices ports_;
   bool poweredOn_{false};
 };
 

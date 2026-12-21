@@ -184,6 +184,14 @@ void Cpu6502::executeInstruction() {
   const OpcodeInfo info = (*opcodes_)[opcode];
   // 65C02 的一字节一周期空操作：只取了操作码。
   if (info.mode == Mode::Skip) return;
+  // $AB（LXA #imm）：A 与 X 取 (A | 常数) & 立即数；常数是 $FF（默认）时就是 A 与 X 都取立即数。
+  if (info.op == Op::Lax && info.mode == Mode::Immediate && lxaMagic_ != 0xFF) {
+    const std::uint8_t result = static_cast<std::uint8_t>((a_ | lxaMagic_) & fetch());
+    a_ = result;
+    x_ = result;
+    setZeroNegative(result);
+    return;
+  }
   if (info.mode == Mode::AbsoluteSlow) {
     // $5C：取两字节地址后再读五次，总线读的地址以 $FFFF 近似，只影响周期数。
     fetch();

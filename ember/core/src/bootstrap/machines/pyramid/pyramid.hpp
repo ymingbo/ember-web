@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "bootstrap/hardware/input-port.hpp"
+#include "bootstrap/hardware/port-devices.hpp"
 #include "bootstrap/hardware/ports/keyboard-lines.hpp"
 #include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "bootstrap/machines/common/pad-apu-port.hpp"
@@ -90,10 +91,11 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
    *        pec586 没有软驱，不用。
    * @param floppyDrive 软驱 A：独立于主机的设备，由外面创建并在多台主机之间共用。
    *        pec9588 创建时接入、销毁时解除，盘片留在里面；为空时主机自己带一个（测试用）。
+   * @param cards 扩展槽配置：只有 pec9388 与 pec9588 有扩展槽（槽 2、槽 3），里面只插 ROM 卡。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
   PyramidMachine(PyramidBoard::Model model, std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck = nullptr, contracts::hardware::PrinterOutput* printerOutput = nullptr,
-                 contracts::hardware::FloppyActivity* floppyActivity = nullptr, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr);
+                 contracts::hardware::FloppyActivity* floppyActivity = nullptr, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive = nullptr, const contracts::hardware::SlotCardConfig& cards = {});
   ~PyramidMachine() override;
 
   PyramidMachine(const PyramidMachine&) = delete;
@@ -111,6 +113,7 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
+  void setPortDevice(std::string_view port, std::string_view device) override;
   [[nodiscard]] unsigned padPortCount() const override { return static_cast<unsigned>(joypads_.size()); }
   void input(const contracts::hardware::InputEvent& event) override;
   /** 金字塔学习机的键盘属于机器。 */
@@ -154,6 +157,34 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
    private:
     /** 主板，取型号与打印机是否就绪。 */
     const PyramidBoard& board_;
+  };
+
+  /** PEC-9388 的键盘线：写 $4016 给键盘选行列，读 $4017 时按下的键读作位 1、4、6 同为 1。 */
+  class Pec9388KeyLines final : public contracts::hardware::InputPortDevice {
+   public:
+    explicit Pec9388KeyLines(logic::hardware::KeyboardPyramid& keyboard) : keyboard_(keyboard) {}
+    void write(std::uint16_t address, std::uint8_t value) override;
+    contracts::hardware::BusRead read(std::uint16_t address) override;
+
+   private:
+    logic::hardware::KeyboardPyramid& keyboard_;
+  };
+
+  /** $4016 上的磁带线：读出值的 inputMask 位是磁带输入，写入值的 outputMask 位驱动磁带输出（PEC-9388 读位 7；系统汉字卡读位 2、写位 1）。 */
+  class TapeLine4016 final : public contracts::hardware::InputPortDevice {
+   public:
+    explicit TapeLine4016(contracts::hardware::TapeLine& tape) : tape_(tape) {}
+    void configure(std::uint8_t inputMask, std::uint8_t outputMask) {
+      inputMask_ = inputMask;
+      outputMask_ = outputMask;
+    }
+    void write(std::uint16_t address, std::uint8_t value) override;
+    contracts::hardware::BusRead read(std::uint16_t address) override;
+
+   private:
+    contracts::hardware::TapeLine& tape_;
+    std::uint8_t inputMask_{0};
+    std::uint8_t outputMask_{0};
   };
 
   /* MachineDebugger */
@@ -222,6 +253,8 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   hardware::KeyboardLines<logic::hardware::KeyboardPyramid> keyboardLines_;
   /** 打印机就绪线。 */
   PrinterReadyLine printerReadyLine_;
+  Pec9388KeyLines key9388Lines_;
+  TapeLine4016 tapeLine4016_;
   /** $4016-$4017：手柄口与 APU 帧计数器之上接键盘与打印机就绪线，按线或合并。 */
   hardware::InputPort inputPort_;
   std::array<logic::hardware::Joypad, logic::hardware::Pad2a03::PORT_COUNT> joypads_;
@@ -232,6 +265,8 @@ class PyramidMachine final : public contracts::hardware::Machine, private contra
   /** 断点、记录、代码数据标记与反汇编。 */
   CpuDebugKit debug_;
 
+  /** 端口现在接着的设备：手柄口接手柄，并口接打印机。 */
+  hardware::PortDevices ports_;
   bool poweredOn_{false};
 };
 

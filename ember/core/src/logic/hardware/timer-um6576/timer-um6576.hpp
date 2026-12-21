@@ -9,13 +9,15 @@
  *       周期 = 基准周期 × (PS + 1) × (预置值 + 1)；
  *       写 $4035 同时把当前值设为预置值并重新开始计时；写 $4034 保留当前值，只重新开始预分频的计数；
  *       真机实测：$4035 可读（读回预置值）；一次计时下溢一次之后，当前值保持预置值，不再计时、不再产生中断；
- *       当前值按读取时刻即时推算，下溢由调度器事件触发，所以不需要逐周期推进。
+ *       当前值按读取时刻即时推算，下溢由调度器事件触发，所以不需要逐周期推进；
+ *       每次下溢除了发出中断，还通过 onUnderflow 通知装配里接着的模块。
  * ------------------------------------------------------------------------
  */
 
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 #include "contracts/hardware/device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
@@ -53,6 +55,12 @@ class TimerUm6576 final : public contracts::hardware::Device {
 
   /** 是否允许计时（控制字节位 7）。 */
   [[nodiscard]] bool enabled() const { return (control_ & 0x80) != 0; }
+
+  /** 是否还会下溢：允许计时，并且一次计时的方式下还没有下溢过。 */
+  [[nodiscard]] bool running() const { return enabled() && !oneShotDone_; }
+
+  /** 每次下溢时调用（在发出定时器中断的同时）。 */
+  std::function<void()> onUnderflow;
 
   /** 一次完整下溢的周期（主时钟周期数）：基准周期 × (PS + 1) × (预置值 + 1)。 */
   [[nodiscard]] contracts::hardware::MasterTime periodTicks() const { return decrementTicks() * (preload_ + 1); }

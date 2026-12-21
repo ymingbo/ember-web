@@ -116,6 +116,34 @@ class EmberWasm {
   }
   bool hasKeyboard() const { return emu_ && ember_has_keyboard(emu_) != 0; }
 
+  int addGameGenie(const std::string& code) { return emu_ ? ember_cheat_add_game_genie(emu_, code.c_str()) : -1; }
+  void clearCheats() { if (emu_) ember_cheat_clear(emu_); }
+  int cheatCount() const { return emu_ ? ember_cheat_count(emu_) : 0; }
+
+  // ====================================================================
+  // 扩展槽
+  // ====================================================================
+  bool hasSlots() const { return emu_ && ember_has_slots(emu_) != 0; }
+  std::string listSlots() const {
+    if (!emu_) return "[]";
+    const char* text = ember_list_slots(emu_);
+    return text ? std::string(text) : std::string("[]");
+  }
+  int insertCard(int slot, const std::string& card) { return emu_ ? ember_insert_card(emu_, slot, card.c_str(), nullptr) : -1; }
+  int insertCardFile(int slot, const std::string& file) { return emu_ ? ember_insert_card(emu_, slot, nullptr, file.c_str()) : -1; }
+  int removeCard(int slot) { return emu_ ? ember_remove_card(emu_, slot) : -1; }
+  int reassembleMachine() { return emu_ ? ember_reassemble_machine(emu_) : -1; }
+  std::string listCardRoms() const {
+    if (!emu_) return "[]";
+    const char* text = ember_list_card_roms(emu_);
+    return text ? std::string(text) : std::string("[]");
+  }
+  int importCardRom(const std::string& fileName, WasmAddress address, size_t size) {
+    if (!emu_ || address == 0 || size == 0) return -1;
+    const auto* data = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(address));
+    return ember_import_card_rom(emu_, fileName.c_str(), data, size);
+  }
+
   // ====================================================================
   // 鼠标
   // ====================================================================
@@ -186,6 +214,8 @@ class EmberWasm {
   // 打印机
   // ====================================================================
   bool hasPrinter() const { return emu_ && ember_has_printer(emu_) != 0; }
+  /** 手柄口数量：1 = 单口机型，2 = 双口机型。 */
+  int padPortCount() const { return emu_ ? ember_pad_port_count(emu_) : 0; }
   /* 同样避开 uint64_t：Embind 不认，调用即抛 unbound types。 */
   double printerPagesOutput() const {
     return emu_ ? static_cast<double>(ember_printer_pages_output(emu_)) : 0.0;
@@ -194,11 +224,11 @@ class EmberWasm {
     return emu_ ? static_cast<double>(ember_printer_page_revision(emu_)) : 0.0;
   }
   /** 打印机页面指针。宽高和尺寸写在 lastPageW/H/Size 里。 */
-  WasmAddress printerGetLastPage() {
+  WasmAddress printerGetPage(uint32_t index) {
     if (!emu_) { lastPageW = 0; lastPageH = 0; lastPageSize = 0; return 0; }
     unsigned w = 0, h = 0;
     size_t s = 0;
-    const uint8_t* data = ember_printer_get_last_page(emu_, &w, &h, &s);
+    const uint8_t* data = ember_printer_get_page(emu_, index, &w, &h, &s);
     lastPageW = w;
     lastPageH = h;
     lastPageSize = s;
@@ -281,7 +311,7 @@ class EmberWasm {
   size_t lastImageSize{0};
   /** 上一次 saveState 的字节数。 */
   size_t lastStateSize{0};
-  /** 上一次 printerGetLastPage 的页面宽高与字节数。 */
+  /** 上一次 printerGetPage 的页面宽高与字节数。 */
   unsigned lastPageW{0};
   unsigned lastPageH{0};
   size_t lastPageSize{0};
@@ -327,6 +357,18 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       // 键盘
       .function("sendKey", &EmberWasm::sendKey)
       .function("hasKeyboard", &EmberWasm::hasKeyboard)
+      .function("addGameGenie", &EmberWasm::addGameGenie)
+      .function("clearCheats", &EmberWasm::clearCheats)
+      .function("cheatCount", &EmberWasm::cheatCount)
+      // 扩展槽
+      .function("hasSlots", &EmberWasm::hasSlots)
+      .function("listSlots", &EmberWasm::listSlots)
+      .function("insertCard", &EmberWasm::insertCard)
+      .function("insertCardFile", &EmberWasm::insertCardFile)
+      .function("removeCard", &EmberWasm::removeCard)
+      .function("reassembleMachine", &EmberWasm::reassembleMachine)
+      .function("listCardRoms", &EmberWasm::listCardRoms)
+      .function("importCardRom", &EmberWasm::importCardRom)
       // 鼠标
       .function("sendMouse", &EmberWasm::sendMouse)
       .function("hasMouse", &EmberWasm::hasMouse)
@@ -352,9 +394,10 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       .function("floppyWriteProtected", &EmberWasm::floppyWriteProtected)
       // 打印机
       .function("hasPrinter", &EmberWasm::hasPrinter)
+      .function("padPortCount", &EmberWasm::padPortCount)
       .function("printerPagesOutput", &EmberWasm::printerPagesOutput)
       .function("printerPageRevision", &EmberWasm::printerPageRevision)
-      .function("printerGetLastPage", &EmberWasm::printerGetLastPage)
+      .function("printerGetPage", &EmberWasm::printerGetPage)
       .function("printerPageHasContent", &EmberWasm::printerPageHasContent)
       .function("printerPageSaved", &EmberWasm::printerPageSaved)
       .function("printerHeadOffset", &EmberWasm::printerHeadOffset)

@@ -2,7 +2,7 @@
  * ------------------------------------------------------------------------
  * 名称：bung.hpp
  * 说明：主机型号 bung（邦谷 Dr.PC Jr. 学习机，Dendy 制式）的装配：2A03 的 CPU 与 APU、
- *       2C02 的 PPU、精灵 DMA、手柄口 1、AT 键盘、鼠标、软驱控制器、语音芯片与主板。
+ *       2C02 的 PPU、精灵 DMA、手柄口 1 与 2、AT 键盘、鼠标、软驱控制器、语音芯片与主板。
  * 作者：sungbin
  * 邮箱：sungbin@3578.cn
  * 日期：2026-12-01
@@ -12,7 +12,9 @@
  *       CPU 总线与 PPU 总线的译码见 bung.cpp 与 bung-board.hpp；
  *       整机机型没有卡带，Machine 契约要求的卡槽是一个空的、不挂载的卡槽；
  *       软驱控制器的中断不接 CPU，程序靠查询状态得知；语音芯片的输出按主时钟时间混进 APU 的声音；
- *       没有磁带接口与并口；具体实现只在这里创建并连线，模块之间不互相引用。
+ *       没有磁带接口；并口接一台虚拟针式打印机（有输出方时）；
+ *       手柄口 2 的数据线在读 $4016 的位 1（BIOS 的双口读取例程：锁存后每次读 $4016，
+ *       位 0 移进手柄 1、位 1 移进手柄 2）；具体实现只在这里创建并连线，模块之间不互相引用。
  * ------------------------------------------------------------------------
  */
 
@@ -29,7 +31,9 @@
 #include <vector>
 
 #include "bootstrap/hardware/fdc-unit.hpp"
+#include "bootstrap/hardware/input-port.hpp"
 #include "bootstrap/hardware/mouse-motion.hpp"
+#include "bootstrap/hardware/port-devices.hpp"
 #include "bootstrap/machines/bung/bung-board.hpp"
 #include "bootstrap/hardware/debug/cpu-debug-kit.hpp"
 #include "bootstrap/machines/common/pad-apu-port.hpp"
@@ -105,7 +109,8 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   [[nodiscard]] unsigned audioSampleRate() const override { return logic::hardware::Apu2a03::SAMPLE_RATE; }
   void takeAudio(std::vector<float>& samples) override;
   void setButtons(unsigned port, std::uint8_t buttons) override;
-  [[nodiscard]] unsigned padPortCount() const override { return 1; }
+  void setPortDevice(std::string_view port, std::string_view device) override;
+  [[nodiscard]] unsigned padPortCount() const override { return static_cast<unsigned>(joypads_.size()); }
   void input(const contracts::hardware::InputEvent& event) override;
   /** 邦谷的键盘属于机器。 */
   [[nodiscard]] bool keyboardIsMachineInput() const override { return true; }
@@ -185,6 +190,25 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
     return {table.begin(), table.end()};
   }
 
+  /**
+   * 手柄口 2 的数据线：读 $4016 的位 1，每读一次移出一位；写 $4016 的位 0 是锁存线。
+   * 手柄 2 不插在 $4017 上，所以不在 Pad2a03 的口 2 里，由这里直接驱动。
+   */
+  class Pad2Line final : public contracts::hardware::InputPortDevice {
+   public:
+    explicit Pad2Line(logic::hardware::Joypad& joypad) : joypad_(joypad) {}
+    void write(std::uint16_t address, std::uint8_t value) override {
+      if (address == hardware::PORT_4016_ADDRESS) joypad_.setLatch((value & 0x01U) != 0);
+    }
+    contracts::hardware::BusRead read(std::uint16_t address) override {
+      if (address != hardware::PORT_4016_ADDRESS) return contracts::hardware::releaseBus();
+      return contracts::hardware::driveBus(static_cast<std::uint8_t>(joypad_.clockData() << 1), 0x02);
+    }
+
+   private:
+    logic::hardware::Joypad& joypad_;
+  };
+
   /** 把鼠标事件换算成鼠标的位移与按键。 */
   void applyMouse(const contracts::hardware::MouseInput& mouse);
   /** 把制式换成 NTSC（true）或 Dendy（false）：PPU 的帧长下一帧生效，APU 的 CPU 频率马上改。 */
@@ -210,8 +234,12 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   logic::hardware::Ppu2c02 ppu_;
   logic::hardware::Dma2a03 dma_;
   logic::hardware::Pad2a03 pad_;
-  logic::hardware::Joypad joypad_;
+  std::array<logic::hardware::Joypad, logic::hardware::Pad2a03::PORT_COUNT> joypads_;
   PadApuPort padApuPort_;
+  /** 手柄口 2 的数据线（读 $4016 位 1）。 */
+  Pad2Line pad2Line_;
+  /** $4016-$4017：手柄口 1 经 PadApuPort，手柄口 2 的数据线叠在 $4016 的位 1 上。 */
+  hardware::InputPort inputPort_;
   logic::hardware::KeyboardBung keyboard_;
   logic::hardware::MouseBung mouse_;
   IgnoredInterrupts ignoredInterrupts_;
@@ -233,6 +261,8 @@ class BungMachine final : public contracts::hardware::Machine, private contracts
   hardware::MouseMotion mouseMotion_;
   /** 现在是不是 NTSC 制式（软盘游戏开始运行后；复位回到 Dendy）。 */
   bool ntsc_{false};
+  /** 端口现在接着的设备：两个手柄口接手柄，并口接打印机。 */
+  hardware::PortDevices ports_;
   bool poweredOn_{false};
 };
 

@@ -75,6 +75,19 @@ def document_frame(content: bytes) -> bytes:
     return document + b" " * padding + END
 
 
+BROWSER_HOME = "http://revival.local/"
+BROWSER_ABOUT = BROWSER_HOME + "about"
+
+
+def local_browser_page(url):
+    address = url.strip().lower().removeprefix("http://").removeprefix("https://").rstrip("/")
+    if address == "revival.local":
+        return BROWSER_HOME, ["裕兴瀛海威时空复活站", "欢迎使用原版裕兴浏览器。"], [("关于复活站", BROWSER_ABOUT)]
+    if address == "revival.local/about":
+        return BROWSER_ABOUT, ["关于复活站", "这里是供裕兴浏览器阅读的本地文字页面。"], []
+    return None
+
+
 def browser_frame(text: str, status: bytes = b"01") -> bytes:
     # Unlike normal iHW replies, Lynx screen frames finish with two status digits.
     return text.encode("gb2312") + b"~~" + status
@@ -86,6 +99,7 @@ class BrowserPhase(Enum):
     SHELL = auto()
     PAGE = auto()
     ADDRESS = auto()
+    COMMAND = auto()
     HOME_PROMPT = auto()
 
 
@@ -122,20 +136,19 @@ class BrowserSession:
                 content += self.external_links() + "\r\n"
             content += "\r\n".join(lines or ["此页无可显示的正文。"])
             return browser_frame(content + "\r\n")
-        if self.page == "about":
-            return browser_frame("\x1b[1;1H第二页：关于复活站\r\n这里是供裕兴浏览器阅读的本地文字页面。\r\n")
-        if self.page == "unavailable":
-            return browser_frame("\x1b[1;1H此网址不在本地节点的页面目录内。\r\n可用地址：revival.local 或 revival.local/about\r\n")
-        return browser_frame("\x1b[1;1H裕兴瀛海威时空复活站\r\n"
-                             "欢迎使用原版裕兴浏览器。\r\n"
-                             "\x1b[7m关于复活站\x1b[0m\r\n")
+        url = BROWSER_ABOUT if self.page == "about" else BROWSER_HOME
+        _, lines, links = local_browser_page(url)
+        content = "\x1b[1;1H" + "\r\n".join(lines) + "\r\n"
+        if links:
+            content += "\x1b[7m" + links[0][0] + "\x1b[0m\r\n"
+        return browser_frame(content)
 
     def respond(self, line: bytes) -> bytes:
         if line == b"\x03" and self.phase in (BrowserPhase.PAGE, BrowserPhase.ADDRESS, BrowserPhase.HOME_PROMPT):
             # The original browser waits for a complete ~~NN screen frame after Ctrl+C.
-            self.phase = BrowserPhase.PAGE
+            self.phase = BrowserPhase.COMMAND
             self.requested_url = None
-            return browser_frame("\x1b[22;1H操作已中止，可输入 EXIT 退出。")
+            return self.screen()
         if self.phase is BrowserPhase.USERNAME:
             self.phase = BrowserPhase.PASSWORD
             return b"Password:"
@@ -149,16 +162,22 @@ class BrowserSession:
                 self.phase = BrowserPhase.PAGE
                 return self.screen()
             return b"node:"
-        if self.phase is BrowserPhase.ADDRESS:
+        if self.phase in (BrowserPhase.ADDRESS, BrowserPhase.COMMAND):
             self.phase = BrowserPhase.PAGE
-            address = line.lower().removeprefix(b"http://").removeprefix(b"https://").rstrip(b"/")
-            local = {b"revival.local": "home", b"revival.local/about": "about"}.get(address)
+            url = line.decode("ascii", "replace").strip()
+            if not url:
+                return self.screen()
+            if url.upper() == "EXIT":
+                # G opens a station-address field. The original exits locally
+                # only when EXIT is entered in the prompt opened by Ctrl+C.
+                return browser_frame("\x1b[2J\x1b[1;1H退出裕兴浏览器\r\n按 Ctrl+C 打开退出提示，\r\n输入 EXIT 并按回车。\r\n")
+            local = local_browser_page(url)
             if local is not None:
                 self.external_view = None
                 self.history.clear()
-                self.page = local
+                self.page = "about" if local[0] == BROWSER_ABOUT else "home"
                 return self.screen()
-            self.requested_url = line.decode("ascii", "replace")
+            self.requested_url = url
             return b""
         if self.phase is BrowserPhase.HOME_PROMPT:
             self.phase = BrowserPhase.PAGE
@@ -167,7 +186,7 @@ class BrowserSession:
                 self.external_view = None
                 self.history.clear()
                 return self.screen()
-            return browser_frame("", b"02")
+            return self.screen()
         if self.external_view:
             _, _, links = self.external_view
             if line in (b"2", b"8") and links:
@@ -192,10 +211,20 @@ class BrowserSession:
             return self.screen()
         if line == b"g":
             self.phase = BrowserPhase.ADDRESS
-            return browser_frame("\x1b[22;1H请输入网址：")
+            # 07 selects the guest's built-in station-address prompt.
+            return browser_frame("", b"07")
         if line == b"m":
             self.phase = BrowserPhase.HOME_PROMPT
             return browser_frame("\x1b[22;1H返回主页？(Y/N)")
+        if line == b"d":
+            # 历史：列出已访问页面并允许跳回。
+            if not self.history:
+                return browser_frame("\x1b[22;1H没有历史记录。")
+            entries = "\r\n".join(f"{index + 1}. {url}" for index, url in enumerate(self.history))
+            return browser_frame("\x1b[1;1H历史记录：\r\n" + entries + "\r\n")
+        if line == b"s":
+            # 存盘：原版把当前页面存到本地磁盘；此处按原版提示回显。
+            return browser_frame("\x1b[22;1H存盘完成。")
         return self.screen()
 
 
@@ -364,7 +393,7 @@ class Session:
             self.forum_open = self.library_open = False
             return END
         if self.browser is not None:
-            if command == b"EXIT" and self.browser.phase in (BrowserPhase.SHELL, BrowserPhase.PAGE):
+            if command == b"EXIT" and self.browser.phase in (BrowserPhase.SHELL, BrowserPhase.PAGE, BrowserPhase.COMMAND):
                 self.browser = None
                 return END
             return self.browser.respond(line)
@@ -395,7 +424,10 @@ class Session:
             self.forum_open = True
             return b":  " + BOARD_NAME + b"\r\n" + END if self.board else FORUM_PROMPT
         thread_request = command.startswith(b"R ") and bool(self.forum_threads)
-        if (command in (b"RF", b"FLFBF") or thread_request) and not self.mail_open and not self.library_open:
+        # Closing a reader with X also leaves the forum selector available.
+        # Its next S? needs the directory frame, even without another F/BF.
+        directory_request = command == b"S?" and self.discussion_selected
+        if (command in (b"RF", b"FLFBF") or thread_request or directory_request) and not self.mail_open and not self.library_open:
             # The original can send X and then read again or select another
             # cached thread without sending F to reopen the forum.
             self.forum_open = True
@@ -432,6 +464,13 @@ class Session:
                     self.forum_attachment_offer = None
                     if command.startswith(b"R "):
                         return b"    Message no longer available\r\n" + END
+                    # The reader parses P/N as a fixed-width post even at either edge.
+                    # Keep the real post as the reply target, without re-offering its attachment.
+                    if posts and command in (b"P", b"N"):
+                        self.reply_post = posts[self.forum_position]
+                        notice = "已到第一帖。" if command == b"P" else "已到最后一帖。"
+                        display = dict(self.reply_post, body=notice + "\n" + self.reply_post["body"])
+                        return guest_post(display, board=self.board)
                     return b"Sorry, no more messages.\r\n" + END
                 self.reply_post = posts[self.forum_position]
                 offer = self.offer_forum_attachments and self.reply_post.get("attachment_name")

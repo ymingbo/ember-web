@@ -108,14 +108,11 @@ export function EmulatorCanvas({
      是同一套语义。用法见上游 help/manual/input.md：
        1. 点画面第一次点击只用来捕获，不送给机器
        2. 捕获后指针隐藏，移动和按键送给机器；同时进入全屏并锁住 Esc
-       3. 双击右键释放（退出捕获并退出全屏）；Esc 被锁定不会退出
-       4. 画面右下角提示「已捕获并全屏 · 双击右键退出」，4 秒后消失
+       3. 单击鼠标中键释放（退出捕获并退出全屏）；Esc 被锁定不会退出
+       4. 画面右下角提示「已捕获并全屏 · 单击中键退出」，4 秒后消失
      ------------------------------------------------------------------ */
   const [mouseCaptured, setMouseCaptured] = useState(false);
   /* 双击右键释放的判定窗口，取 400ms —— 和上游 kDoubleRightClick 一致。 */
-  const DOUBLE_RIGHT_MS = 400;
-  const lastRightDownRef = useRef(0);
-  const rightArmedRef = useRef(false);
   /* 主动释放标记：releaseMouse 置位，pointerlockchange 消费后清零。
      区分「双击右键主动退出」和「Esc 被浏览器强制退出」——后者要连全屏兜底退出。 */
   const releasingRef = useRef(false);
@@ -553,17 +550,11 @@ export function EmulatorCanvas({
         return;
       }
 
-      /* 已捕获：双击右键释放（上游 kDoubleRightClick = 400ms）。
-         判据是「上一次右键按下到现在不超过 400ms」，和上游一致。 */
-      if (e.button === 2) {
-        const now = performance.now();
-        if (rightArmedRef.current && now - lastRightDownRef.current <= DOUBLE_RIGHT_MS) {
-          rightArmedRef.current = false;
-          releaseMouse();
-          return;
-        }
-        rightArmedRef.current = true;
-        lastRightDownRef.current = now;
+      /* 已捕获：单击鼠标中键释放（先生指定；替代上游的双击右键）。
+         中键按下即释放，按钮状态不送给机器。 */
+      if (e.button === 1) {
+        releaseMouse();
+        return;
       }
 
       /* 捕获状态下没有绝对坐标：送 -1 让核心走纯位移路径。
@@ -589,7 +580,7 @@ export function EmulatorCanvas({
        漏掉它 → 一直用首次渲染的旧闭包 → 读到的 status 永远是初始值，
        表现就是「关机后点电视机电源键开不了机」。 */
     [mouseEnabled, onMouseEvent, screenToFrame, mapButtons, mouseCaptured,
-     captureMouse, releaseMouse, DOUBLE_RIGHT_MS, handlePanelHit],
+     captureMouse, releaseMouse, handlePanelHit],
   );
 
   const handleMouseUp = useCallback(
@@ -626,7 +617,7 @@ export function EmulatorCanvas({
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (touchSequenceRef.current) return;   // 触摸序列中的合成事件，忽略
       /* 捕获状态下指针被锁在画布里，浏览器的 leave 是噪声，忽略 ——
-         真正的释放只认双击右键或 Esc（pointerlockchange 兜底）。 */
+         真正的释放只认单击中键或 Esc（pointerlockchange 兜底）。 */
       if (mouseCaptured) return;
       /* 指针离开画布时把面板键弹回，避免卡在按下态 */
       if (panelPressedIdRef.current) {
@@ -1123,7 +1114,6 @@ export function EmulatorCanvas({
         releasingRef.current = false;
         /* 解锁时清掉上一次的位置，下次点击重新按真实坐标算。 */
         lastMousePosRef.current = null;
-        rightArmedRef.current = false;
         if (mouseEnabled && onMouseEvent) {
           /* 指针离开画面：停止核心侧虚拟指针推进（对齐上游 releasePointer）。
              坐标给画面中心，只是占位，LEAVE 不带位移。 */
@@ -1242,7 +1232,7 @@ export function EmulatorCanvas({
             borderRadius: `${screenBox.radius}px`,
           }}
         >
-          <div className="capture-hint-box">{lockEscapeOnCapture ? '已捕获并全屏 · 双击右键退出' : '双击右键或 Esc 退出'}</div>
+          <div className="capture-hint-box">{lockEscapeOnCapture ? '已捕获并全屏 · 单击中键退出' : '单击中键或 Esc 退出'}</div>
         </div>
       )}
 

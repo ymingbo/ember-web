@@ -96,6 +96,7 @@ void TimerUm6576::onEvent(hw::MasterTime when, std::uint32_t /*tag*/) {
   } else {
     oneShotDone_ = true;
   }
+  if (onUnderflow) onUnderflow();
 }
 
 }  // namespace ember::logic::hardware

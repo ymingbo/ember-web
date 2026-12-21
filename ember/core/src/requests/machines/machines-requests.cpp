@@ -40,8 +40,23 @@ void addMachineRequests(platform::RequestRouter& router, std::shared_ptr<contrac
   router.add("machines", contract::MACHINES_BOOT_WITH_ROM_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
     return nlohmann::json(service->bootWithRom(contract::parseMachinesBootWithRomParams(params, "params")));
   });
-  router.add("machines", contract::MACHINES_SET_CARD_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
-    return nlohmann::json(service->setCard(contract::parseMachinesSetCardParams(params, "params")));
+  router.add("machines", contract::MACHINES_LIST_SLOTS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->listSlots(contract::parseMachinesListSlotsParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_INSERT_CARD_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->insertCard(contract::parseMachinesInsertCardParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_IMPORT_CARD_ROM_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->importCardRom(contract::parseMachinesImportCardRomParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_REMOVE_CARD_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->removeCard(contract::parseMachinesRemoveCardParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_LIST_PORTS_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->listPorts(contract::parseMachinesListPortsParams(params, "params")));
+  });
+  router.add("machines", contract::MACHINES_SET_PORT_DEVICE_REQUEST, [service](const nlohmann::json& params, const platform::CancellationToken&) {
+    return nlohmann::json(service->setPortDevice(contract::parseMachinesSetPortDeviceParams(params, "params")));
   });
 }
 

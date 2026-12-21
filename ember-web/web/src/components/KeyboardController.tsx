@@ -101,7 +101,11 @@ export function KeyboardController({
          放在最前面，因为要抢在浏览器处理默认行为之前拦下来。
          注意：keydown 里 preventDefault 只对「可取消」的键有效，
          浏览器保留的组合（Ctrl+W 等）拦不住，见 isBrowserReserved 的说明。 */
-      if (exclusive && !isTextEntryTarget(e.target) && !isBrowserReserved(e)) {
+      /* 输入框/文本域聚焦时按键归输入框：手柄映射里有 WASD 这类字母键，
+         不排除的话在地址框打字会被 preventDefault 吃掉字母（实测踩坑）。 */
+      if (isTextEntryTarget(e.target)) return;
+
+      if (exclusive && !isBrowserReserved(e)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -143,7 +147,9 @@ export function KeyboardController({
 
       /* 松开时也要拦。否则按住方向键拖页面的效果会在松开那一刻触发，
          更常见的是空格：按下被拦住、松开时浏览器仍会滚动页面。 */
-      if (exclusive && !isTextEntryTarget(e.target) && !isBrowserReserved(e)) {
+      if (isTextEntryTarget(e.target)) return;
+
+      if (exclusive && !isBrowserReserved(e)) {
         e.preventDefault();
         e.stopPropagation();
       }

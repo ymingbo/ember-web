@@ -1,0 +1,287 @@
+[
+ {
+  "file": "YuXing.img",
+  "label": "裕兴中文上网软件",
+  "category": "上网软件",
+  "machines": [
+   "yuxing98",
+   "yuxingf"
+  ]
+ },
+ {
+  "file": "wps.img",
+  "label": "WPS 文字处理",
+  "category": "学习",
+  "machines": [
+   "yuxingc",
+   "yuxingd",
+   "yuxing98",
+   "yuxingf"
+  ]
+ },
+ {
+  "file": "home-subtitler-d.ima",
+  "label": "家庭字幕机（D 型）",
+  "category": "工具",
+  "machines": [
+   "yuxingd"
+  ]
+ },
+ {
+  "file": "assembler.ima",
+  "label": "裕兴汇编语言",
+  "category": "工具",
+  "machines": [
+   "yuxingc",
+   "yuxingd",
+   "yuxing98",
+   "yuxingf"
+  ]
+ },
+ {
+  "file": "wps97ii-fonts.ima",
+  "label": "裕兴 WPS97 II 字库盘",
+  "category": "办公",
+  "machines": [
+   "yuxingc",
+   "yuxingd",
+   "yuxing98",
+   "yuxingf"
+  ]
+ },
+ {
+  "file": "spreadsheet.ima",
+  "label": "裕兴电子表格",
+  "category": "办公",
+  "machines": [
+   "yuxingc",
+   "yuxingd",
+   "yuxing98",
+   "yuxingf"
+  ]
+ },
+ {
+  "file": "internet.ima",
+  "label": "跟我学 Internet",
+  "category": "学习",
+  "machines": [
+   "yuxingc",
+   "yuxingd",
+   "yuxing98",
+   "yuxingf"
+  ]
+ },
+ {
+  "file": "freecell-d.ima",
+  "label": "空心接龙（D 型，鼠标）",
+  "category": "游戏",
+  "machines": [
+   "yuxingd"
+  ]
+ },
+ {
+  "file": "win95-98.img",
+  "label": "跟我学 Windows 95（98 型专用）",
+  "category": "学习",
+  "machines": [
+   "yuxing98"
+  ]
+ },
+ {
+  "file": "dos-bc.img",
+  "label": "学 DOS（原盘注明 B/C 型专用）",
+  "category": "学习",
+  "machines": [
+   "yuxingc"
+  ]
+ },
+ {
+  "file": "bbg-system-03.img",
+  "label": "步步高系统盘 03",
+  "category": "系统",
+  "machines": [
+   "bbg98",
+   "bbg1"
+  ]
+ },
+ {
+  "file": "bbg-system-04.img",
+  "label": "步步高系统盘 04",
+  "category": "系统",
+  "machines": [
+   "bbg98",
+   "bbg1"
+  ]
+ },
+ {
+  "file": "demo.img",
+  "label": "demo",
+  "category": "系统",
+  "machines": [
+   "bbg98",
+   "bbg1"
+  ]
+ },
+ {
+  "file": "game-010.img",
+  "label": "战场之狼（010）",
+  "category": "游戏",
+  "machines": [
+   "bbg98",
+   "bbg1"
+  ]
+ },
+ {
+  "file": "game-11in1.img",
+  "label": "11 合 1 游戏盘",
+  "category": "游戏",
+  "machines": [
+   "bbg98",
+   "bbg1"
+  ]
+ },
+ {
+  "file": "gam01-98.img",
+  "label": "GAM01（98 型专用）",
+  "category": "游戏",
+  "machines": [
+   "bbg98"
+  ]
+ },
+ {
+  "file": "learn-dos.img",
+  "label": "轻轻松松学 DOS V2.0",
+  "category": "学习",
+  "machines": [
+   "bbg98",
+   "bbg1"
+  ]
+ },
+ {
+  "file": "drpcjr-dos.ima",
+  "label": "Dr.PC Jr. DOS",
+  "category": "系统",
+  "machines": [
+   "bung"
+  ]
+ },
+ {
+  "file": "drpcjr-games.img",
+  "label": "Dr.PC Jr. 游戏盘",
+  "category": "游戏",
+  "machines": [
+   "bung"
+  ]
+ },
+ {
+  "file": "sb97-01.ima",
+  "label": "SB-97 软件盘 01",
+  "category": "软件",
+  "machines": [
+   "sb97"
+  ]
+ },
+ {
+  "file": "sb97-02.ima",
+  "label": "SB-97 软件盘 02",
+  "category": "软件",
+  "machines": [
+   "sb97"
+  ]
+ },
+ {
+  "file": "sb2000-demo.img",
+  "label": "SB-2000 系统演示",
+  "category": "系统",
+  "machines": [
+   "sb2000"
+  ]
+ },
+ {
+  "file": "sb2000-wps.img",
+  "label": "SB-2000 WPS 文字处理",
+  "category": "办公",
+  "machines": [
+   "sb2000"
+  ]
+ },
+ {
+  "file": "sb2000-fbasic.img",
+  "label": "SB-2000 F-BASIC",
+  "category": "学习",
+  "machines": [
+   "sb2000"
+  ]
+ },
+ {
+  "file": "sb2000-english.img",
+  "label": "SB-2000 少儿英语",
+  "category": "学习",
+  "machines": [
+   "sb2000"
+  ]
+ },
+ {
+  "file": "sb2000-tangshi.img",
+  "label": "SB-2000 唐诗欣赏",
+  "category": "学习",
+  "machines": [
+   "sb2000"
+  ]
+ },
+ {
+  "file": "sb2000-paint.img",
+  "label": "SB-2000 画笔",
+  "category": "工具",
+  "machines": [
+   "sb2000"
+  ]
+ },
+ {
+  "file": "pyramid-blank.dsk",
+  "label": "金字塔空白磁盘镜像",
+  "category": "工具",
+  "machines": [
+   "pec9588",
+   "pec586"
+  ]
+ },
+ {
+  "file": "dos33.dsk",
+  "label": "Apple DOS 3.3 系统盘",
+  "category": "系统",
+  "machines": [
+   "apple2",
+   "apple2plus",
+   "apple2e",
+   "apple2ee"
+  ]
+ },
+ {
+  "file": "diskcopy.dsk",
+  "label": "磁盘复制（DISKCOPY）",
+  "category": "工具",
+  "machines": [
+   "cec1"
+  ]
+ },
+ {
+  "file": "gwx6502hb.dsk",
+  "label": "GWX6502HB",
+  "category": "工具",
+  "machines": [
+   "cec1"
+  ]
+ },
+ {
+  "file": "english-pictures.img",
+  "label": "看图学英语",
+  "category": "学习",
+  "machines": [
+   "yuxingc",
+   "yuxingd",
+   "yuxing98",
+   "yuxingf"
+  ]
+ }
+]

@@ -1,5 +1,15 @@
 const byId = id => document.getElementById(id);
+const TOKEN_STORE = 'ihw-admin-token';
 let token = '';
+try { token = sessionStorage.getItem(TOKEN_STORE) || ''; } catch { /* storage 不可用则按未登录 */ }
+
+function saveToken(value) {
+  token = value;
+  try {
+    if (value) sessionStorage.setItem(TOKEN_STORE, value);
+    else sessionStorage.removeItem(TOKEN_STORE);
+  } catch { /* storage 不可用时凭据只留在页面内存 */ }
+}
 
 async function request(path, method = 'GET', body) {
   const multipart = body instanceof FormData;
@@ -114,7 +124,7 @@ async function refreshSessions() {
     const { sessions } = await request('./api/admin/sessions');
     byId('sessions').replaceChildren(...sessions.map(session => {
       const row = document.createElement('tr');
-      for (const value of [session.name, session.kind, session.channel, new Date(session.signedInAt).toLocaleString()]) {
+      for (const value of [session.name, session.kind, new Date(session.signedInAt).toLocaleString()]) {
         row.insertCell().textContent = value;
       }
       return row;
@@ -177,6 +187,7 @@ byId('login').addEventListener('submit', async event => {
   setStatus('auth-status', '正在验证密钥…');
   try {
     await loadAccounts();
+    saveToken(token);
     byId('login').hidden = true;
     byId('logout').hidden = false;
     byId('manage').hidden = false;
@@ -194,7 +205,27 @@ byId('login').addEventListener('submit', async event => {
     byId('admin').value = '';
   }
 });
-byId('logout').addEventListener('click', () => location.reload());
+byId('logout').addEventListener('click', () => { saveToken(''); location.reload(); });
+
+/* ---- 刷新/重开页面时凭据还在 sessionStorage：静默验证并直接进入管理 ----
+   验证失败（密钥已改、过期语义）则清掉凭据回到登录表单。 */
+if (token) {
+  (async () => {
+    try {
+      await request('./api/admin/sessions');
+      byId('login').hidden = true;
+      byId('logout').hidden = false;
+      byId('manage').hidden = false;
+      await loadAccounts();
+      loadDocument();
+      loadSoftware();
+      refreshSessions();
+    } catch {
+      saveToken('');
+      setStatus('auth-status', '上一次的管理登录已失效，请重新输入密钥。', 'error');
+    }
+  })();
+}
 byId('add').addEventListener('click', event => edit(null, event.currentTarget));
 accountSearch.addEventListener('input', renderAccounts);
 byId('cancel').addEventListener('click', () => {
@@ -256,7 +287,7 @@ byId('delete').addEventListener('click', () => {
 });
 
 const softwarePath = './api/admin/software';
-const softwarePanel = byId('software-panel');
+const softwarePanel = byId('tab-software');
 const softwareForm = byId('software-editor');
 const softwareList = byId('software-list');
 const softwareTitle = byId('software-title');
@@ -424,3 +455,15 @@ softwareForm.addEventListener('submit', event => {
   for (const [key, value] of Object.entries(metadata)) body.append(key, String(value));
   saveSoftware(null, body);
 });
+
+/* ---- 版面切换（v3.4：会话移至侧栏，主区三个版面 tab 切换） ---- */
+const tabButtons = Array.from(document.querySelectorAll('.tab'));
+const tabSections = {
+  'tab-accounts': byId('tab-accounts'),
+  'tab-documents': byId('tab-documents'),
+  'tab-software': byId('tab-software'),
+};
+tabButtons.forEach(button => button.addEventListener('click', () => {
+  for (const btn of tabButtons) btn.setAttribute('aria-selected', String(btn === button));
+  for (const [key, el] of Object.entries(tabSections)) el.hidden = key !== button.dataset.tab;
+}));

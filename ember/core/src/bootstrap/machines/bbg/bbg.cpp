@@ -54,7 +54,8 @@ std::size_t paletteSlot(std::uint32_t address) {
 /* ---------------------------------------------------------------- 装配 */
 
 BbgMachine::BbgMachine(const BbgVariant& variant, std::vector<std::uint8_t> bios, hw::PrinterOutput* printerOutput, hw::FloppyActivity* floppyActivity,
-                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
+                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck,
+                       std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB, hw::PcLinkHost* pcLinkHost)
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
@@ -89,7 +90,7 @@ BbgMachine::BbgMachine(const BbgVariant& variant, std::vector<std::uint8_t> bios
 
   ppuBus_.mount(0x0000, 0x3EFF, board_.videoSide());
 
-  pad_.port(0).plug(&joypad_);
+  for (unsigned index = 0; index < joypads_.size(); ++index) pad_.port(index).plug(&joypads_[index]);
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
 }
 
@@ -182,8 +183,8 @@ void BbgMachine::takeAudio(std::vector<float>& samples) {
 }
 
 void BbgMachine::setButtons(unsigned port, std::uint8_t buttons) {
-  if (port >= 1) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "步步高只有 1 个手柄口，编号为 0");
-  joypad_.setButtons(buttons);
+  if (port >= joypads_.size()) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "手柄口只有 2 个，编号为 0 与 1");
+  joypads_[port].setButtons(buttons);
 }
 
 /* ---------------------------------------------------------------- 输入 */
@@ -243,7 +244,7 @@ std::vector<std::uint8_t> BbgMachine::saveState() const {
   apu_.saveState(out);
   ppu_.saveState(out);
   dma_.saveState(out);
-  joypad_.saveState(out);
+  for (const auto& joypad : joypads_) joypad.saveState(out);
   keyboard_.saveState(out);
   mouse_.saveState(out);
   fdc_.controller().saveState(out);
@@ -279,7 +280,7 @@ void BbgMachine::loadState(std::span<const std::uint8_t> state) {
   apu_.loadState(in);
   ppu_.loadState(in);
   dma_.loadState(in);
-  joypad_.loadState(in);
+  for (auto& joypad : joypads_) joypad.loadState(in);
   keyboard_.loadState(in);
   mouse_.loadState(in);
   fdc_.controller().loadState(in);

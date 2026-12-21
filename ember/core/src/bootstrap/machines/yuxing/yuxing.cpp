@@ -66,7 +66,8 @@ hw::BusRead YuxingMachine::MouseLines::read(std::uint16_t /*address*/) {
 /* ---------------------------------------------------------------- 装配 */
 
 YuxingMachine::YuxingMachine(std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::FloppyActivity* floppyActivity,
-                             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput)
+                             std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput,
+                             contracts::hardware::PhoneLine* phoneLine)
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),

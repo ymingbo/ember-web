@@ -6,7 +6,7 @@
  * 邮箱：sungbin@3578.cn
  * 日期：2026-11-17
  * 备注：CPU 总线：$0000-$1FFF 内部 RAM（2K 镜像）、$2000-$3FFF PPU、$4000-$4013 与 $4015 APU、
- *       $4014 精灵 DMA、$4016-$4017 手柄 1 与键盘（写 $4017 转给 APU 的帧计数器）、
+ *       $4014 精灵 DMA、$4016-$4017 手柄 1 与 2、键盘与打印机就绪线（写 $4017 转给 APU 的帧计数器）、
  *       $4020-$FFFF 主板（存储与整机寄存器，见 sb97-board.hpp）；$4018-$401F 无设备（开放总线）；
  *       PPU 总线：$0000-$3EFF 由主板译码（字符 RAM 与名称表显存），调色板在 PPU 内。
  * ------------------------------------------------------------------------
@@ -21,6 +21,7 @@
 #include "contracts/hardware/hardware-error.hpp"
 #include "contracts/hardware/state-stream.hpp"
 #include "bootstrap/hardware/media-identity.hpp"
+#include "bootstrap/hardware/peripheral-timing.hpp"
 #include "shared/errors/core-error.hpp"
 
 namespace ember::bootstrap {
@@ -40,12 +41,12 @@ constexpr std::size_t OAM_SIZE = 256;
 constexpr std::size_t PALETTE_SIZE = 32;
 /**
  * 输入口的接线：$4016 只接手柄口 1 的数据线（位 0），其余位是开放总线；
- * $4017 不接手柄，整个字节都驱动，不由键盘驱动的位（位 0 与位 5-7）总是 1。
+ * $4017 的位 0 接手柄口 2 的数据线（与八通同族的标准接法，推定，未经真机核对），
+ * 位 1-4 读键盘，位 5-7 总是 1。
  */
 constexpr std::uint8_t PAD_DATA_BIT = 0x01;
-constexpr std::uint8_t KEYBOARD_IDLE_BITS = 0xE1;
-constexpr std::uint8_t ALL_BITS = 0xFF;
-constexpr std::array<hardware::InputPortWiring, 2> INPUT_WIRING{{{PAD_DATA_BIT, 0x00, 0x00}, {0x00, ALL_BITS, KEYBOARD_IDLE_BITS}}};
+constexpr std::uint8_t KEYBOARD_IDLE_BITS = 0xE0;
+constexpr std::array<hardware::InputPortWiring, 2> INPUT_WIRING{{{PAD_DATA_BIT, 0x00, 0x00}, {PAD_DATA_BIT, 0xFE, KEYBOARD_IDLE_BITS}}};
 
 /** 调色板的存储下标：$3F10、$3F14、$3F18、$3F1C 镜像 $3F00、$3F04、$3F08、$3F0C。 */
 std::size_t paletteSlot(std::uint32_t address) {
@@ -59,7 +60,7 @@ std::size_t paletteSlot(std::uint32_t address) {
 /* ---------------------------------------------------------------- 装配 */
 
 Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* floppyActivity, std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive,
-                         std::shared_ptr<logic::hardware::TapeDeck> tapeDeck)
+                         std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::PrinterOutput* printerOutput)
     : cartridgeIrq_(irq_),
       ram_(INTERNAL_RAM_SIZE),
       ramDevice_(ram_),
@@ -73,7 +74,10 @@ Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
       tapeDeck_(tapeDeck != nullptr ? std::move(tapeDeck) : std::make_shared<logic::hardware::TapeDeck>()),
       fdc_(scheduler_, fdcInterrupt_, MASTER_CLOCK_HZ, *floppy_),
       speech_(scheduler_, MASTER_CLOCK_HZ, logic::hardware::SpeechLpc::Variant::Subor),
-      board_(std::move(bios), irq_, fdc_.controller(), speech_.chip()),
+      printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, hardware::printerTimeoutTicks(MASTER_CLOCK_HZ)) : nullptr),
+      parallel_(printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : static_cast<hw::ParallelPort&>(nullParallel_)),
+      printerReadyLine_(parallel_),
+      board_(std::move(bios), irq_, fdc_.controller(), speech_.chip(), &parallel_),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
   debug_.setVideoPosition([this] { return ppu_.positionAt(scheduler_.now()); });
@@ -84,13 +88,13 @@ Sb97Machine::Sb97Machine(std::vector<std::uint8_t> bios, hw::FloppyActivity* flo
   cpuBus_.mount(0x4014, 0x4014, dma_);
   cpuBus_.mount(0x4015, 0x4015, apu_);
   debug_.setAudioDebug(&apu_);
-  inputPort_.setLayers({&keyboardLines_});
+  inputPort_.setLayers({&keyboardLines_, &printerReadyLine_});
   cpuBus_.mount(0x4016, 0x4017, inputPort_);
   cpuBus_.mount(0x4020, 0xFFFF, board_.cpuSide());
 
   ppuBus_.mount(0x0000, 0x3EFF, board_.videoSide());
 
-  pad_.port(0).plug(&joypad_);
+  for (unsigned index = 0; index < joypads_.size(); ++index) pad_.port(index).plug(&joypads_[index]);
   floppy_->attach(this, floppyActivity == nullptr ? std::function<void(bool)>() : [floppyActivity](bool on) { floppyActivity->motorChanged(0, on); });
 }
 
@@ -115,8 +119,14 @@ void Sb97Machine::powerOn() {
   ram_.fill(0);
   keyboard_.reset();
   keyboard_.releaseAll();
+  for (auto& joypad : joypads_) {
+    joypad.setButtons(0);
+    joypad.setLatch(true);
+    joypad.setLatch(false);
+  }
   fdc_.reset(true);
   speech_.reset(true);
+  parallel_.reset();
   apu_.reset(true);
   apu_.write(0x4017, FRAME_COUNTER_RESET_VALUE);
   dma_.reset(true);
@@ -178,8 +188,18 @@ void Sb97Machine::takeAudio(std::vector<float>& samples) {
 }
 
 void Sb97Machine::setButtons(unsigned port, std::uint8_t buttons) {
-  if (port >= 1) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "小霸王 97 只有 1 个手柄口，编号为 0");
-  joypad_.setButtons(buttons);
+  if (port >= joypads_.size()) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "手柄口只有 2 个，编号为 0 与 1");
+  joypads_[port].setButtons(ports_.padPlugged(port) ? buttons : 0);
+}
+
+/** 手柄口上不是手柄时按键不再送进去；并口上没有打印机时就绪线不驱动、字节丢弃。 */
+void Sb97Machine::setPortDevice(std::string_view port, std::string_view device) {
+  if (port != hw::PORT_PAD1 && port != hw::PORT_PAD2 && port != hw::PORT_PARALLEL) return;
+  ports_.set(port, device);
+  for (unsigned index = 0; index < joypads_.size(); ++index) {
+    if (!ports_.padPlugged(index)) joypads_[index].setButtons(0);
+  }
+  if (printer_ != nullptr) printer_->setConnected(ports_.at(hw::PORT_PARALLEL) == hw::DEVICE_PRINTER);
 }
 
 /* ---------------------------------------------------------------- 输入 */
@@ -223,7 +243,7 @@ std::vector<std::uint8_t> Sb97Machine::saveState() const {
   apu_.saveState(out);
   ppu_.saveState(out);
   dma_.saveState(out);
-  joypad_.saveState(out);
+  for (const auto& joypad : joypads_) joypad.saveState(out);
   keyboard_.saveState(out);
   fdc_.controller().saveState(out);
   speech_.saveState(out);
@@ -240,6 +260,8 @@ void Sb97Machine::loadState(std::span<const std::uint8_t> state) {
   const hw::EventId nextEventId = in.u64();
   /* 盘片身份的检查在改动任何状态之前。 */
   checkFloppyIdentity(in, *floppy_, "软驱");
+  /* 进行中的页不存：时钟恢复前先让打印机复位，它此时还能取消自己登记的超时事件。 */
+  parallel_.reset();
   /* 磁带机先从旧时钟上解除，时钟恢复后再按新时间接上（停止状态，磁带留在里面）。 */
   tapeDeck_->unbind(scheduler_);
   const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
@@ -254,7 +276,7 @@ void Sb97Machine::loadState(std::span<const std::uint8_t> state) {
   apu_.loadState(in);
   ppu_.loadState(in);
   dma_.loadState(in);
-  joypad_.loadState(in);
+  for (auto& joypad : joypads_) joypad.loadState(in);
   keyboard_.loadState(in);
   fdc_.controller().loadState(in);
   speech_.loadState(in);

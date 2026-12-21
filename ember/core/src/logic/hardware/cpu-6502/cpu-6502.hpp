@@ -62,6 +62,12 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   void setDecimalMode(bool enabled) { decimalMode_ = enabled; }
 
   /**
+   * 设置 $AB（LXA #imm）用的常数：A 与 X 取 (A | 常数) & 立即数，随芯片而不同；
+   * 默认 $FF，结果就是立即数本身。
+   */
+  void setLxaMagic(std::uint8_t magic) { lxaMagic_ = magic; }
+
+  /**
    * 切换成 65C02 或回到 NMOS 6502（默认）：65C02 用 CMOS 操作码表，
    * 中断与复位清 D 标志，JMP (abs) 没有跨页缺陷，读改写指令的假写变成一次空读，
    * ASL、LSR、ROL、ROR 的 abs,X 不跨页时少一个周期，十进制 ADC 与 SBC 多一个周期且 N、Z 取十进制结果。
@@ -188,6 +194,8 @@ class Cpu6502 final : public contracts::hardware::Cpu {
   std::uint8_t status_{0};
   std::uint64_t cycles_{0};
   bool decimalMode_{false};
+  /** $AB（LXA #imm）用的常数。 */
+  std::uint8_t lxaMagic_{0xFF};
   /** 是 65C02 而不是 NMOS 6502。 */
   bool cmos_{false};
   /** 当前用的操作码表。 */

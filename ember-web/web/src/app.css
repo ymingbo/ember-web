@@ -1044,6 +1044,19 @@ body {
   display: none;
 }
 
+/* 安卓版面板分类：桌面端按固定顺序纵向排列，窄屏只显示当前标签。 */
+.panel-category-tabs { display: none; }
+.sidebar-body { display: flex; flex-direction: column; gap: 8px; }
+.panel-category { display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 821px) {
+  .panel-category[data-category="machine"] { order: 1; }
+  .panel-category[data-category="control"] { order: 2; }
+  .panel-category[data-category="floppy"] { order: 3; }
+  .panel-category[data-category="modem"] { order: 4; }
+  .panel-category[data-category="tape"] { order: 5; }
+  .panel-category[data-category="printer"] { order: 6; }
+}
+
 .sidebar::-webkit-scrollbar {
   width: 8px;
 }
@@ -1102,14 +1115,53 @@ body {
   margin-bottom: 0;
 }
 
-.machine-controls .panel-row {
+.machine-controls {
   display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
 }
 
-.machine-control-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.machine-state-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.machine-controls .btn { padding-inline: 4px; }
+.machine-controls .panel-title { grid-column: 1 / -1; }
+.machine-controls .panel-row { display: contents; }
+.machine-control-row,
+.machine-state-row { grid-template-columns: none; }
+.machine-controls .btn { min-width: 0; padding-inline: 4px; }
+
+.color-cycle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 8px;
+  font-size: 11px;
+}
+
+.color-cycle-swatch {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.45);
+}
+
+.color-cycle.color-color .color-cycle-swatch {
+  background: linear-gradient(90deg, #e04a4a, #4ad07a 50%, #4a8ce0);
+}
+.color-cycle.color-green .color-cycle-swatch {
+  background: linear-gradient(90deg, #1f6b33, #5be08a);
+}
+.color-cycle.color-gray .color-cycle-swatch {
+  background: linear-gradient(90deg, #6e7176, #cfd2d6);
+}
+
+.color-cycle.color-color { color: #e9eff5; }
+.color-cycle.color-green { color: #98e6a0; }
+.color-cycle.color-gray { color: #d0d4d8; }
+.render-options { flex-wrap: wrap; }
+.render-options .btn { flex: 0 0 auto; }
+.render-options .mini-btn { min-height: 0; }
+.render-shot { flex: 0 0 auto; }
+.inline-mute { flex: 0 0 auto; margin-left: 4px; }
 
 @media (pointer: coarse), (max-width: 768px) {
   .machine-controls .btn { min-height: 44px; }
@@ -1175,6 +1227,43 @@ body {
   min-width: 34px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* 金手指码输入：与面板里其它文本输入同一套外观（深底 + 细边 + 等宽）。 */
+.cheat-input {
+  /* basis 0 而不是 auto：这一行要挤下「输入框 + 添加 + 清空 + 计数」，
+     给 auto 会把两个按钮压到 14px 宽（文字完全看不见）。
+     用 0 让输入框和按钮按 grow 比例分宽度，再给按钮兜住 min-width。 */
+  flex: 1 1 0;
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  background: var(--panel-inset, #12171d);
+  border: 1px solid var(--border, #39414a);
+  border-radius: 3px;
+  padding: 4px 8px;
+}
+
+/* 金手指行的两个键帽：不许被输入框挤扁（r91 Web 版按钮成 14px 竖条）。 */
+.panel-row .btn-compact {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding-inline: 8px;
+}
+
+.cheat-input::placeholder {
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.cheat-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 /* ==========================================================================
@@ -1671,6 +1760,67 @@ body {
   color: var(--text-primary);
 }
 
+/* 扩展槽面板：每个槽一行「槽 n」标签 + 下拉。 */
+.slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slot-no {
+  flex: 0 0 auto;
+  min-width: 40px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+/* 槽位下拉：与机型下拉同一套凹槽质感。 */
+.slot-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text-bright);
+  background: var(--bg-inset);
+  border: 1px solid var(--seam-line);
+  border-radius: 2px;
+  box-shadow: var(--debevel);
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--etch) 50%),
+    linear-gradient(135deg, var(--etch) 50%, transparent 50%);
+  background-position: calc(100% - 15px) center, calc(100% - 10px) center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 28px;
+}
+
+.slot-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--white);
+}
+
+.slot-select:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 1px;
+}
+
+.slot-select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
 /* 加载转圈 */
 .spin {
   display: inline-block;
@@ -1717,11 +1867,8 @@ input[type='range'] {
 
 /* ------------------------------------------------------------------ 外设面板 */
 
+/* 外设面板：分类标签已经说明这是哪一页，标题不再重复写「外设控制」。 */
 .periph-panel {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 9px 10px;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -1744,6 +1891,31 @@ input[type='range'] {
   gap: 6px;
 }
 
+/* 外设分类里的每个模块独立成一张面板，和机型、控制、网络同一层级。 */
+.peripheral-hardware {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.peripheral-hardware > .periph-group {
+  background: var(--bg-surface) linear-gradient(180deg, #282f39, #222a33);
+  border: 1px solid #353f46;
+  border-top-color: #46515a;
+  border-radius: 2px;
+  box-shadow: var(--bevel);
+  padding: 9px 11px 11px;
+}
+
+.periph-group:has(> .periph-head) {
+  background: var(--bg-surface) linear-gradient(180deg, #282f39, #222a33);
+  border: 1px solid #353f46;
+  border-top-color: #46515a;
+  border-radius: 2px;
+  box-shadow: var(--bevel);
+  padding: 9px 11px 11px;
+}
+
 .periph-label {
   font-size: 11px;
   font-weight: 600;
@@ -1761,11 +1933,20 @@ input[type='range'] {
   border-radius: 5px;
 }
 
+/* 外设标题与网络、机型、控制一致：同一套 panel-title 丝印标题。
+   .panel-title 自带 flex:1 的渐隐分隔线，所以标题占满宽度、
+   右侧状态文字（已输出 N 页、播放中…）贴在最右。 */
 .periph-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 9px;
+}
+
+.periph-head .panel-title {
+  margin: 0;
+  min-width: 0;
 }
 
 .periph-meta {
@@ -1785,19 +1966,43 @@ input[type='range'] {
   line-height: 1.5;
 }
 
-/* 打印预览：白纸黑字，可滚动 */
-.periph-printview {
-  max-height: 240px;
-  overflow: auto;
-  background: var(--white);
+.printer-switch-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 16px;
+  color: #ecf1f6;
+  background: #232a32;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 8px;
+}
+
+.printer-switch-dialog::backdrop { background: #0009; }
+
+.printer-page-nav,
+.printer-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-block: 6px;
+}
+
+.periph-printview {
+  display: flex;
+  justify-content: center;
 }
 
 .periph-printview canvas {
   display: block;
-  image-rendering: pixelated;
+  width: auto;
+  height: auto;
   max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  image-rendering: pixelated;
 }
 
 /* 外设面板里的按钮稍小一号 */
@@ -2414,6 +2619,39 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   .touch-bar-inner { justify-content: center; }
 }
 
+/* 触屏手柄：一次只显示一只（照安卓版），双口机型在左侧给切换器。
+   机身用 flex 撑开并居中，和安卓版一致。 */
+.pad-port-switch {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  align-self: center;
+}
+
+.pad-port-switch button {
+  width: 30px;
+  height: 30px;
+  color: var(--etch);
+  background: linear-gradient(180deg, #43494f, #31363b);
+  border: 1px solid #101315;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  font: 600 12px/1 inherit;
+}
+
+.pad-port-switch button.is-active {
+  color: #10161a;
+  background: linear-gradient(180deg, #cfd6dd, #9aa4ad);
+}
+
+.pad-host {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
 .touch-bar.open .touch-bar-inner {
   transform: translateY(0);
   opacity: 1;
@@ -2599,6 +2837,54 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
     z-index: 20;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.7);
+  }
+
+  .panel-category-tabs {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 4px;
+    background: var(--bg-surface-a72);
+    border: 1px solid var(--border-a80);
+    border-radius: 8px;
+    scrollbar-width: none;
+  }
+  .panel-category-tabs::-webkit-scrollbar { display: none; }
+  .panel-category-tabs button {
+    flex: 0 0 auto;
+    min-height: 34px;
+    padding: 4px 11px;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    font: 600 11px/1.2 inherit;
+    white-space: nowrap;
+  }
+  .panel-category-tabs button.is-active {
+    color: var(--text);
+    background: linear-gradient(180deg, #4d555d, #343b42);
+    border-color: #11161a;
+    box-shadow: inset 0 1px rgba(255,255,255,.12), 0 2px 0 #11161a;
+  }
+  /* 标签栏和内容区分成两层。标签栏固定在面板顶部，只有当前分类内容滚动。 */
+  .sidebar-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .panel-category { display: none; min-height: 0; }
+  .panel-category.is-active {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
   }
 
   .sidebar.open {

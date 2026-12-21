@@ -29,7 +29,17 @@ constexpr std::uint8_t BANK_SELECT_BIT = 0x08;
 
 }  // namespace
 
-RamCard128::RamCard128(unsigned slot) : slot_(slot), memory_(MEMORY_SIZE, 0) {}
+RamCard128::RamCard128(unsigned slot) : ExpansionCard(slot), memory_(MEMORY_SIZE, 0) {}
+
+std::optional<std::uint8_t> RamCard128::readDevice(std::uint8_t low) {
+  access(low);
+  return std::nullopt;
+}
+
+void RamCard128::writeDevice(std::uint8_t low, std::uint8_t value) {
+  static_cast<void>(value);
+  access(low);
+}
 
 void RamCard128::powerOn() {
   std::fill(memory_.begin(), memory_.end(), 0);

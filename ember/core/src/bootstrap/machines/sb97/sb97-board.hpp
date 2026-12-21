@@ -9,6 +9,9 @@
  * 备注：这些是主机型号自己的胶合逻辑（不属于任何芯片模块），只由 sb97.cpp 创建并挂到总线上；
  *       CPU 地址 $4020-$FFFF：
  *         $4020-$40FF 读出 0、写入忽略；$4100-$4FFF 没有器件；
+ *         $480F 并口打印数据（写）：字节交给并口上的打印机（BIOS 打印服务先等 $4016 位 0
+ *         的就绪线再写这里，随后读 $0800；选通是读 $0800 还是写入自动产生未核实，
+ *         模拟按写入即交字节）；$480D 固件的键盘处理程序有写入，作用未确认，忽略；
  *         $5000 程序页（写）：位 7 为 0 选 ROM，为 1 选 128K 的程序 RAM；
  *         $5200 整机控制（写）：位 0 名称表镜像（1 水平、0 垂直），位 2 为 1 是 32K 模式，
  *         位 0、1 等于 2 时背景图案表按名称表序号选（见 backgroundUsesTableOne）；
@@ -42,6 +45,7 @@
 #include "contracts/hardware/bus-device.hpp"
 #include "contracts/hardware/interrupt-sink.hpp"
 #include "contracts/hardware/irq-line.hpp"
+#include "contracts/hardware/parallel-port.hpp"
 #include "contracts/hardware/state-stream.hpp"
 #include "logic/hardware/fdc-upd765/fdc-upd765.hpp"
 #include "logic/hardware/mapper-chips/nametable-pattern/nametable-pattern.hpp"
@@ -53,11 +57,12 @@ namespace ember::bootstrap {
 class Sb97Board final {
  public:
   /** 一页 ROM 的大小（16K）。 */
-  static constexpr std::size_t WINDOW_PAGE_SIZE = 16 * 1024;
+  /* 不叫 PAGE_SIZE：Emscripten 的 bits/limits.h 把 PAGE_SIZE 定义成宏。 */
+  static constexpr std::size_t BANK_PAGE_SIZE = 16 * 1024;
   /** ROM 的页数。 */
   static constexpr std::size_t PAGE_COUNT = 64;
   /** BIOS ROM 的容量（字节）。 */
-  static constexpr std::size_t ROM_SIZE = WINDOW_PAGE_SIZE * PAGE_COUNT;
+  static constexpr std::size_t ROM_SIZE = BANK_PAGE_SIZE * PAGE_COUNT;
   /** 程序 RAM 的容量（字节）。 */
   static constexpr std::size_t PROGRAM_RAM_SIZE = 128 * 1024;
   /** 工作 RAM 的容量（字节），在 $6000-$7FFF。 */
@@ -89,9 +94,10 @@ class Sb97Board final {
    * @param irq IRQ 线，本板在其上登记一个来源（软驱的中断）。
    * @param fdc 软驱控制器。
    * @param speech 语音芯片。
+   * @param printer 并口，写 $480F 的字节交给它；为空时没有并口，写入丢弃。
    * @throws shared::CoreError hardware.invalidArgument：ROM 大小不对。
    */
-  Sb97Board(std::vector<std::uint8_t> rom, contracts::hardware::IrqLine& irq, logic::hardware::FdcUpd765& fdc, logic::hardware::SpeechLpc& speech);
+  Sb97Board(std::vector<std::uint8_t> rom, contracts::hardware::IrqLine& irq, logic::hardware::FdcUpd765& fdc, logic::hardware::SpeechLpc& speech, contracts::hardware::ParallelPort* printer = nullptr);
 
   Sb97Board(const Sb97Board&) = delete;
   Sb97Board& operator=(const Sb97Board&) = delete;
@@ -177,6 +183,8 @@ class Sb97Board final {
   contracts::hardware::SignalSource irqSource_;
   FdcPortBridge floppy_;
   logic::hardware::SpeechLpc& speech_;
+  /** 并口；为空时写 $480F 丢弃。 */
+  contracts::hardware::ParallelPort* printer_;
 
   CpuSide cpuSide_{*this};
   VideoSide videoSide_{*this};

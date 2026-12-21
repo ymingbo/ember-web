@@ -66,19 +66,27 @@ class PrinterControl {
   [[nodiscard]] virtual std::uint64_t pagesOutput() const = 0;
 
   /**
-   * 【Web 移植补丁】打印头已经在当前这张纸上走了多远（像素，从页首算起）。
-   * 网页用它画"走纸"动效：纸往前走的距离必须等于已经打过的行数，
-   * 不是按时间随便滚动。没有打开纸时为 0。
+   * 打印活动计数。收到打印数据或产生走纸/打印动作时递增，
+   * 用于驱动机械音效。默认沿用页数，旧实现仍可正常工作。
    */
-  [[nodiscard]] virtual int headOffsetPixels() const { return 0; }
-  /** Diagnostic counters for audible pin and paper activity, outside saved state. */
-  [[nodiscard]] virtual std::uint32_t printActivity() const { return 0; }
+  [[nodiscard]] virtual std::uint32_t activity() const {
+    return static_cast<std::uint32_t>(pagesOutput());
+  }
 
   /**
    * 退纸：输出纸上的全部内容（含越过撕纸孔、落在下一张上的部分），
    * 之后从新的一张纸的页首打印；没有内容时没有效果。
    */
   virtual void flushPage() = 0;
+
+  /**
+   * 打印机是否接在主机的端口上：端口上没有接打印机时并口上没有打印机，输出的内容被丢弃。
+   * 默认接着。只在模拟线程使用。
+   */
+  virtual void setConnected(bool connected) { static_cast<void>(connected); }
+
+  /** 打印机是否接在主机的端口上。 */
+  [[nodiscard]] virtual bool connected() const { return true; }
 };
 
 }  /* namespace ember::contracts::hardware */

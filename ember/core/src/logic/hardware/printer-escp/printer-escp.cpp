@@ -173,6 +173,9 @@ PrinterEscp::~PrinterEscp() { cancelTimeout(); }
 
 void PrinterEscp::writeData(std::uint8_t value) {
   if (!attached()) return;
+  /* 每个送入打印机的数据字节推进活动计数。界面机械音效按此计数
+     采样，不能使用 pagesOutput，那只在整页输出时才变化。 */
+  ++activity_;
   /* 真实的针式打印机不需要 ESC @ 也能打印：收到数据时没有页就开一页。 */
   if (!pageOpen_) openPage();
   process(value);
@@ -213,6 +216,19 @@ void PrinterEscp::reset() {
 }
 
 void PrinterEscp::flushPage() { ejectAll(); }
+
+/** 拔下打印机时纸上已有的内容先输出，之后并口上没有打印机；重新接上时从空闲开始。 */
+void PrinterEscp::setConnected(bool connected) {
+  if (connected == connected_) return;
+  if (!connected) {
+    cancelTimeout();
+    ejectAll();
+  }
+  connected_ = connected;
+  state_ = State::Idle;
+  dataLength_ = 0;
+  resetLine_ = false;
+}
 
 void PrinterEscp::onEvent(hw::MasterTime /*when*/, std::uint32_t /*tag*/) {
   timeoutEvent_ = hw::NO_EVENT;
@@ -587,7 +603,6 @@ void PrinterEscp::setPageLength(int pixels) {
 }
 
 void PrinterEscp::advance(int pixels) {
-  if (pixels != 0 && pageOpen_) ++feedCount_;
   pen_.y += pixels;
   if (!pageOpen_) return;
   /* 跳过撕纸孔：越过页底留出的几行就直接走到下一张纸的页首。 */
@@ -656,7 +671,6 @@ void PrinterEscp::printCharacter(std::uint8_t character) {
 }
 
 void PrinterEscp::dot(int centerX, int sheetY) {
-  ++dotCount_;
   const DotShape& shape = twentyFourPin() ? SHAPE_24 : SHAPE_9;
   for (int dy = -shape.radius; dy <= shape.radius; ++dy) {
     const int row = sheetY + dy;

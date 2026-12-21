@@ -42,7 +42,7 @@ constexpr std::size_t CPU_SPACE_SIZE = 0x10000;
 /* ---------------------------------------------------------------- 装配 */
 
 Apple2eMachine::Apple2eMachine(Apple2eVariant variant, std::vector<std::uint8_t> rom, std::shared_ptr<logic::hardware::TapeDeck> tapeDeck, hw::FloppyActivity* floppyActivity,
-                               std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput, bool withZ80Card, bool withRamCard,
+                               std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDrive, hw::PrinterOutput* printerOutput, const hw::SlotCardConfig& cards,
                                std::shared_ptr<logic::hardware::StandardFloppyDrive> floppyDriveB)
     : cartridgeIrq_(irq_),
       floppy_(floppyDrive != nullptr ? std::move(floppyDrive) : std::make_shared<logic::hardware::StandardFloppyDrive>()),
@@ -53,7 +53,8 @@ Apple2eMachine::Apple2eMachine(Apple2eVariant variant, std::vector<std::uint8_t>
       printer_(printerOutput != nullptr ? std::make_unique<logic::hardware::PrinterEscp>(scheduler_, *printerOutput, hardware::printerTimeoutTicks(MASTER_CLOCK_HZ)) : nullptr),
       parallel_(printer_ != nullptr ? static_cast<hw::ParallelPort&>(*printer_) : static_cast<hw::ParallelPort&>(nullParallel_)),
       disk_(scheduler_, DISK_BIT_TICKS, DISK_MOTOR_OFF_TICKS, logic::hardware::disk2::appleFormatOf),
-      board_(std::move(rom), apple2e_prom::BOOT_16, scheduler_, keyboard_, disk_, speaker_, *tapeDeck_, parallel_, CPU_TICKS_PER_CYCLE, variant.isEnhanced),
+      slots_(AppleSlots::MAX_SLOTS, AppleCardContext{cpuBus_, scheduler_, parallel_, &disk_, &apple2e_prom::BOOT_16, true, Z80_TICKS_PER_TSTATE}),
+      board_(std::move(rom), scheduler_, keyboard_, speaker_, *tapeDeck_, slots_, CPU_TICKS_PER_CYCLE, variant.isEnhanced),
       video_(scheduler_, board_, MASTER_TICKS_PER_LINE, LINE_STRETCH_TICKS),
       cpu_(cpuBus_, scheduler_, hw::ClockDomain{CPU_TICKS_PER_CYCLE}, irq_, nmi_, rdy_),
       debug_(cpuBus_, cpu_) {
@@ -67,16 +68,11 @@ Apple2eMachine::Apple2eMachine(Apple2eVariant variant, std::vector<std::uint8_t>
   board_.setVideo(&video_);
   video_.setCharacterGenerator(variant.isEnhanced ? apple2e_charset::ENHANCED_CHARSET : apple2e_charset::ORIGINAL_CHARSET);
   video_.setBlankingAddressOffset(false);
-  if (withZ80Card) {
-    /* Z80 每个 T 状态占 7 个主时钟拍（约 2.045 MHz，6502 的 2 倍），卡挂在槽 4。 */
-    z80Card_.emplace(cpuBus_, scheduler_, 4, 7);
-    board_.setZ80Card(&*z80Card_);
-    cpu_.setYield([this] { return z80Card_->z80Active(); });
-  }
-  if (withRamCard) {
-    ramCard_.emplace(4);
-    board_.setRamCard(&*ramCard_);
-  }
+  slots_.apply(cards);
+  cpu_.setYield([this] {
+    const Z80Card* z80 = slots_.z80();
+    return z80 != nullptr && z80->z80Active();
+  });
   debug_.setVideoPosition([this] { return hw::VideoPosition{video_.frameCount(), video_.scanline(), 0}; });
   cpuBus_.mount(0x0000, 0xFFFF, board_);
   disk_.attachDrive(floppy_.get(), 0);
@@ -109,8 +105,7 @@ void Apple2eMachine::powerOn() {
   board_.reset(true);
   disk_.reset(true);
   video_.reset(true);
-  if (z80Card_) z80Card_->reset();
-  if (ramCard_) ramCard_->powerOn();
+  slots_.powerOn();
   poweredOn_ = true;
   debug_.clearStopState();
   cpu_.reset(true);
@@ -130,8 +125,7 @@ void Apple2eMachine::softReset() {
   board_.reset(false);
   disk_.reset(false);
   video_.reset(false);
-  if (z80Card_) z80Card_->reset();
-  if (ramCard_) ramCard_->reset();
+  slots_.reset();
   cpu_.reset(false);
   debug_.clearStopState();
 }
@@ -140,8 +134,8 @@ void Apple2eMachine::advanceCpu(hw::MasterTime ticks) {
   const hw::MasterTime end = scheduler_.now() + ticks;
   while (scheduler_.now() < end) {
     const hw::MasterTime remain = end - scheduler_.now();
-    if (z80Card_ && z80Card_->z80Active()) {
-      z80Card_->runZ80(remain);
+    if (Z80Card* z80 = slots_.z80(); z80 != nullptr && z80->z80Active()) {
+      z80->runZ80(remain);
     } else {
       const hw::MasterTime cycles = (remain + CPU_TICKS_PER_CYCLE - 1) / CPU_TICKS_PER_CYCLE;
       cpu_.run(static_cast<std::uint32_t>(cycles));
@@ -159,8 +153,8 @@ void Apple2eMachine::runFrame() {
   const std::uint64_t target = video_.frameCount() + 1;
   while (video_.frameCount() < target) {
     if (debug_.stopAtExecuteBreakpoint()) return;
-    if (z80Card_ && z80Card_->z80Active()) {
-      z80Card_->runZ80(MASTER_TICKS_PER_LINE);
+    if (Z80Card* z80 = slots_.z80(); z80 != nullptr && z80->z80Active()) {
+      z80->runZ80(MASTER_TICKS_PER_LINE);
       if (debug_.hasPendingHit()) return;
       continue;
     }
@@ -192,8 +186,6 @@ std::vector<std::uint8_t> Apple2eMachine::saveState() const {
   out.text(std::string(APPLE2E_STATE_MACHINE));
   out.i64(scheduler_.now());
   out.u64(scheduler_.nextEventId());
-  out.boolean(z80Card_.has_value());
-  out.boolean(ramCard_.has_value());
   saveFloppyIdentity(out, *floppy_);
   saveFloppyIdentity(out, *floppyB_);
   saveTapeIdentity(out, *tapeDeck_);
@@ -208,8 +200,7 @@ std::vector<std::uint8_t> Apple2eMachine::saveState() const {
   board_.saveState(out);
   video_.saveState(out);
   cpu_.saveState(out);
-  if (z80Card_) z80Card_->saveState(out);
-  if (ramCard_) ramCard_->saveState(out);
+  slots_.saveState(out);
   return out.take();
 }
 
@@ -219,14 +210,10 @@ void Apple2eMachine::loadState(std::span<const std::uint8_t> state) {
   if (in.text() != APPLE2E_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是苹果 IIe 的存档");
   const hw::MasterTime now = in.i64();
   const hw::EventId nextEventId = in.u64();
-  /* 插的卡必须与存档时一致；这些检查也在改动任何状态之前。 */
-  const bool withZ80Card = in.boolean();
-  const bool withRamCard = in.boolean();
-  if (withZ80Card != z80Card_.has_value() || withRamCard != ramCard_.has_value()) throw hw::StateReader::corrupt("Z80 卡或汉卡的插法与存档不同");
   checkFloppyIdentity(in, *floppy_, "软驱 A");
   checkFloppyIdentity(in, *floppyB_, "软驱 B");
   parallel_.reset();
-  board_.resetPrinter();
+  slots_.discardPrinterOutput();
   tapeDeck_->unbind(scheduler_);
   const TapeIdentity tape = loadTapeIdentity(in, *tapeDeck_);
   scheduler_.restoreClock(now, nextEventId);
@@ -241,8 +228,7 @@ void Apple2eMachine::loadState(std::span<const std::uint8_t> state) {
   board_.loadState(in);
   video_.loadState(in);
   cpu_.loadState(in);
-  if (z80Card_) z80Card_->loadState(in);
-  if (ramCard_) ramCard_->loadState(in);
+  slots_.loadState(in);
   in.finish();
   tapeDeck_->bind(scheduler_, MASTER_CLOCK_HZ);
   tapeDeck_->setAudioRate(logic::hardware::Apu2a03::SAMPLE_RATE);
@@ -254,7 +240,15 @@ void Apple2eMachine::loadState(std::span<const std::uint8_t> state) {
 
 void Apple2eMachine::setButtons(unsigned port, std::uint8_t buttons) {
   if (port >= 1) throw shared::CoreError(hw::ERROR_PORT_NOT_FOUND, "苹果 IIe 只有 1 个手柄口，编号为 0");
-  board_.setPaddles(buttons);
+  board_.setPaddles(ports_.padPlugged(0) ? buttons : 0);
+}
+
+/** 游戏接口上不是手柄时按键不再送进去；打印卡上没有打印机时打印卡读到没有打印机。 */
+void Apple2eMachine::setPortDevice(std::string_view port, std::string_view device) {
+  if (port != hw::PORT_PAD1 && port != hw::PORT_PARALLEL) return;
+  ports_.set(port, device);
+  if (!ports_.padPlugged(0)) board_.setPaddles(0);
+  if (printer_ != nullptr) printer_->setConnected(ports_.has(hw::DEVICE_PRINTER));
 }
 
 /* ---------------------------------------------------------------- 输入 */
@@ -274,9 +268,8 @@ std::vector<hw::MemorySpace> Apple2eMachine::memorySpaces() const {
       {"board.languageCard", "主存的语言卡存储（16K：bank 1 的 4K、bank 2 的 4K 与 $E000-$FFFF 的 8K）", Apple2eBoard::LANGUAGE_CARD_SIZE, true},
       {"board.auxLanguageCard", "辅存的语言卡存储（16K，布局同主存的）", Apple2eBoard::LANGUAGE_CARD_SIZE, true},
       {"board.rom", "系统 ROM（16K，$C000-$FFFF，前 4K 是内部 ROM），只读", board_.rom().size(), false},
-      {"board.prom", "Disk II 接口卡的引导 PROM（256 字节，槽 6），只读", apple2e_prom::BOOT_16.size(), false},
   };
-  if (ramCard_) spaces.push_back({"board.ramCard", "汉卡的内存（128K，8 块×16K，上电预装字库）", RamCard128::MEMORY_SIZE, true});
+  slots_.appendSpaces(spaces);
   return spaces;
 }
 
@@ -296,13 +289,10 @@ void Apple2eMachine::readMemory(std::string_view space, std::uint32_t address, s
     copyFrom(board_.languageCard());
   } else if (space == "board.auxLanguageCard") {
     copyFrom(board_.auxLanguageCard());
-  } else if (space == "board.ramCard" && ramCard_) {
-    copyFrom(ramCard_->memory());
   } else if (space == "board.rom") {
     copyFrom(board_.rom());
-  } else if (space == "board.prom") {
-    checkRange(space, apple2e_prom::BOOT_16.size(), address, out.size());
-    std::copy_n(apple2e_prom::BOOT_16.begin() + address, out.size(), out.begin());
+  } else if (slots_.readSpace(space, address, out)) {
+    /* 槽里的卡的存储已经读出。 */
   } else {
     unknownSpace(space);
   }
@@ -326,12 +316,10 @@ void Apple2eMachine::writeMemory(std::string_view space, std::uint32_t address, 
     copyTo(board_.languageCard());
   } else if (space == "board.auxLanguageCard") {
     copyTo(board_.auxLanguageCard());
-  } else if (space == "board.ramCard" && ramCard_) {
-    copyTo(ramCard_->memory());
   } else if (space == "board.rom") {
     throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.rom 是只读的");
-  } else if (space == "board.prom") {
-    throw shared::CoreError(hw::ERROR_SPACE_READ_ONLY, "空间 board.prom 是只读的");
+  } else if (slots_.writeSpace(space, address, bytes)) {
+    /* 槽里的卡的存储已经写入。 */
   } else {
     unknownSpace(space);
   }
@@ -350,16 +338,14 @@ hw::AddressTarget Apple2eMachine::resolve(std::string_view space, std::uint32_t 
       return {"ram", "board.languageCard", where.offset, "语言卡存储（主存）"};
     case Apple2eBoard::Location::Kind::AuxLanguageCard:
       return {"ram", "board.auxLanguageCard", where.offset, "语言卡存储（辅存）"};
-    case Apple2eBoard::Location::Kind::RamCard:
-      return {"ram", "board.ramCard", where.offset, "汉卡内存"};
+    case Apple2eBoard::Location::Kind::CardHigh:
+      return slots_.describeHigh(where.slot, static_cast<std::uint16_t>(address));
     case Apple2eBoard::Location::Kind::Rom:
       return {"rom", "board.rom", where.offset, "系统 ROM（$C000-$FFFF）"};
-    case Apple2eBoard::Location::Kind::BootProm:
-      return {"rom", "board.prom", where.offset, "Disk II 接口卡的引导 PROM（槽 6）"};
-    case Apple2eBoard::Location::Kind::PrinterRom:
-      return {"none", "", 0, "打印机接口卡的驱动程序（槽 1）"};
+    case Apple2eBoard::Location::Kind::CardRom:
+      return slots_.describeSlotRom(where.slot, where.offset);
     case Apple2eBoard::Location::Kind::Register:
-      return {"register", "board.registers", where.offset, "软开关与 I/O（$C000-$C0FF 与打印机接口卡的状态寄存器）"};
+      return {"register", "board.registers", where.offset, "软开关与 I/O（$C000-$C0FF）"};
     case Apple2eBoard::Location::Kind::None:
       break;
   }
@@ -367,15 +353,16 @@ hw::AddressTarget Apple2eMachine::resolve(std::string_view space, std::uint32_t 
 }
 
 std::vector<std::string> Apple2eMachine::stateModules() const {
-  if (z80Card_) return {"cpu", "z80", "board", "disk"};
+  if (slots_.z80() != nullptr) return {"cpu", "z80", "board", "disk"};
   return {"cpu", "board", "disk"};
 }
 
 std::vector<hw::StateField> Apple2eMachine::readState(std::string_view module) const {
   if (module == "cpu") return debug_.readCpuState();
-  if (module == "z80" && z80Card_) {
-    const auto r = z80Card_->core().registers();
-    return {field("active", z80Card_->z80Active() ? 1 : 0, "Z80 是否活动（6502 挂起）"),
+  if (module == "z80" && slots_.z80() != nullptr) {
+    const Z80Card& z80Card = *slots_.z80();
+    const auto r = z80Card.core().registers();
+    return {field("active", z80Card.z80Active() ? 1 : 0, "Z80 是否活动（6502 挂起）"),
             field("pc", r.pc, "程序计数器"),
             field("sp", r.sp, "栈指针"),
             field("af", (r.a << 8) | r.f, "A 与标志"),
@@ -418,8 +405,9 @@ std::vector<hw::StateField> Apple2eMachine::readState(std::string_view module) c
 
 void Apple2eMachine::writeState(std::string_view module, std::span<const hw::StateField> fields) {
   if (module == "board" || module == "disk") throw shared::CoreError(hw::ERROR_INVALID_STATE, std::string(module) + " 的状态只读");
-  if (module == "z80" && z80Card_) {
-    auto r = z80Card_->core().registers();
+  if (module == "z80" && slots_.z80() != nullptr) {
+    Z80Card& z80Card = *slots_.z80();
+    auto r = z80Card.core().registers();
     for (const auto& f : fields) {
       const auto v = static_cast<std::uint16_t>(f.value);
       if (f.name == "pc") r.pc = v;
@@ -431,7 +419,7 @@ void Apple2eMachine::writeState(std::string_view module, std::span<const hw::Sta
       else if (f.name == "ix") r.ix = v;
       else if (f.name == "iy") r.iy = v;
     }
-    z80Card_->core().setRegisters(r);
+    z80Card.core().setRegisters(r);
     return;
   }
   if (module != "cpu") throw shared::CoreError(hw::ERROR_INVALID_STATE, "没有这个状态模块：" + std::string(module));
@@ -442,8 +430,8 @@ hw::StepResult Apple2eMachine::step(hw::StepUnit unit, std::uint64_t count, bool
   if (!poweredOn_ || count == 0) return {};
   return debug_.step(unit, count, stopAtBreakpoints,
                      {[&] {
-                       if (z80Card_ && z80Card_->z80Active()) {
-                         z80Card_->runZ80(7);  /* 一个 T 状态的预算：恰好跑一条 Z80 指令 */
+                       if (Z80Card* z80 = slots_.z80(); z80 != nullptr && z80->z80Active()) {
+                         z80->runZ80(7);  /* 一个 T 状态的预算：恰好跑一条 Z80 指令 */
                        } else {
                          cpu_.run(1);
                        }
