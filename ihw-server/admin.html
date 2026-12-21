@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>管理 · 裕兴瀛海威时空复活站</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 14px/1.5 'WenQuanYi Micro Hei', system-ui, sans-serif;
+      background: #111c1b;
+      color: #e7eeeb;
+      --line: #3c534d;
+      --panel: #192825;
+      --field: #101d1b;
+      --mint: #a6e4c4;
+      --muted: #b3c5be;
+      --gold: #edc17f;
+      --mono: 'WenQuanYi Zen Hei Mono', 'DejaVu Sans Mono', monospace;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { width: min(100% - 28px, 980px); margin: 0 auto; padding-block: 18px 28px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 22px; line-height: 1.25; }
+    h2, h3 { font-size: 14px; }
+    a { color: var(--mint); text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .topbar, .panel-title, .actions, .account-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .topbar {
+      justify-content: space-between;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .topbar a { font-size: 13px; }
+    .topbar .actions { flex-wrap: wrap; }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+      align-items: start;
+      gap: 12px;
+    }
+    .panel {
+      min-width: 0;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      box-shadow: 0 2px #0b1513;
+    }
+    .panel-title {
+      justify-content: space-between;
+      flex-wrap: wrap;
+      min-height: 42px;
+      padding: 5px 10px;
+      border-bottom: 1px solid var(--line);
+      background: #263a33;
+    }
+    .panel-title h2::before {
+      content: '';
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-inline-end: 7px;
+      vertical-align: 2px;
+      background: var(--gold);
+    }
+    .panel-body { display: grid; gap: 10px; padding: 10px; }
+    #login { max-width: 32rem; }
+    .login-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+    .field { display: grid; gap: 4px; min-width: 0; }
+    .account-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .actions { flex-wrap: wrap; }
+    .status, .help, .count { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+    .status:empty { margin-top: -10px; }
+    .status[data-tone='error'] { color: #ffbcb2; }
+    .status[data-tone='success'], .online { color: var(--mint); }
+    label { font-weight: 600; }
+    input, textarea, select, button { font: inherit; border: 1px solid #5b776c; border-radius: 2px; }
+    input, textarea, select {
+      width: 100%;
+      min-width: 0;
+      min-height: 34px;
+      padding: 5px 7px;
+      background: var(--field);
+      color: inherit;
+    }
+    textarea { min-height: 11.5rem; resize: vertical; font-family: var(--mono); }
+    button {
+      min-height: 34px;
+      padding: 4px 9px;
+      background: #2b433a;
+      color: inherit;
+      cursor: pointer;
+      font-weight: 650;
+      box-shadow: inset 0 1px #ffffff20;
+    }
+    button:hover:not(:disabled) { border-color: var(--mint); }
+    button:disabled { opacity: .55; cursor: default; }
+    .primary { background: var(--mint); color: #142b21; border-color: #8cc4a7; }
+    .danger { background: #452c29; color: #ffbcb2; border-color: #95655b; }
+    .danger:hover:not(:disabled) { border-color: #ffbcb2; }
+    .filter { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+    .account-list { display: grid; gap: 3px; max-height: 13rem; overflow-y: auto; padding: 2px; margin: -2px; }
+    .account-row { width: 100%; justify-content: space-between; text-align: left; background: var(--field); }
+    .account-row[aria-pressed='true'] { background: #304a3c; border-color: var(--gold); }
+    .account-name { font-family: var(--mono); overflow-wrap: anywhere; }
+    .account-state { font-size: 12px; flex-shrink: 0; }
+    .account-editor { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+    .session-panel { grid-column: 1 / -1; }
+    .session-scroll { overflow-x: auto; }
+    .session-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
+    .session-scroll :is(th, td) { padding: 5px 8px; border-bottom: 1px solid var(--line); }
+    .session-scroll th { background: #21352e; color: var(--muted); white-space: nowrap; font-size: 13px; }
+    .session-scroll td:first-child { font-family: var(--mono); overflow-wrap: anywhere; }
+    .session-scroll td:last-child { font-variant-numeric: tabular-nums; }
+    #software-panel { grid-column: 1 / -1; }
+    #software-panel .panel-body, #software-editor { grid-template-columns: minmax(0, 1fr); }
+    .software-filters { display: grid; gap: 8px; grid-template-columns: 2fr repeat(3, minmax(0, 1fr)); }
+    #software-list { display: grid; gap: 5px; max-height: 24rem; overflow: auto; }
+    .software-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: var(--field); border-left: 3px solid var(--gold); padding: 8px; overflow-wrap: anywhere; }
+    .software-row.live { border-color: var(--mint); }
+    #software-description { min-height: 5rem; }
+    #software-published { width: 18px; height: 18px; min-height: 0; accent-color: var(--mint); }
+    @media (max-width: 680px) {
+      .software-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid { grid-template-columns: minmax(0, 1fr); }
+      input, select, textarea { font-size: 16px; }
+      button, input, select { min-height: 40px; }
+    }
+    @media (max-width: 360px) {
+      .account-fields { grid-template-columns: minmax(0, 1fr); }
+      .session-scroll :is(th, td) { padding-inline: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <h1 id="title" tabindex="-1">管理员模式</h1>
+      <div class="actions">
+        <a href="./">返回复活站</a>
+        <button id="logout" type="button" hidden>退出管理</button>
+      </div>
+    </header>
+
+    <form id="login" class="panel panel-body">
+      <label for="admin">管理员密钥</label>
+      <div class="login-controls">
+        <input id="admin" type="password" autocomplete="off" required>
+        <button class="primary" type="submit">进入管理</button>
+      </div>
+      <p id="auth-status" class="status" role="status"></p>
+    </form>
+
+    <div class="grid" id="manage" hidden>
+      <section class="panel" aria-labelledby="accounts-title">
+        <header class="panel-title">
+          <h2 id="accounts-title">注册账号</h2>
+          <div class="actions">
+            <button id="refresh" type="button">刷新列表</button>
+            <button id="add" class="primary" type="button">新增账号</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="field filter" id="account-filter" hidden>
+            <label for="account-search">筛选账号</label>
+            <input id="account-search" type="search" autocomplete="off" spellcheck="false" aria-controls="accounts">
+            <span class="count" id="account-count" role="status"></span>
+          </div>
+          <div class="account-list" id="accounts"></div>
+          <form class="account-editor" id="account" hidden>
+            <h3 id="account-title"></h3>
+            <div class="account-fields">
+              <div class="field">
+                <label for="name">用户名</label>
+                <input id="name" pattern="[A-Za-z0-9]{1,14}" maxlength="14" autocomplete="off" spellcheck="false" required>
+              </div>
+              <div class="field">
+                <label for="password">口令</label>
+                <input id="password" type="password" pattern="[A-Za-z0-9]{8,14}" minlength="8" maxlength="14" autocomplete="new-password" aria-describedby="account-help">
+              </div>
+            </div>
+            <p class="help" id="account-help"></p>
+            <div class="actions">
+              <button class="primary" type="submit">保存账号</button>
+              <button id="cancel" type="button">取消</button>
+              <button id="delete" class="danger" type="button">删除账号</button>
+            </div>
+          </form>
+          <p id="account-status" class="status" role="status"></p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="document-title">
+        <header class="panel-title"><h2 id="document-title">裕兴世界 · 栏目编辑</h2></header>
+        <div class="panel-body">
+          <div class="field">
+            <label for="document">栏目</label>
+            <select id="document">
+              <option value="bulletin">公告栏</option>
+              <option value="classroom">电脑学校</option>
+              <option value="library">图书馆</option>
+              <option value="catalog">裕兴超市</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="bulletin">栏目正文</label>
+            <textarea id="bulletin" rows="9" readonly aria-describedby="document-help"></textarea>
+          </div>
+          <p class="help" id="document-help">支持裕兴 GB2312 字符。保存后的内容在客户端下次打开栏目时生效。</p>
+          <div class="actions"><button id="save" class="primary" type="button" disabled>保存内容</button></div>
+          <p id="save-status" class="status" role="status"></p>
+        </div>
+      </section>
+
+      <section class="panel" id="software-panel" aria-labelledby="software-heading">
+        <header class="panel-title">
+          <h2 id="software-heading">裕兴世界 · 软件管理</h2>
+          <div class="actions">
+            <button type="button" id="software-refresh">刷新列表</button>
+            <button type="button" class="primary" id="software-add">上传软件</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="software-filters">
+            <input type="search" id="software-search" placeholder="搜索标题、文件名或简介" aria-label="搜索软件">
+            <select id="software-filter-category" aria-label="筛选分类"><option value="">全部分类</option></select>
+            <select id="software-filter-machine" aria-label="筛选机型"><option value="">全部机型</option></select>
+            <select id="software-filter-state" aria-label="筛选发布状态"><option value="">全部状态</option><option value="true">已发布</option><option value="false">未发布</option></select>
+          </div>
+          <p id="software-count" class="count" role="status"></p>
+          <div id="software-list"></div>
+          <form id="software-editor" class="account-editor" hidden>
+            <h3 id="software-mode"></h3>
+            <label class="field" id="software-image">软盘镜像（.img / .ima，1,474,560 字节）
+              <input id="software-file" type="file" accept=".img,.ima">
+            </label>
+            <label class="field">软件标题<input id="software-title" required aria-describedby="software-bytes"></label>
+            <p id="software-bytes" class="status" role="status"></p>
+            <div class="account-fields">
+              <label class="field">分类<select id="software-category" required></select></label>
+              <label class="field">适用机型<select id="software-machine" required></select></label>
+            </div>
+            <label class="field">软件简介<textarea id="software-description" rows="3"></textarea></label>
+            <label class="actions"><input type="checkbox" id="software-published">发布到软件下载区</label>
+            <div class="actions">
+              <button type="submit" class="primary" id="software-save">保存</button>
+              <button type="button" id="software-cancel">取消</button>
+            </div>
+          </form>
+          <p id="software-status" class="status" role="status"></p>
+        </div>
+      </section>
+
+      <section class="panel session-panel" aria-labelledby="session-title">
+        <header class="panel-title">
+          <h2 id="session-title">当前登录会话</h2>
+          <p id="session-status" class="status" role="status"></p>
+        </header>
+        <div id="session-table" class="session-scroll" role="region" aria-labelledby="session-title" tabindex="0" hidden>
+          <table aria-labelledby="session-title">
+            <thead><tr><th scope="col">账号</th><th scope="col">接入方式</th><th scope="col">通道</th><th scope="col">登录时间</th></tr></thead>
+            <tbody id="sessions"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="./admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+services:
+  ihw:
+    image: ihw-server:3.16.77
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${IHW_BIND_ADDRESS:-127.0.0.1}:${IHW_HOST_PORT:-8765}:8765"
+    environment:
+      IHW_ALLOWED_ORIGINS: "${IHW_ALLOWED_ORIGINS:-*}"
+      IHW_USERNAME: "${IHW_USERNAME:-demo}"
+      IHW_PASSWORD: "${IHW_PASSWORD:-demo}"
+      IHW_ADMIN_TOKEN: "${IHW_ADMIN_TOKEN:-}"
+    volumes:
+      - ihw-data:/data
+volumes:
+  ihw-data:
